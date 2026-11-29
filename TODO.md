@@ -121,6 +121,11 @@
 
 이전의 “분석/추천 경로 신설 대기”, “outcome 미정”, “이해함의 문서 반영 방식 미정”, “챗봇 공개 API 없음”은 현재 코드와 맞지 않아 제거했다. 남은 통합 확인은 B1~B3에 둔다.
 
+### C-MCP. MCP 연결 동의 (FE #54, BE #163)
+
+- 계약 반영 전 가정: `GET /oauth/requests/{request}`(`clientName`, `redirectHost`, `localClient`, `scopes`, `expiresAt`)와 `POST /oauth/requests/{request}/decision`(`approve`, `allowWrite` → `redirectUrl`)은 BE PR #165를 따랐고 docs `api/openapi.yaml`에 아직 없다. 계약에 들어가면 `src/api/oauth.ts`를 맞춘다.
+- 동의 화면(`/oauth/consent`)은 Figma에 없어 로그인 카드의 틀과 말투를 썼다. 디자인이 정해지면 바꾼다.
+
 ## D. FE가 정할 것
 
 - [ ] 그래프 데이터의 `topics` 유지 여부. 묶음 배치는 제거됐지만 주제 색·필터와 `GraphNode.topicId` 사용을 고려해 판단. `src/api/schema.gen.ts`의 `TBD: topics 유지 여부`는 계약 확정 뒤 재생성으로 정리. docs 변경은 초안으로 제안하며 다른 저장소를 직접 수정하지 않음.
