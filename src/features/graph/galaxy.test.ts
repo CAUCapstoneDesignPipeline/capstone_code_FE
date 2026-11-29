@@ -30,6 +30,7 @@ const topic = (id: string, over: Partial<TopicGraphTopic> = {}): TopicGraphTopic
   hasChildren: false,
   childTopicCount: 0,
   hasRecommended: false,
+  hasConfused: false,
   ...over,
 })
 
@@ -40,6 +41,7 @@ const keyword = (id: string, topicId: string, over: Partial<TopicGraphKeyword> =
     conceptCount: 1,
     origin: 'extracted',
     topicId,
+    confused: false,
     documents: [{ noteId: `note-${id}`, title: `${id} 노트` }],
     ...over,
   }) satisfies TopicGraphKeyword
@@ -115,6 +117,7 @@ describe('그릴 요소', () => {
       ],
       keywords: [],
       edges: [{ sourceId: 'net', targetId: 'db' }],
+      unassigned: null,
     }
     const { nodes, edges } = galaxyElements(graph, ROOT, colors)
     expect(nodes.map((n) => [n.data.id, n.data.colorKey, n.classes])).toEqual([
@@ -141,6 +144,7 @@ describe('그릴 요소', () => {
         { sourceId: 'idem', targetId: 'tcp' },
         { sourceId: 'idem', targetId: 'idem' },
       ],
+      unassigned: null,
     }
     const { nodes, edges } = galaxyElements(graph, [net], colors)
     expect(nodes.map((n) => [n.data.id, n.data.kind, n.data.colorKey, n.classes])).toEqual([
@@ -154,7 +158,7 @@ describe('그릴 요소', () => {
   })
 
   it('색을 모르는 주제는 기타 색', () => {
-    const graph: TopicGraph = { topics: [topic('x')], keywords: [], edges: [] }
+    const graph: TopicGraph = { topics: [topic('x')], keywords: [], edges: [], unassigned: null }
     expect(galaxyElements(graph, ROOT, colors).nodes[0].data.colorKey).toBe('topic-other')
   })
 })
@@ -164,6 +168,7 @@ describe('키워드 문서 · 문구', () => {
     topics: [],
     keywords: [keyword('idem', 'net'), keyword('tcp', 'transport')],
     edges: [],
+    unassigned: null,
   }
 
   it('누른 키워드의 문서. 이 단계에 없거나 고르지 않았으면 null', () => {
@@ -268,7 +273,7 @@ describe('미분류 노트의 키워드', () => {
     topics: [topic('net')],
     keywords: [],
     edges: [],
-    unassigned: { keywordCount: 2, hasRecommended: false },
+    unassigned: { keywordCount: 2, hasRecommended: false, hasConfused: false },
   }
 
   it('최상위 끝에 "미분류" 노드(topic-none 색)를 둔다', () => {
@@ -282,7 +287,10 @@ describe('미분류 노트의 키워드', () => {
 
   it('미분류 키워드가 없거나 하위 단계면 미분류 노드가 없다', () => {
     expect(
-      levelTopics({ ...root, unassigned: { keywordCount: 0, hasRecommended: false } }, ROOT),
+      levelTopics(
+        { ...root, unassigned: { keywordCount: 0, hasRecommended: false, hasConfused: false } },
+        ROOT,
+      ),
     ).toHaveLength(1)
     expect(levelTopics({ ...root, unassigned: null }, ROOT)).toHaveLength(1)
     expect(levelTopics(root, [net])).toHaveLength(1)
@@ -293,6 +301,7 @@ describe('미분류 노트의 키워드', () => {
       topics: [],
       keywords: [keyword('cache', 'net'), { ...keyword('ttl', 'net'), topicId: null }],
       edges: [],
+      unassigned: null,
     }
     const path = enter(ROOT, { id: 'none', name: '미분류' })
     expect(directKeywords(inside.keywords, 'none').map((k) => k.id)).toEqual(['ttl'])
@@ -324,7 +333,7 @@ describe('주제 목록은 한 번에 만든다 (리뷰 10)', () => {
       topics: [topic('z'), topic('a')],
       keywords: [],
       edges: [],
-      unassigned: { keywordCount: 1, hasRecommended: false },
+      unassigned: { keywordCount: 1, hasRecommended: false, hasConfused: false },
     }
     const elements = galaxyElements(graph, ROOT, new Map())
     expect(elements.topics.map((t) => t.id)).toEqual(['a', 'z', 'none'])
@@ -338,6 +347,7 @@ describe('주제 목록은 한 번에 만든다 (리뷰 10)', () => {
       topics: [],
       keywords: [keyword('b', 'net'), keyword('a', 'net'), keyword('x', 'transport')],
       edges: [],
+      unassigned: null,
     }
     expect(galaxyElements(graph, [net], new Map()).keywords.map((k) => k.id)).toEqual(['a', 'b'])
   })
@@ -348,11 +358,13 @@ describe('경로 이름은 받은 데이터 기준 (리뷰 3)', () => {
     topics: [topic('net', { name: '네트워크(새 이름)' })],
     keywords: [],
     edges: [],
+    unassigned: null,
   }
   const netLevel: TopicGraph = {
     topics: [topic('transport', { name: '전송' })],
     keywords: [],
     edges: [],
+    unassigned: null,
   }
   const levelOf = (id: string | null) => (id === null ? root : id === 'net' ? netLevel : undefined)
 
@@ -368,5 +380,34 @@ describe('경로 이름은 받은 데이터 기준 (리뷰 3)', () => {
   it('바뀐 것이 없으면 같은 배열', () => {
     const path = [{ id: 'net', name: '네트워크(새 이름)' }]
     expect(refreshPathNames(path, levelOf)).toBe(path)
+  })
+})
+
+describe('"이해 안 됨" 값은 요소 데이터까지 (그리기는 #49)', () => {
+  it('키워드는 confused, 주제는 hasConfused, 미분류는 unassigned.hasConfused', () => {
+    const root: TopicGraph = {
+      topics: [topic('net', { hasConfused: true }), topic('db')],
+      keywords: [],
+      edges: [],
+      unassigned: { keywordCount: 1, hasRecommended: false, hasConfused: true },
+    }
+    expect(
+      galaxyElements(root, ROOT, new Map()).nodes.map((n) => [n.data.id, n.data.confused]),
+    ).toEqual([
+      ['db', false],
+      ['net', true],
+      ['none', true],
+    ])
+    const level: TopicGraph = {
+      topics: [],
+      keywords: [keyword('a', 'net', { confused: true }), keyword('b', 'net')],
+      edges: [],
+      unassigned: null,
+    }
+    const { nodes } = galaxyElements(level, [net], new Map())
+    expect(nodes.map((n) => [n.data.id, n.data.confused, n.classes])).toEqual([
+      ['a', true, 'keyword'],
+      ['b', false, 'keyword'],
+    ])
   })
 })

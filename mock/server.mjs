@@ -16,9 +16,9 @@
 //   (카드 위 "아직 저장되지 않았어요" → 다시 시도)를 볼 때 쓴다 (Issue #43).
 //   --chat-off: 추천 챗봇이 503 AI_UNAVAILABLE. 챗봇에 '끊김'이 든 질문을 보내면 답 중간에 CHAT_INTERRUPTED로 끊긴다.
 //   챗봇 413(CHAT_INPUT_TOO_LARGE)은 카드와 대화가 60,000자를 넘을 때다.
-//   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 반영 전 가정 · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
-//   주제 계층(BE #141)은 저장소에 없어 하위 주제·키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404(지금 BE와 같다).
-//   Galaxy 검색(GET /graph/search?q=, 계약 반영 전 가정 · BE #144)도 이 옵션일 때만 있다.
+//   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
+//   가짜 서버에는 주제 계층(BE #141)이 없어 하위 주제·키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
+//   (경로가 없는 서버. 앱은 페이지 그래프로 돌아간다). Galaxy 검색(GET /graph/search?q=, 계약 GraphSearch · BE #144)도 이 옵션일 때만 있다.
 //   --ai-off: 지금 BE(AI-off)처럼 GET /capabilities가 모두 false, 분석 요청은 503 AI_UNAVAILABLE, 그래프·추천 경로는 404.
 
 import { randomUUID } from 'node:crypto'
@@ -62,6 +62,8 @@ const invalid = (field, reason, message) =>
   new HttpError(400, 'VALIDATION_FAILED', message, { fields: [{ field, reason }] })
 
 const notFound = () => new HttpError(404, 'NOT_FOUND', '찾을 수 없습니다.')
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
 
@@ -632,19 +634,26 @@ function route(store, auth, req, parts, params, body, aiOff, galaxy = null) {
   }
   if (resource === 'graph' && !id && method === 'GET')
     return { status: 200, body: store.getGraph(params) }
-  // Galaxy 그래프 (계약 반영 전 가정, BE #143). --galaxy-demo가 아니면 지금 BE처럼 경로가 없다(404)
+  // Galaxy 그래프 (계약 GET /graph/topics, BE #143). --galaxy-demo가 아니면 경로가 없다(404)
   if (resource === 'graph' && id === 'topics' && method === 'GET') {
-    const level = galaxy?.get(sub ?? null)
-    if (!level) throw notFound()
+    if (!galaxy) throw notFound()
+    // UUID도 none도 아니면 400 (계약)
+    if (sub && sub !== 'none' && !UUID_RE.test(sub))
+      throw invalid('topicId', 'invalid', '주제 id가 올바르지 않습니다.')
+    const level = galaxy.get(sub ?? null)
+    if (!level) throw new HttpError(404, 'NOT_FOUND', '삭제된 주제입니다.')
     return { status: 200, body: level }
   }
-  // Galaxy 검색 (계약 반영 전 가정, BE #144). --galaxy-demo가 아니면 404(지금 BE와 같다)
+  // Galaxy 검색 (계약 GET /graph/search, BE #144). --galaxy-demo가 아니면 404
   if (resource === 'graph' && id === 'search' && !sub && method === 'GET') {
     if (!galaxy) throw notFound()
     const q = params.get('q') ?? ''
-    if (!q.trim()) throw new HttpError(400, 'VALIDATION_FAILED', '검색어가 비어 있습니다.')
+    if (!q.trim()) throw invalid('q', 'empty', '검색어를 입력하세요.')
     const limit = Number(params.get('limit') ?? 20)
-    return { status: 200, body: galaxy.search(q, Number.isFinite(limit) && limit > 0 ? limit : 20) }
+    // limit은 1~50 정수 (계약)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+      throw invalid('limit', 'invalid', 'limit은 1~50입니다.')
+    return { status: 200, body: galaxy.search(q, limit) }
   }
   if (resource === 'recommendation-jobs' && id && !sub && method === 'GET')
     return { status: 200, body: store.getRecommendationJob(id) }
