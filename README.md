@@ -66,3 +66,25 @@ npm run build                    # 배포용 빌드 (dist/)
 - 브랜치: `feat/<영역>-<내용>`, `fix/<영역>-<내용>` (예: `feat/sidebar-topic-tree`)
 - 커밋 메시지: `[fe] 주제 트리 펼치기·접기`
 - `.env`, `.env.local`은 커밋하지 않는다.
+
+## 개발자 로그 대시보드 (FE #50)
+
+`/dev/logs`에서 분석 작업 목록·상세를 조회한다. 일반 사용자 앱에는 진입 버튼이 없고, 기존 로그인 뒤 BE의 개발자 권한 검사(`FORBIDDEN`)를 통과해야 한다. 실제 계정 허용 목록은 BE의 `CAPSTONE_DEVELOPER_EMAILS` 설정을 따른다(FE에는 이메일 목록을 넣지 않음). OAuth 로그인 후에도 이 경로로 돌아온다. 조회 전용이며 계정 분석 초기화·삭제 버튼은 넣지 않는다.
+
+- 상태·기간은 `GET /developer/analysis-jobs`의 `status`, `from`, `to`, `limit=50`으로 거른다. 목록은 요청 시각(`createdAt`) 최신순이다.
+- 통계와 사용자·노트·작업 ID 검색은 **현재 페이지 기준**이다. 전체 작업 수·노트 제목·멈춘 단계·추천 수는 목록 API가 주지 않아 지어내지 않는다. 단계·추천 집계는 작업 상세에서 확인한다.
+- 상세는 `GET /developer/analysis-jobs/{jobId}`로 받으며 입력 노트별 사실 추출 캐시, 단계·operation·시도 횟수·소요, 분석 결과·추천 가능 수와 피드백 기록 수를 보인다. 미완료 단계의 `durationMs=0`은 실제 소요가 아니므로 `—`로 표시한다. 반복 피드백 이벤트가 포함되어 `답 없음` 수를 역산하지 않는다.
+- 다음 페이지는 계약대로 마지막 행의 `createdAt`을 `to`(제외)에 넣는다. 같은 `createdAt`이 페이지 경계에 걸리면 항목이 누락될 수 있는 API 한계가 있으며, 완전한 순회에는 BE의 복합 커서 계약이 필요하다. 필터 변경·새로 고침은 첫 페이지로 돌아간다.
+- 개발자 응답은 서버 `no-store`, FE 쿼리는 사용자별 키·`staleTime=0`·`gcTime=0`을 사용한다. 요청 실패·권한 거부·오프라인 재조회 대기 때 과거 기록을 숨기고 세션 만료 시 로그 화면을 내린다. 만료 안내의 “다시 로그인”은 현재 URL을 새로 열어 상세 경로를 유지한다.
+
+mock 확인:
+
+```bash
+npm run mock -- --developer-demo  # 합성 작업 56건, 성공·실패·진행·대기·null 기록 포함
+VITE_API_BASE_URL=http://localhost:4010 npm run dev
+# http://localhost:5173/dev/logs → 개발용 로그인
+```
+
+기본 `npm run mock`는 개발자 API가 `403 FORBIDDEN`이다. `--developer-empty`는 빈 목록이며 `--delay 500`을 함께 쓰면 로딩 화면을 확인한다. 이 mock은 실제 사용자·운영 로그를 사용하지 않으며 AI-off와 독립적으로 조회된다.
+
+디자인: Figma `06 Wireframes · 개발자 도구`의 WD-01·WD-02·WD-03·빈 결과·로딩·실패 필터·성공 상세·Dark. 실제 계약에 없는 예시 정보와 미정 초기화 화면 WD-04는 제외했다. 토큰·Button·Icon·StatusPill은 기존 구현을 재사용하고 refresh 아이콘은 Figma 제공 SVG를 저장했다. 새로운 안내 문구는 이 절의 계약 차이·조회 범위를 설명하기 위해 기존 말투에 맞췄다.

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App } from './app/App'
+import { AppEntry } from './app/AppEntry'
 import { queryClient } from './app/queryClient'
 import { ToastProvider } from './components/Toast'
 import { AuthGate } from './features/auth/AuthGate'
@@ -15,7 +15,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <AuthGate>
-          <App />
+          <AppEntry />
         </AuthGate>
       </ToastProvider>
     </QueryClientProvider>
