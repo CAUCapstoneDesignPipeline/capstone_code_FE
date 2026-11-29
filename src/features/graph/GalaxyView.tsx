@@ -294,6 +294,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
               {isRecommendedKeyword(keyword) && (
                 <span className={styles.recommendedTag}>새로 이해한 지식 · </span>
               )}
+              {keyword.confused && <span>? 이해 안 됨 · </span>}
               페이지 {keyword.documents.length}개
             </p>
             {keyword.documents.length > 0 ? (

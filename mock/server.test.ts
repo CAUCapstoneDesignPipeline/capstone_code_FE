@@ -826,6 +826,145 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect(errorCode(bad)).toBe('VALIDATION_FAILED')
     })
 
+    it.each(['known', 'understood'])(
+      'confused 뒤 %s로 답하면 키워드·주제·검색 표시가 사라진다',
+      async (action) => {
+        const a = (await call('POST', '/notes', { title: 'WAL A' })).data
+        const b = (await call('POST', '/notes', { title: 'WAL B' })).data
+        for (const n of [a, b])
+          await call('PUT', `/notes/${n.id}`, {
+            title: n.title,
+            body: '**wal**을 먼저 기록한다.',
+            version: 0,
+          })
+        const created = (await call('POST', `/notes/${a.id}/recommendation-jobs`)).data
+        let cards: { id: string }[] = []
+        for (let i = 0; i < 100; i++) {
+          const job = (await call('GET', `/recommendation-jobs/${created.id}`)).data
+          if (job.status === 'completed') {
+            cards = job.recommendations
+            break
+          }
+          await new Promise((r) => setTimeout(r, 10))
+        }
+        expect(cards).toHaveLength(1)
+        const marked = async () => {
+          const root = await level()
+          const db = named(root, 'DB')
+          const inside = await level(db.id)
+          const results = (await call('GET', '/graph/search?q=wal')).data.results
+          return [
+            db.hasConfused,
+            inside.keywords.find((k) => k.label === 'WAL')?.confused,
+            results[0].confused,
+          ]
+        }
+        expect(await marked()).toEqual([false, false, false])
+        expect(
+          (await call('POST', `/recommendations/${cards[0].id}/feedback`, { action: 'confused' }))
+            .status,
+        ).toBe(204)
+        expect(await marked()).toEqual([true, true, true])
+        expect(
+          (await call('POST', `/recommendations/${cards[0].id}/feedback`, { action })).status,
+        ).toBe(204)
+        expect(await marked()).toEqual([false, false, false])
+      },
+    )
+
+    it('고정 데모 키워드도 실제 추천에 최종 답을 보내면 표시를 해제한다', async () => {
+      const notes = []
+      for (const title of ['TTL A', 'TTL B']) {
+        const n = (await call('POST', '/notes', { title })).data
+        await call('PUT', `/notes/${n.id}`, { title, body: '**TTL**을 정한다.', version: 0 })
+        notes.push(n)
+      }
+      const created = (await call('POST', `/notes/${notes[0].id}/recommendation-jobs`)).data
+      let cardId = ''
+      for (let i = 0; i < 100; i++) {
+        const job = (await call('GET', `/recommendation-jobs/${created.id}`)).data
+        if (job.status === 'completed') {
+          cardId = job.recommendations[0].id
+          break
+        }
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      expect(cardId).not.toBe('')
+      await call('POST', `/recommendations/${cardId}/feedback`, { action: 'confused' })
+      expect((await level('none')).keywords.find((k) => k.label === 'TTL')?.confused).toBe(true)
+      await call('POST', `/recommendations/${cardId}/feedback`, { action: 'known' })
+      expect((await level('none')).keywords.find((k) => k.label === 'TTL')?.confused).toBe(false)
+      expect((await level()).unassigned?.hasConfused).toBe(false)
+    })
+
+    it('근거를 지웠다 되돌려도 같은 추천의 이해 안 됨 표시가 되살아나지 않는다', async () => {
+      const notes = []
+      const body = '**WAL**을 기록한다.'
+      for (const title of ['복원 A', '복원 B']) {
+        const n = (await call('POST', '/notes', { title })).data
+        await call('PUT', `/notes/${n.id}`, { title, body, version: 0 })
+        notes.push(n)
+      }
+      const created = (await call('POST', `/notes/${notes[0].id}/recommendation-jobs`)).data
+      let cardId = ''
+      for (let i = 0; i < 100; i++) {
+        const job = (await call('GET', `/recommendation-jobs/${created.id}`)).data
+        if (job.status === 'completed') {
+          cardId = job.recommendations[0].id
+          break
+        }
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      expect(cardId).not.toBe('')
+      await call('POST', `/recommendations/${cardId}/feedback`, { action: 'confused' })
+      await call('PUT', `/notes/${notes[0].id}`, { title: notes[0].title, body: '', version: 1 })
+      await call('PUT', `/notes/${notes[0].id}`, { title: notes[0].title, body, version: 2 })
+      expect((await call('GET', '/graph/search?q=WAL')).data.results[0].confused).toBe(false)
+      expect(
+        errorCode(await call('POST', `/recommendations/${cardId}/feedback`, { action: 'known' })),
+      ).toBe('RECOMMENDATION_STALE')
+      const replay = (await call('POST', `/notes/${notes[0].id}/recommendation-jobs`)).data
+      let replayed: { id: string; freshness: string; revision: number } | undefined
+      for (let i = 0; i < 100; i++) {
+        const job = (await call('GET', `/recommendation-jobs/${replay.id}`)).data
+        if (job.status === 'completed') {
+          replayed = job.recommendations.find((r: { id: string }) => r.id === cardId)
+          break
+        }
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      expect(replayed).toMatchObject({ revision: 1, freshness: 'evidence_lost' })
+      expect((await call('GET', '/graph/search?q=WAL')).data.results[0].confused).toBe(false)
+    })
+
+    it('같은 키워드의 다른 confused 추천은 유지하고 근거 노트가 삭제되면 해제한다', async () => {
+      const notes = []
+      for (const title of ['WAL A', 'WAL B', 'WAL C']) {
+        const n = (await call('POST', '/notes', { title })).data
+        await call('PUT', `/notes/${n.id}`, { title, body: '**WAL**을 기록한다.', version: 0 })
+        notes.push(n)
+      }
+      const created = (await call('POST', `/notes/${notes[0].id}/recommendation-jobs`)).data
+      let cards: { id: string; evidenceB: { noteId: string } }[] = []
+      for (let i = 0; i < 100; i++) {
+        const job = (await call('GET', `/recommendation-jobs/${created.id}`)).data
+        if (job.status === 'completed') {
+          cards = job.recommendations
+          break
+        }
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      expect(cards).toHaveLength(2)
+      for (const card of cards)
+        await call('POST', `/recommendations/${card.id}/feedback`, { action: 'confused' })
+      await call('POST', `/recommendations/${cards[0].id}/feedback`, { action: 'known' })
+      const confused = async () =>
+        (await call('GET', '/graph/search?q=WAL')).data.results[0].confused
+      expect(await confused()).toBe(true)
+      await call('DELETE', `/notes/${cards[1].evidenceB.noteId}`)
+      expect(await confused()).toBe(false)
+    })
+
     it('"이해 안 됨": 키워드 confused, 주제·미분류 hasConfused는 하위까지 본다. 주제 안 단계의 unassigned는 null', async () => {
       const root = await level()
       expect(named(root, '네트워크').hasConfused).toBe(true)

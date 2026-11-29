@@ -185,6 +185,9 @@ export function createStore(analysisOptions) {
   const topicView = (t) => ({ ...t, noteCount: notesIn(t.id).length })
 
   return {
+    /** Galaxy 데모의 피드백 표시. @param {string} label */
+    isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
+
     listTopics() {
       const list = [...topics.values()].sort(
         (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko'),
@@ -343,6 +346,7 @@ export function createStore(analysisOptions) {
       assertTitleFree(note.topicId, title, id)
       Object.assign(note, { title, body: text, version: note.version + 1, updatedAt: now() })
       analysis.inputChanged(note)
+      recommendations.refreshEvidence()
       return { ...note }
     },
 
@@ -350,6 +354,7 @@ export function createStore(analysisOptions) {
     deleteNote(id) {
       noteOr404(id)
       notes.delete(id)
+      recommendations.refreshEvidence()
       analysis.forget(id)
     },
 

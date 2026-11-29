@@ -137,3 +137,14 @@ describe('검색창 키보드', () => {
     expect(searchKeyAction('a', open)).toBeNull()
   })
 })
+
+it('검색 결과에 ◆와 이해 안 됨을 함께 표시하고 false 응답이면 해제한다', () => {
+  const result = {
+    kind: 'keyword' as const,
+    origin: 'generated' as const,
+    path: [net],
+    confused: true,
+  }
+  expect(searchResultMeta(result)).toBe('키워드 ◆ · ? 이해 안 됨 · 전체 › 네트워크')
+  expect(searchResultMeta({ ...result, confused: false })).toBe('키워드 ◆ · 전체 › 네트워크')
+})

@@ -100,10 +100,8 @@ describe('Galaxy를 다시 받는 때 (PR #46 리뷰 1)', () => {
     expect(stale(qc)).toBe(false)
   })
 
-  it("'이해함'을 기록하면 다시 받는다. 다른 답·실패면 아니다", async () => {
+  it("'이해함'을 기록하면 다시 받는다. 실패면 아니다", async () => {
     send.mockResolvedValue(undefined)
-    await submitRecommendationAnswer(qc, 'a', 'known')
-    expect(stale(qc)).toBe(false)
     send.mockRejectedValueOnce(new ApiError('NETWORK_ERROR', '연결 실패', 0))
     await submitRecommendationAnswer(qc, 'b', 'understood').catch(() => {})
     expect(stale(qc)).toBe(false)
