@@ -36,6 +36,8 @@ API 주소는 `.env.local`의 `VITE_API_BASE_URL`로 정한다.
   - `npm run mock -- --external-knowledge`: 추천 카드에 예시 외부 지식을 넣는다. 기본은 지금 AI처럼 `null`이다.
   - 추천 챗봇(SSE)은 카드 결론을 넣은 예시 답을 몇 글자씩 보낸다. 질문에 `끊김`을 넣으면 답 중간에 `CHAT_INTERRUPTED`로 끊긴다. `npm run mock -- --chat-off`면 챗봇이 503 `AI_UNAVAILABLE`이다.
   - `npm run mock -- --galaxy-demo`면 Galaxy 그래프(주제 단계 그래프, `GET /graph/topics`, 계약 `TopicGraph`)를 준다. 시작할 때 데모 주제·노트를 만들고, 하위 주제·키워드는 `mock/fakeGalaxy.mjs`의 고정 데이터다(가짜 서버 저장소에는 주제 계층이 없다). Galaxy 검색(`GET /graph/search?q=`, 계약 `GraphSearch`)도 이 옵션일 때만 있다(같은 이름 '타임아웃'이 두 경로에, 3단계 깊이 '패킷 페이싱' ◆, 미분류 '캐시', "이해 안 됨"(`confused`) 키워드 '3-way 핸드셰이크'·'TTL'). 이 옵션이 없으면 경로가 404라 그래프 화면은 페이지 그래프를 보인다.
+  - Galaxy의 “이해 안 됨”은 노드의 `? 이해 안 됨` 문구와 점선 테두리, 검색 결과·키워드 문서 목록의 같은 문구로 구분한다 (#49). 기존 ◆·주제 색·추천 점은 유지한다.
+  - `--galaxy-demo`는 TTL·3-way 핸드셰이크에 예시 표시를 준다. 기존 데모 키워드(예: WAL)를 `**WAL**`처럼 두 노트에 써 추천을 만든 뒤 “이해가 안 됨”으로 답하면 그래프·검색에도 반영된다. 같은 추천에 “이해함”·“알고 있던 내용”으로 답하면 해제되고, 같은 키워드에 다른 confused 추천이 남으면 유지된다. 고정 예시도 해당 키워드에 실제 mock 피드백이 생기면 그 상태를 우선한다. 근거 소실은 같은 revision에서 본문을 복원해도 해제되지 않는다.
   - `npm run mock -- --fail-feedback`면 추천 카드의 답(feedback)이 모두 500 `INTERNAL`이다. 카드를 노트에 끌어다 놓은 뒤 '이해함'을 보내지 못하는 경우(다시 보내기 → 카드 위 안내)를 본다.
   - `npm run mock -- --fail-note-save`면 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL`이다. 카드를 넣은 뒤 저장이 실패하는 경우(카드 위 "아직 저장되지 않았어요" → 다시 시도)를 본다.
   - `npm run mock -- --ai-off`: 지금 BE(AI-off)와 같게 `GET /capabilities`가 모두 `false`이고, 분석 요청은 503 `AI_UNAVAILABLE`, 그래프 경로는 404다. 앱은 이때 분석 상태를 조회하지 않고 패널·그래프 화면에 "아직 사용할 수 없습니다"를 보인다.

@@ -75,7 +75,7 @@ export const keys = {
   galaxyPath: (userId: string) => ['galaxyPath', userId] as const,
   /**
    * Galaxy 검색 (GET /graph/search, BE #144). ['galaxy'] 밖에 두어 refreshGalaxy로 다시 받지 않는다:
-   * 결과 목록을 보는 동안 목록이 바뀌거나 고른 자리가 밀리지 않게. 검색어를 바꾸면 새로 받는다
+   * 일반 그래프 갱신으로 고른 자리가 밀리지 않게 한다. 피드백 성공 뒤에는 상태 표시를 갱신한다
    */
   graphSearchAll: ['graphSearch'] as const,
   graphSearch: (q: string) => ['graphSearch', q] as const,
@@ -239,6 +239,9 @@ export const GALAXY_REFRESH_REASONS = {
   recommendationCompleted: '추천 작업 완료',
   /** '이해함' 기록 성공 (추천 지식 ◆가 그래프에 들어간다). submitRecommendationAnswer */
   understood: "'이해함' 기록",
+  /** 이해 안 됨 표시를 더하거나 해제한다 (#49). submitRecommendationAnswer */
+  confused: "'이해가 안 됨' 기록",
+  known: "'알고 있던 내용' 기록",
   /** 주제 만들기. afterTopicCreated */
   topicCreated: '주제 생성',
   /** 주제 이름 바꾸기. afterTopicRenamed */
@@ -484,8 +487,14 @@ export async function submitRecommendationAnswer(
   try {
     await sendFeedbackWithRetry(recommendationId, action, options.retryDelaysMs ?? [])
     setSending(-1)
-    // '이해함'은 그래프에 반영된다 (추천 지식 ◆). Galaxy를 다시 받는다
-    if (action === 'understood') void refreshGalaxy(qc, 'understood')
+    // 어떤 답이든 이해 안 됨 표시가 바뀔 수 있다. 성공한 서버 상태를 그래프와 검색에 반영한다 (#49)
+    // 답 전송 전에 시작된 첫 조회(캐시 없음)까지 취소해야 오래된 응답을 재사용하지 않는다.
+    await Promise.all([
+      qc.cancelQueries({ queryKey: keys.galaxy }),
+      qc.cancelQueries({ queryKey: keys.graphSearchAll }),
+    ])
+    void refreshGalaxy(qc, action)
+    void qc.invalidateQueries({ queryKey: keys.graphSearchAll })
   } catch (e) {
     // 답을 먼저 되돌리고 전송 중 표시를 지운다. 반대로 하면 그 사이 실패한 답이 확정된 답으로 보여
     // 추천을 합칠 때 카드가 빠질 수 있다.
