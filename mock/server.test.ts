@@ -940,3 +940,40 @@ describe('Galaxy 검색 (계약 GraphSearch · BE #144, --galaxy-demo)', () => {
     })
   })
 })
+
+describe('MCP 연결 동의 (계약 반영 전 가정, BE #163)', () => {
+  it('요청을 보여 주고, 허용하면 돌아갈 주소를 주며 같은 요청은 다시 쓸 수 없다', async () => {
+    const id = `req-${randomUUID()}`
+    const shown = await call('GET', `/oauth/requests/${id}`)
+    expect(shown.status).toBe(200)
+    expect(shown.data).toMatchObject({
+      clientName: 'Claude',
+      redirectHost: 'claude.ai',
+      localClient: false,
+      scopes: ['capstone:read', 'capstone:write'],
+    })
+    const decided = await call('POST', `/oauth/requests/${id}/decision`, {
+      approve: true,
+      allowWrite: false,
+    })
+    expect(decided.data).toEqual({ redirectUrl: '/?mockOAuth=approved&write=false' })
+    expect(errorCode(await call('GET', `/oauth/requests/${id}`))).toBe('NOT_FOUND')
+  })
+
+  it('만료된 요청은 404, 읽기 전용·루프백 요청, 로그인 필요', async () => {
+    expect(errorCode(await call('GET', '/oauth/requests/expired-1'))).toBe('NOT_FOUND')
+    expect((await call('GET', `/oauth/requests/readonly-${randomUUID()}`)).data.scopes).toEqual([
+      'capstone:read',
+    ])
+    expect((await call('GET', `/oauth/requests/local-${randomUUID()}`)).data).toMatchObject({
+      clientName: 'Claude Code',
+      localClient: true,
+    })
+    expect((await call('GET', '/oauth/requests/x', undefined, false)).status).toBe(401)
+    const denied = await call('POST', `/oauth/requests/deny-${randomUUID()}/decision`, {
+      approve: false,
+      allowWrite: true,
+    })
+    expect(denied.data).toEqual({ redirectUrl: '/?mockOAuth=denied' })
+  })
+})

@@ -127,6 +127,11 @@
 - [ ] 챗봇 답변 중·실패 상태 디자인 — 팀(디자인) — 미확인 (Figma 확인 안 함). #34는 기존 Banner·말풍선으로 최소한만 보인다
 - [x] 추천 status·revision 명세 PR 작성 주체 (FE 초안 vs BE #77) — 팀 — 11/11 회의 (BE가 docs PR #22로 작성)
 
+### C-MCP. MCP 연결 동의 (FE #54, BE #163)
+
+- 계약 반영 전 가정: `GET /oauth/requests/{request}`(`clientName`, `redirectHost`, `localClient`, `scopes`, `expiresAt`)와 `POST /oauth/requests/{request}/decision`(`approve`, `allowWrite` → `redirectUrl`)은 BE PR #165를 따랐고 docs `api/openapi.yaml`에 아직 없다. 계약에 들어가면 `src/api/oauth.ts`를 맞춘다.
+- 동의 화면(`/oauth/consent`)은 Figma에 없어 로그인 카드의 틀과 말투를 썼다. 디자인이 정해지면 바꾼다.
+
 ## D. FE가 정할 것
 
 - [ ] 그래프 데이터의 `topics` 유지 여부와 주제 없이 배치하는 방식 (회의록 31행). 정하면 docs PR 초안으로 계약의 `TBD: topics 유지 여부`(`src/api/schema.gen.ts`에 남은 주석)를 정리한다. #26 병합 뒤 진행.

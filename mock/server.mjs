@@ -571,6 +571,53 @@ function readCookie(header, name) {
 }
 
 /**
+ * 원격 MCP 연결 동의 (BE #163, 계약 반영 전 가정). 요청 id가 expired로 시작하면 만료된 요청(404),
+ * readonly로 시작하면 읽기 권한만 요청한다. 한 번 허용·거부한 요청은 다시 쓸 수 없다(404).
+ * 허용·거부 뒤 돌아갈 주소는 Claude 대신 앱 첫 화면이다(?mockOAuth=approved|denied).
+ */
+/** @type {Set<string>} */
+const decidedConsents = new Set()
+/**
+ * @param {Auth} auth @param {import('node:http').IncomingMessage} req @param {string[]} parts
+ * @param {unknown} body
+ * @returns {Reply}
+ */
+function consentRoute(auth, req, parts, body) {
+  const decision = /** @type {{ approve?: unknown, allowWrite?: unknown } | undefined} */ (body)
+  const method = req.method ?? 'GET'
+  const [, requests, requestId, action, ...rest] = parts
+  auth.requireUser(req.headers.authorization)
+  if (requests !== 'requests' || !requestId || rest.length) throw notFound()
+  if (requestId.startsWith('expired') || decidedConsents.has(requestId)) {
+    throw new HttpError(
+      404,
+      'NOT_FOUND',
+      '연결 요청이 만료되었거나 이미 처리되었습니다. Claude에서 다시 연결하세요.',
+    )
+  }
+  if (!action && method === 'GET') {
+    const readOnly = requestId.startsWith('readonly')
+    return {
+      status: 200,
+      body: {
+        clientName: requestId.startsWith('local') ? 'Claude Code' : 'Claude',
+        redirectHost: requestId.startsWith('local') ? 'localhost' : 'claude.ai',
+        localClient: requestId.startsWith('local'),
+        scopes: readOnly ? ['capstone:read'] : ['capstone:read', 'capstone:write'],
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      },
+    }
+  }
+  if (action === 'decision' && method === 'POST') {
+    decidedConsents.add(requestId)
+    const result =
+      decision?.approve === true ? `approved&write=${decision?.allowWrite === true}` : 'denied'
+    return { status: 200, body: { redirectUrl: `/?mockOAuth=${result}` } }
+  }
+  throw notFound()
+}
+
+/**
  * @param {Store} store @param {Auth} auth @param {import('node:http').IncomingMessage} req
  * @param {string[]} parts @param {URLSearchParams} params @param {unknown} body @param {boolean} aiOff
  * @param {ReturnType<typeof seedGalaxyDemo> | null} [galaxy] --galaxy-demo일 때만 있다
@@ -578,6 +625,7 @@ function readCookie(header, name) {
  */
 function route(store, auth, req, parts, params, body, aiOff, galaxy = null) {
   const method = req.method ?? 'GET'
+  if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
   const [resource, id, sub, ...rest] = parts
   if (rest.length) throw notFound()
 

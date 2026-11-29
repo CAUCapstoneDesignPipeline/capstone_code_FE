@@ -25,7 +25,7 @@ type AuthState =
  * - /login?error=: 로그인 실패 이유를 보인다
  * - 작업 중 refresh까지 401이면 화면을 그대로 둔 채 "로그인이 만료되었습니다" 창을 띄운다
  */
-export function AuthGate({ children }: { children: ReactNode }) {
+export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo?: string }) {
   const qc = useQueryClient()
   // 처음 연 주소. effect에서 주소를 바꾸므로(StrictMode는 effect를 두 번 부른다) 한 번만 읽어 둔다.
   const [route] = useState(readRoute)
@@ -110,7 +110,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   )
 
   if (state.kind === 'loading') return null
-  if (state.kind === 'signedOut') return <LoginScreen error={state.error} />
+  if (state.kind === 'signedOut') return <LoginScreen error={state.error} returnTo={returnTo} />
   return (
     <AuthContext.Provider value={value}>
       {children}
@@ -142,7 +142,11 @@ function readRoute(): Route {
 /** 로그인 팝업이면 앱 창에 알린다. 알릴 수 없으면 false (이 창에서 그대로 로그인한다) */
 function notifyOpener(): boolean {
   try {
-    ;(window.opener as Window).postMessage(LOGIN_DONE_MESSAGE, window.location.origin)
+    const opener = window.opener as Window
+    // 다른 사이트가 연 창(예: Claude가 연 연결 창)은 앱의 다시 로그인 팝업이 아니다. 닫지 않고 이어 간다.
+    // 다른 출처 창의 location을 읽으면 예외가 나서 아래 catch로 간다.
+    if (opener.location.origin !== window.location.origin) return false
+    opener.postMessage(LOGIN_DONE_MESSAGE, window.location.origin)
     return true
   } catch {
     return false
