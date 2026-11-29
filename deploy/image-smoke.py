@@ -79,6 +79,14 @@ def proxy_checks(port):
         'url': '/api/probe?keep=yes', 'authorization': 'Bearer probe', 'cookie': 'probe=one',
         'origin': 'https://capsnote.art', 'bodyBytes': 12 * 1024 * 1024}
     assert headers['Set-Cookie'] == 'probe=ok; HttpOnly; Secure; SameSite=Strict'
+    # 원격 MCP OAuth 메타데이터 두 경로는 BE로 가고, 인증 헤더·쿠키는 넘기지 않는다.
+    for path in ['/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource',
+                 '/.well-known/oauth-protected-resource/api/mcp']:
+        status, body, headers = request(port, path, headers={'Authorization': 'Bearer probe', 'Cookie': 'probe=one'})
+        echoed = json.loads(body)
+        assert status == 403 and echoed['url'] == path, path
+        assert 'authorization' not in echoed and 'cookie' not in echoed, path
+        assert 'no-store' in headers['Cache-Control'], path
 
 
 try:
@@ -90,7 +98,9 @@ try:
     port = start_web('-api')
     status, body, headers = request(port, '/auth/callback')
     assert status == 200 and b'api-only' in body and headers['Cache-Control'] == 'no-store'
-    for path in ['/actuator/health', '/swagger-ui.html', '/v3/api-docs', '/internal', '/ai', '/api/auth/dev/token']:
+    for path in ['/actuator/health', '/swagger-ui.html', '/v3/api-docs', '/internal', '/ai', '/api/auth/dev/token',
+                 '/.git/config', '/.env', '/.well-known/security.txt', '/.well-known/oauth-authorization-server/x',
+                 '/.well-known/oauth-protected-resource/api/notes']:
         assert request(port, path)[0] == 404, path
     assert request(port, '/api/notes')[0] == 502
     helper = os.environ.get('PROXY_TEST_HELPER')
@@ -116,7 +126,8 @@ try:
     proxy_checks(notes_port)
     print(json.dumps({'amd64': True, 'nonRoot': True, 'apiOnlyDefault': True, 'notesWebSpa': True,
                       'apiStatusBodyAllowPreserved': True, 'noStore': True, 'refreshLogoutCookie': True,
-                      'oauthRedirect': True, 'aiOff503NoRetryAfter': True, 'syntheticOnly': True}))
+                      'oauthRedirect': True, 'aiOff503NoRetryAfter': True, 'mcpOAuthMetadata': True,
+                      'syntheticOnly': True}))
 finally:
     for name in reversed(created):
         subprocess.run(['docker', 'rm', '-f', '-v', name], capture_output=True)
