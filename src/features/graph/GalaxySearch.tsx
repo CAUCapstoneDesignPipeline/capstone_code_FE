@@ -14,7 +14,7 @@ import styles from './GraphView.module.css'
 const GALAXY_SEARCH_DELAY_MS = 300
 const SEARCH_MAX = 100
 
-/** 검색 API가 없을 때(지금 BE, 404) 검색창의 툴팁. Figma에 없어 직접 쓴 문구 */
+/** 검색 경로가 없는 서버(404)에서 검색창의 툴팁. Figma에 없어 직접 쓴 문구 */
 const GALAXY_SEARCH_UNAVAILABLE = '검색은 아직 사용할 수 없습니다.'
 
 interface Props {
@@ -41,7 +41,7 @@ export function GalaxySearch({ onSelect }: Props) {
   const current = results.length > 0 ? Math.min(active, results.length - 1) : -1
   const showList = open && query.trim() !== '' && !unavailable
 
-  // 검색 API가 없으면(지금 BE) 검색창을 끈다. 목록을 닫으며 결과(오류)를 지워도 꺼진 채로 둔다
+  // 검색 경로가 없으면(404) 검색창을 끈다. 목록을 닫으며 결과(오류)를 지워도 꺼진 채로 둔다
   const notFound = isApiError(search.error, 'NOT_FOUND')
   if (notFound && !unavailable) {
     setUnavailable(true)

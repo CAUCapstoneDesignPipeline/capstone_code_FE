@@ -96,16 +96,19 @@
 - [x] 1단계: 2D + 단계 이동, mock (`npm run mock -- --galaxy-demo`)
 - [ ] 2D/3D 토글 (상단 막대 오른쪽 자리를 비워 둠), 3D 라이브러리 검토
 - [ ] 폴더 사이드바 트리 (하위 폴더 생성·이동·펼치기) — BE #141 필요
-- [ ] 실제 BE 연결 — BE #143. **계약 반영 전 가정**: `src/api/topicGraph.ts`의 경로(`GET /graph/topics`, `GET /graph/topics/{topicId}`)와 필드 중 `childTopicCount`, `hasRecommended`(주제), `topicId`(키워드, 미분류면 null), 최상위의 `unassigned`(미분류 키워드 요약)와 `GET /graph/topics/none`(미분류 키워드)은 #143 본문에 없어 FE가 더한 것이다. docs 계약이 나오면 이 파일만 바꾼다
+- [x] 타입·mock을 계약에 맞춤 (#52): docs `api/openapi.yaml`의 `GET /graph/topics`, `GET /graph/topics/{topicId}`(`none` = 미분류), `TopicGraph`. BE #143·#156이 be main에 있다
+- [ ] 실제 BE로 최상위 → 하위 주제 → 키워드 이동 확인 (로그인이 필요해 #52에서는 확인하지 못함)
+- [ ] "이해 안 됨" 표시 — #49. 값(`keywords[].confused`, `topics[].hasConfused`, `unassigned.hasConfused`)은 Galaxy 요소 데이터(`GalaxyNodeData.confused`)까지 오지만 그리지 않는다. 모양·색은 디자인에서 정한다
 - [ ] 줌으로 단계를 바꾸는 배율 `GALAXY_LEVEL_ZOOM`(1.8) 실측 후 조정 (`src/features/graph/galaxy.ts`)
 - [x] Galaxy를 다시 받는 때를 `GALAXY_REFRESH_REASONS`·`refreshGalaxy`(`src/data/queries.ts`) 한 곳에 모음: 추천 작업 완료, "이해함" 기록, 주제 생성·삭제·이름 변경, 노트 삭제, 노트의 주제 이동. 노트 본문 저장은 다시 받지 않음
-- [ ] 주제 이동(다른 주제 아래로)은 BE #141 전이라 API가 없어 `topicMoved` 자리만 있다. API가 생기면 그 mutation에서 `refreshGalaxy(qc, 'topicMoved')`
+- [ ] 주제 이동(다른 주제 아래로): 계약 `PUT /topics/{topicId}/parent`(BE #141)는 있지만 FE에 이 호출과 화면이 없어 `topicMoved` 자리만 있다. 이동 mutation을 만들면 그 onSuccess에서 `refreshGalaxy(qc, 'topicMoved')`
 - [ ] 줌 판단 상수 `GALAXY_LEVEL_QUIET_MS`(400)·`GALAXY_WHEEL_FRESH_MS`(300) 실측 후 조정 (`src/features/graph/galaxyZoom.ts`)
 - [ ] 노드를 키보드로 고를 수 없다 (경로·− + 버튼만 키보드로 된다). 페이지 그래프도 같다. 검색(↑↓·Enter)으로는 갈 수 있다
 - [x] 검색 (W3-22g): 그래프 왼쪽 위, 주제·키워드만, 고르면 한 단계씩 확대하며 감 (`galaxyNavigate.ts`), mock
-- [ ] 검색 실제 BE 연결 — BE #144. **계약 반영 전 가정**: `src/api/graphSearch.ts`의 `GET /graph/search?q=&limit=`와 `kind`·`id`·`name`·`origin`·`path`. 주제 결과의 `origin`(늘 extracted)과 미분류 키워드의 `path: [{ id: 'none', name: '미분류' }]`는 #144 본문에 없어 FE가 정한 것이다. 지금 BE(404)에서는 검색창을 끄고 툴팁을 보인다
+- [x] 검색 타입·mock을 계약에 맞춤 (#52): `GET /graph/search?q=&limit=`, `GraphSearch`(`confused` 포함). 경로가 없는 서버(404)에서는 검색창을 끄고 툴팁을 보인다
+- [ ] 검색을 실제 BE로 확인 (#52에서는 확인하지 못함)
 - [ ] 검색 단계당 확대 시간 `GALAXY_SEARCH_STEP_MS`(350)·도착 확대 `GALAXY_ARRIVAL_ZOOM`(1.4) 실측 후 조정
-- 실제 BE(경로 없음, 404)에서는 지금처럼 페이지 그래프를 안내와 함께 보인다. #143이 나오면 저절로 Galaxy로 바뀐다
+- Galaxy 경로가 없는 서버(404)에서는 페이지 그래프를 안내와 함께 보인다. 경로가 있으면 Galaxy를 보인다
 
 ## C. 다른 쪽 결정 대기
 

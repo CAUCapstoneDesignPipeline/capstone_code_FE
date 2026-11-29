@@ -14,7 +14,7 @@ interface Props {
   onOpenNote: (noteId: string) => void
 }
 
-/** Galaxy 경로가 아직 없는 서버(지금 BE)에서 페이지 그래프 위에 보이는 안내 */
+/** Galaxy 경로가 없는 서버(404)에서 페이지 그래프 위에 보이는 안내 */
 export const GALAXY_UNAVAILABLE_NOTICE =
   '주제 단계 그래프(Galaxy)는 아직 서버에서 쓸 수 없어 페이지 그래프를 보여 줍니다.'
 
@@ -31,8 +31,8 @@ function useColorKeys() {
 
 /**
  * 그래프 화면. Galaxy 그래프(주제 단계, FE #44)가 기존 페이지 그래프 자리를 대체한다 (11/16 결정).
- * 최상위 단계(GET /graph/topics)를 먼저 받아 본다. 경로가 없으면(404 NOT_FOUND, 지금 BE·mock 기본) 페이지 그래프를 안내와 함께 보인다.
- * BE #143이 경로를 만들면 저절로 Galaxy가 보인다. 그래프가 꺼져 있으면(AI-off) 페이지 그래프의 꺼짐 안내를 그대로 쓴다.
+ * 최상위 단계(GET /graph/topics, BE #143)를 먼저 받아 본다. 경로가 없으면(404 NOT_FOUND, 예: --galaxy-demo 없는 mock)
+ * 페이지 그래프를 안내와 함께 보인다. 그래프가 꺼져 있으면(AI-off) 페이지 그래프의 꺼짐 안내를 그대로 쓴다.
  */
 export function GraphView({ onOpenNote }: Props) {
   const capabilities = useCapabilities()

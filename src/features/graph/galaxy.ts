@@ -91,6 +91,7 @@ export function levelTopics(graph: TopicGraph, path: GalaxyPath): TopicGraphTopi
       hasChildren: false,
       childTopicCount: 0,
       hasRecommended: u.hasRecommended,
+      hasConfused: u.hasConfused,
     },
   ]
 }
@@ -137,6 +138,11 @@ export interface GalaxyNodeData {
   kind: 'topic' | 'keyword'
   size: number
   colorKey: TopicColorKey
+  /**
+   * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함).
+   * 값만 실어 두고 아직 그리지 않는다. 모양·색은 #49에서 정한다
+   */
+  confused: boolean
 }
 
 export interface GalaxyElements {
@@ -176,6 +182,7 @@ export function galaxyElements(
       kind: 'topic' as const,
       size: topicDiameter(t.keywordCount),
       colorKey: colorOf(t.id),
+      confused: t.hasConfused,
     },
     classes: ['topic', t.hasRecommended ? 'has-recommended' : ''].filter(Boolean).join(' '),
   }))
@@ -186,6 +193,7 @@ export function galaxyElements(
       kind: 'keyword' as const,
       size: keywordDiameter(k.conceptCount),
       colorKey: colorOf(k.id),
+      confused: k.confused,
     },
     classes: ['keyword', isRecommendedKeyword(k) ? 'recommended' : ''].filter(Boolean).join(' '),
   }))

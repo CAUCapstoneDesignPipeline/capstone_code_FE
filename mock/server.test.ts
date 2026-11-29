@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createMockServer } from './server.mjs'
@@ -713,7 +714,7 @@ describe('AI 기능 여부 (AI-off 계약)', () => {
   })
 })
 
-describe('Galaxy 그래프 (계약 반영 전 가정 · BE #143, --galaxy-demo)', () => {
+describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () => {
   type Level = {
     topics: {
       id: string
@@ -722,15 +723,18 @@ describe('Galaxy 그래프 (계약 반영 전 가정 · BE #143, --galaxy-demo)'
       hasChildren: boolean
       childTopicCount: number
       hasRecommended: boolean
+      hasConfused: boolean
     }[]
     keywords: {
       id: string
       label: string
       origin: string
       topicId: string
+      confused: boolean
       documents: { noteId: string; title: string }[]
     }[]
     edges: { sourceId: string; targetId: string }[]
+    unassigned: { keywordCount: number; hasRecommended: boolean; hasConfused: boolean } | null
   }
   const level = async (topicId?: string) => {
     const r = await call('GET', topicId ? `/graph/topics/${topicId}` : '/graph/topics')
@@ -739,7 +743,7 @@ describe('Galaxy 그래프 (계약 반영 전 가정 · BE #143, --galaxy-demo)'
   }
   const named = (l: Level, name: string) => l.topics.find((t) => t.name === name)!
 
-  it('플래그가 없으면 경로가 없다 (지금 BE처럼 404)', async () => {
+  it('플래그가 없으면 경로가 없다 (404)', async () => {
     const r = await call('GET', '/graph/topics')
     expect(r.status).toBe(404)
     expect(errorCode(r)).toBe('NOT_FOUND')
@@ -800,10 +804,11 @@ describe('Galaxy 그래프 (계약 반영 전 가정 · BE #143, --galaxy-demo)'
     })
 
     it('미분류 노트의 키워드: 최상위에 요약, /graph/topics/none에 키워드(topicId null)', async () => {
-      const root = (await level()) as Level & { unassigned?: { keywordCount: number } }
+      const root = await level()
       expect(root.unassigned?.keywordCount).toBe(2)
       const none = await level('none')
       expect(none.topics).toEqual([])
+      expect(none.unassigned).toBeNull()
       expect(none.keywords.map((k) => [k.label, k.topicId])).toEqual([
         ['캐시', null],
         ['TTL', null],
@@ -812,19 +817,46 @@ describe('Galaxy 그래프 (계약 반영 전 가정 · BE #143, --galaxy-demo)'
       expect(note.data).toMatchObject({ title: '캐시 메모', topicId: null })
     })
 
-    it('없는 주제는 404', async () => {
-      const r = await call('GET', '/graph/topics/nope')
-      expect(r.status).toBe(404)
+    it('없는 주제는 404, UUID도 none도 아니면 400', async () => {
+      const missing = await call('GET', `/graph/topics/${randomUUID()}`)
+      expect(missing.status).toBe(404)
+      expect(errorCode(missing)).toBe('NOT_FOUND')
+      const bad = await call('GET', '/graph/topics/nope')
+      expect(bad.status).toBe(400)
+      expect(errorCode(bad)).toBe('VALIDATION_FAILED')
+    })
+
+    it('"이해 안 됨": 키워드 confused, 주제·미분류 hasConfused는 하위까지 본다. 주제 안 단계의 unassigned는 null', async () => {
+      const root = await level()
+      expect(named(root, '네트워크').hasConfused).toBe(true)
+      expect(named(root, 'DB').hasConfused).toBe(false)
+      expect(root.unassigned?.hasConfused).toBe(true)
+      const net = await level(named(root, '네트워크').id)
+      expect(net.unassigned).toBeNull()
+      expect(named(net, '전송 계층').hasConfused).toBe(true)
+      expect(named(net, '신뢰성').hasConfused).toBe(false)
+      expect(net.keywords.every((k) => k.confused === false)).toBe(true)
+      const transport = await level(named(net, '전송 계층').id)
+      expect(transport.keywords.map((k) => [k.label, k.confused])).toEqual([
+        ['TCP', false],
+        ['3-way 핸드셰이크', true],
+      ])
+      const none = await level('none')
+      expect(none.keywords.map((k) => [k.label, k.confused])).toEqual([
+        ['캐시', false],
+        ['TTL', true],
+      ])
     })
   })
 })
 
-describe('Galaxy 검색 (계약 반영 전 가정 · BE #144, --galaxy-demo)', () => {
+describe('Galaxy 검색 (계약 GraphSearch · BE #144, --galaxy-demo)', () => {
   type Result = {
     kind: 'topic' | 'keyword'
     id: string
     name: string
     origin: string
+    confused: boolean
     path: { id: string; name: string }[]
   }
   const search = async (q: string) => {
@@ -834,7 +866,7 @@ describe('Galaxy 검색 (계약 반영 전 가정 · BE #144, --galaxy-demo)', (
   }
   const pathNames = (r: Result) => r.path.map((s) => s.name).join(' › ')
 
-  it('플래그가 없으면 경로가 없다 (지금 BE처럼 404)', async () => {
+  it('플래그가 없으면 경로가 없다 (404)', async () => {
     const r = await call('GET', '/graph/search?q=a')
     expect(r.status).toBe(404)
     expect(errorCode(r)).toBe('NOT_FOUND')
@@ -876,11 +908,35 @@ describe('Galaxy 검색 (계약 반영 전 가정 · BE #144, --galaxy-demo)', (
       expect(top).toMatchObject({ kind: 'topic', path: [] })
     })
 
-    it('대소문자 무시, 빈 q는 400', async () => {
+    it('대소문자 무시, 빈 q·범위 밖 limit은 400', async () => {
       expect((await search('tcp')).map((r) => r.name)).toContain('TCP')
       const r = await call('GET', '/graph/search?q=%20')
       expect(r.status).toBe(400)
       expect(errorCode(r)).toBe('VALIDATION_FAILED')
+      for (const limit of ['0', '51', 'x']) {
+        const bad = await call('GET', `/graph/search?q=a&limit=${limit}`)
+        expect(bad.status).toBe(400)
+        expect(errorCode(bad)).toBe('VALIDATION_FAILED')
+      }
+    })
+
+    it('같은 종류 안에서는 정확히 일치, 앞부분 일치, 이름 순', async () => {
+      const ranked = await search('t')
+      const keywords = ranked.filter((r) => r.kind === 'keyword').map((r) => r.name)
+      // 'TCP'·'TTL'(앞부분 일치)이 'RTT'(가운데 일치)보다 먼저, 앞부분 일치끼리는 이름 순
+      expect(keywords.indexOf('TCP')).toBeLessThan(keywords.indexOf('RTT'))
+      expect(keywords.indexOf('TTL')).toBeLessThan(keywords.indexOf('RTT'))
+      expect(keywords.indexOf('TCP')).toBeLessThan(keywords.indexOf('TTL'))
+    })
+
+    it('confused: 키워드는 TopicGraph와 같고, 주제는 항상 false', async () => {
+      const [handshake] = await search('핸드셰이크')
+      expect(handshake).toMatchObject({ kind: 'keyword', confused: true })
+      const [ttl] = await search('ttl')
+      expect(ttl).toMatchObject({ kind: 'keyword', confused: true })
+      expect((await search('타임아웃')).every((r) => r.confused === false)).toBe(true)
+      const [transport] = await search('전송 계층')
+      expect(transport).toMatchObject({ kind: 'topic', confused: false })
     })
   })
 })

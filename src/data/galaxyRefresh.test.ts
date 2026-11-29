@@ -85,7 +85,7 @@ describe('Galaxy를 다시 받는 때 (PR #46)', () => {
     expect(qc.getQueryState(keys.graph)?.isInvalidated).toBe(true)
   })
 
-  it('주제 이동(BE #141 전)은 자리만 있다', () => {
+  it('주제 이동은 자리만 있다 (FE에 이동 호출이 아직 없다)', () => {
     expect(GALAXY_REFRESH_REASONS).toHaveProperty('topicMoved')
     expect(Object.keys(GALAXY_REFRESH_REASONS)).toEqual([
       'recommendationCompleted',

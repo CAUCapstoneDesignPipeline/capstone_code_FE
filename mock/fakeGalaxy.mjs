@@ -1,13 +1,13 @@
 // @ts-check
 // Galaxy 그래프(주제 단위 키워드 그래프, FE #44 · BE #143)의 가짜 데이터. `npm run mock -- --galaxy-demo`일 때만 쓴다.
-// 응답 모양은 src/api/topicGraph.ts의 가정(계약 반영 전)을 따른다.
-// 주제 계층(BE #141)은 아직 가짜 서버에도 없다. 그래서 최상위 주제와 노트만 저장소(사이드바)에 만들고,
+// 응답 모양은 docs `api/openapi.yaml`의 `TopicGraph`·`GraphSearch`를 따른다 (src/api/topicGraph.ts, src/api/graphSearch.ts).
+// 가짜 서버에는 주제 계층(BE #141)이 없다. 그래서 최상위 주제와 노트만 저장소(사이드바)에 만들고,
 // 하위 주제·키워드·연결은 여기 고정 데이터로만 가진다. 하위 주제의 노트는 저장소에서는 최상위 주제에 들어간다.
 import { randomUUID } from 'node:crypto'
 
 /**
  * @typedef {{ key: string, name: string, keywords: string[], children: DemoTopic[] }} DemoTopic
- * @typedef {{ label: string, concepts: number, notes: string[], origin?: 'extracted' | 'generated' }} DemoKeyword
+ * @typedef {{ label: string, concepts: number, notes: string[], origin?: 'extracted' | 'generated', confused?: boolean }} DemoKeyword
  * @typedef {{ title: string, topic: string | null, body: string }} DemoNote
  */
 
@@ -72,7 +72,8 @@ const UNASSIGNED_ID = 'none'
 /** @type {Record<string, DemoKeyword>} */
 const KEYWORDS = {
   cache: { label: '캐시', concepts: 2, notes: ['memo-cache'] },
-  ttl: { label: 'TTL', concepts: 1, notes: ['memo-cache'] },
+  // "이해 안 됨" (미분류: 최상위 unassigned.hasConfused)
+  ttl: { label: 'TTL', concepts: 1, notes: ['memo-cache'], confused: true },
   idem: { label: '멱등성', concepts: 3, notes: ['idempotency', 'retry-policy'] },
   retry: {
     label: '재시도',
@@ -88,7 +89,13 @@ const KEYWORDS = {
     origin: 'generated',
   },
   tcp: { label: 'TCP', concepts: 3, notes: ['tcp-congestion'] },
-  handshake: { label: '3-way 핸드셰이크', concepts: 1, notes: ['tcp-congestion'] },
+  // "이해 안 됨" (네트워크 › 전송 계층: 두 주제 모두 hasConfused)
+  handshake: {
+    label: '3-way 핸드셰이크',
+    concepts: 1,
+    notes: ['tcp-congestion'],
+    confused: true,
+  },
   cwnd: { label: '혼잡 윈도우', concepts: 2, notes: ['tcp-congestion'] },
   rtt: { label: 'RTT', concepts: 1, notes: ['tcp-congestion', 'timeout-setting'] },
   pacing: {
@@ -257,6 +264,7 @@ export function seedGalaxyDemo(store) {
       hasChildren: t.children.length > 0,
       childTopicCount: t.children.length,
       hasRecommended: keys.some((k) => KEYWORDS[k].origin === 'generated'),
+      hasConfused: keys.some((k) => KEYWORDS[k].confused === true),
     }
   }
 
@@ -269,6 +277,7 @@ export function seedGalaxyDemo(store) {
       conceptCount: k.concepts,
       origin: k.origin ?? 'extracted',
       topicId,
+      confused: k.confused === true,
       documents: k.notes.map((n) => {
         const note = /** @type {{ id: string, title: string }} */ (notes.get(n))
         return { noteId: note.id, title: note.title }
@@ -296,6 +305,7 @@ export function seedGalaxyDemo(store) {
         // 미분류 노트의 키워드는 바로 속한 주제가 없다 (topicId null)
         keywords: UNASSIGNED_KEYWORDS.map((key) => keywordView(key, null)),
         edges: edgesAmong(UNASSIGNED_KEYWORDS),
+        unassigned: null,
       }
     }
     const topic = topicId === null ? null : byId.get(topicId)
@@ -306,15 +316,14 @@ export function seedGalaxyDemo(store) {
       topics: children.map(topicView),
       keywords: keywordKeys.map((key) => keywordView(key, topicId)),
       edges: edgesAmong([...children.map((t) => t.key), ...keywordKeys]),
-      // 최상위에만: 미분류 노트의 키워드 요약
-      ...(topic
-        ? {}
+      // 최상위에만 미분류 요약, 주제 안 단계는 null
+      unassigned: topic
+        ? null
         : {
-            unassigned: {
-              keywordCount: UNASSIGNED_KEYWORDS.length,
-              hasRecommended: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].origin === 'generated'),
-            },
-          }),
+            keywordCount: UNASSIGNED_KEYWORDS.length,
+            hasRecommended: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].origin === 'generated'),
+            hasConfused: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].confused === true),
+          },
     }
   }
 
@@ -325,7 +334,7 @@ export function seedGalaxyDemo(store) {
   /** @type {{ key: string, parents: { id: string, name: string }[] }[]} */
   const keywordEntries = UNASSIGNED_KEYWORDS.map((key) => ({
     key,
-    // 미분류 키워드는 #143의 미분류처럼 'none' 주제 아래 (가정)
+    // 미분류 키워드의 경로는 [{ id: none, name: 미분류 }] (계약 GraphSearch.path)
     parents: [{ id: UNASSIGNED_ID, name: '미분류' }],
   }))
   /** @param {DemoTopic} t @param {{ id: string, name: string }[]} parents */
@@ -338,31 +347,42 @@ export function seedGalaxyDemo(store) {
   }
   TOPICS.forEach((t) => walk(t, []))
 
+  /** @param {string} text */
+  const fold = (text) => text.normalize('NFC').toLowerCase()
+
   /**
-   * Galaxy 검색 (계약 반영 전 가정, BE #144). 이름 일부 일치·대소문자 무시, 주제 먼저 → 키워드, 최대 limit개.
-   * path는 최상위부터 그 노드가 속한 주제까지 (주제 결과면 자기 자신은 빼고)
+   * Galaxy 검색 (계약 GET /graph/search). 이름 부분 일치(NFC·대소문자 무시), 주제 먼저 → 키워드, 최대 limit개.
+   * 같은 종류 안에서는 정확히 일치, 앞부분 일치, 이름 순. path는 최상위부터 그 노드가 속한 주제까지 (주제 결과면 자기 자신은 빼고)
    * @param {string} q @param {number} [limit]
    */
   function search(q, limit = 20) {
-    const needle = q.trim().toLowerCase()
+    const needle = fold(q.trim())
+    /** @param {string} name */
+    const rank = (name) => (fold(name) === needle ? 0 : fold(name).startsWith(needle) ? 1 : 2)
+    /** @param {{ name: string }} a @param {{ name: string }} b */
+    const byMatch = (a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)
     const topics = topicEntries
-      .filter((t) => t.name.toLowerCase().includes(needle))
+      .filter((t) => fold(t.name).includes(needle))
       .map((t) => ({
         kind: 'topic',
         id: ids.get(t.key),
         name: t.name,
         origin: 'extracted',
+        confused: false,
         path: t.parents,
       }))
+      .sort(byMatch)
     const keywords = keywordEntries
-      .filter((k) => KEYWORDS[k.key].label.toLowerCase().includes(needle))
+      .filter((k) => fold(KEYWORDS[k.key].label).includes(needle))
       .map((k) => ({
         kind: 'keyword',
         id: ids.get(k.key),
         name: KEYWORDS[k.key].label,
         origin: KEYWORDS[k.key].origin ?? 'extracted',
+        confused: KEYWORDS[k.key].confused === true,
         path: k.parents,
       }))
+      .sort(byMatch)
     return { results: [...topics, ...keywords].slice(0, limit) }
   }
 

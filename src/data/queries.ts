@@ -74,7 +74,7 @@ export const keys = {
    */
   galaxyPath: (userId: string) => ['galaxyPath', userId] as const,
   /**
-   * Galaxy 검색 (BE #144, 계약 반영 전 가정). ['galaxy'] 밖에 두어 refreshGalaxy로 다시 받지 않는다:
+   * Galaxy 검색 (GET /graph/search, BE #144). ['galaxy'] 밖에 두어 refreshGalaxy로 다시 받지 않는다:
    * 결과 목록을 보는 동안 목록이 바뀌거나 고른 자리가 밀리지 않게. 검색어를 바꾸면 새로 받는다
    */
   graphSearchAll: ['graphSearch'] as const,
@@ -246,10 +246,10 @@ export const GALAXY_REFRESH_REASONS = {
   /** 주제 지우기 (그 노트는 미분류로). afterTopicDeleted */
   topicDeleted: '주제 삭제',
   /**
-   * 주제를 다른 주제 아래로 옮기기. 주제 계층(BE #141) 전이라 API·화면이 없다. 자리만 둔다 (TODO.md B5)
-   * TODO(BE #141): 주제 이동 API가 생기면 그 mutation의 onSuccess에서 refreshGalaxy(qc, 'topicMoved')
+   * 주제를 다른 주제 아래로 옮기기 (계약 PUT /topics/{topicId}/parent, BE #141). FE에는 아직 이 호출과 화면이 없어 자리만 둔다 (TODO.md B5)
+   * TODO: 주제 이동 mutation을 만들면 그 onSuccess에서 refreshGalaxy(qc, 'topicMoved')
    */
-  topicMoved: '주제 이동 (BE #141 전, 자리만)',
+  topicMoved: '주제 이동',
   /** 노트 지우기. afterNoteDeleted */
   noteDeleted: '노트 삭제',
   /** 노트를 다른 주제로 옮기기. afterNoteMoved */
@@ -282,7 +282,7 @@ export function prefetchTopicGraph(qc: QueryClient, topicId: string) {
 }
 
 /**
- * Galaxy 그래프의 한 단계 (BE #143, 계약 반영 전 가정 — src/api/topicGraph.ts).
+ * Galaxy 그래프의 한 단계 (GET /graph/topics[/{topicId}], BE #143 — src/api/topicGraph.ts).
  * 이전 단계로 돌아갈 때는 캐시를 쓴다. 다시 받는 때는 GALAXY_REFRESH_REASONS.
  */
 export function useTopicGraph(topicId: string | null, enabled: boolean) {
