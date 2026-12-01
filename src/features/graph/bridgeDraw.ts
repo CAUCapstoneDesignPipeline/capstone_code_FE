@@ -1,0 +1,524 @@
+// 전체 그래프 v2의 한 프레임을 그린다 (설계서 4.6 "그리기"). 상태는 BridgeCanvas의 엔진이 갖고, 여기는 받은 장면을 그리기만 한다.
+// 순서: 선의 번짐 → 선 → 빛 점 → 노드 후광 → 노드 → (화면 좌표로) 선의 숫자, 주제 이름.
+import type { BridgeLink, BridgeNode } from './bridges'
+import type { BridgeLayout } from './bridgeGeometry'
+import { HALO_SPREAD, rgba, type BridgePalette, type NodeSprite, type Rgb } from './bridgeSprites'
+
+/** 곡선 하나를 나누는 구간 수. 점은 CURVE_SEGMENTS + 1개다 */
+export const CURVE_SEGMENTS = 40
+
+export interface LabelPlace {
+  /** 줄여 쓴 이름 */
+  text: string
+  /** 노드 중심에서 글자 쪽으로 가는 단위 방향 */
+  dx: number
+  dy: number
+  align: CanvasTextAlign
+  baseline: CanvasTextBaseline
+}
+
+export interface SceneNode {
+  node: BridgeNode
+  /** 지금 그릴 자리 (스프링 위치 + 떠다니는 폭) */
+  x: number
+  y: number
+  r: number
+  sprite: NodeSprite
+  dot: HTMLCanvasElement
+  /** 선의 끝을 이끄는 빛, 새 선을 훑는 빛 */
+  spark: HTMLCanvasElement
+  /** 선에 쓰는 색 */
+  stroke: Rgb
+  /** 나타난 정도 0 … 1 */
+  appear: number
+  /** 어둡게 -1 … 보통 0 … 밝게 1 */
+  emph: number
+  hover: number
+  selected: number
+  /** 선이 닿았을 때 한 번 번지는 빛 1 → 0 */
+  pulse: number
+  label: LabelPlace
+}
+
+export interface SceneLink {
+  link: BridgeLink
+  a: SceneNode
+  b: SceneNode
+  /** a의 색에서 b의 색으로 가는 색 띠 (blendStops) */
+  colors: readonly string[]
+  /** 곡선 위의 점 (x0, y0, x1, y1, …) */
+  points: Float32Array
+  /** 곡선의 길이 (px) */
+  length: number
+  /** 기본 굵기 (px) */
+  width: number
+  /** 그려진 정도 0 … 1 (들어올 때 source에서 target으로 자란다) */
+  drawn: number
+  /** 있는 정도 0 … 1 (모델에서 빠지면 사라진다) */
+  presence: number
+  emph: number
+  hover: number
+  selected: number
+  /** 새로 생긴 선의 반짝임 진행 0 … 1. 반짝이지 않으면 -1 */
+  flash: number
+  /** 가운데 숫자가 보이는 정도 */
+  label: number
+  /** 빛 점이 보이는 정도 */
+  dots: number
+  /** 선마다 다른 깜박임·빛 점의 어긋남 0 … 1 */
+  phase: number
+}
+
+export interface Scene {
+  ctx: CanvasRenderingContext2D
+  width: number
+  height: number
+  dpr: number
+  view: { x: number; y: number; k: number }
+  palette: BridgePalette
+  layout: BridgeLayout
+  nodes: readonly SceneNode[]
+  links: readonly SceneLink[]
+  /** 흐른 시간 (초). 깜박임에 쓴다 */
+  time: number
+  /** 빛 점이 선을 따라 간 거리 (px) */
+  travel: number
+  /** 선택이 있어 조용해진 정도 0 … 1 */
+  quiet: number
+  /** 움직임을 그리는지 (prefers-reduced-motion이면 false) */
+  motion: boolean
+  /** "아직 연결 없음" 글자 */
+  isolatedText: string
+}
+
+const TAU = Math.PI * 2
+
+export const easeOutCubic = (t: number) => 1 - (1 - t) ** 3
+export const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+const easeOutBack = (t: number) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2
+const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t)
+const smooth = (a: number, b: number, t: number) => {
+  const u = clamp01((t - a) / (b - a))
+  return u * u * (3 - 2 * u)
+}
+
+/** 노드가 나타날 때의 크기 배율 */
+export function appearScale(appear: number): number {
+  return appear >= 1 ? 1 : 0.5 + 0.5 * easeOutBack(clamp01(appear))
+}
+
+function pointAt(points: Float32Array, t: number): [number, number] {
+  const f = clamp01(t) * CURVE_SEGMENTS
+  const i = Math.min(CURVE_SEGMENTS - 1, Math.floor(f))
+  const u = f - i
+  const x0 = points[i * 2]
+  const y0 = points[i * 2 + 1]
+  return [x0 + (points[i * 2 + 2] - x0) * u, y0 + (points[i * 2 + 3] - y0) * u]
+}
+
+/** 곡선의 t0 … t1 구간을 길로 잡는다 */
+function trace(ctx: CanvasRenderingContext2D, points: Float32Array, t0: number, t1: number) {
+  const [sx, sy] = pointAt(points, t0)
+  ctx.beginPath()
+  ctx.moveTo(sx, sy)
+  const first = Math.floor(t0 * CURVE_SEGMENTS) + 1
+  const last = Math.ceil(t1 * CURVE_SEGMENTS) - 1
+  for (let i = first; i <= last; i++) ctx.lineTo(points[i * 2], points[i * 2 + 1])
+  const [ex, ey] = pointAt(points, t1)
+  ctx.lineTo(ex, ey)
+}
+
+/** 곡선이 노드의 가장자리를 벗어나는 t. fromEnd면 끝에서 거꾸로 찾는다 */
+function rimT(points: Float32Array, node: SceneNode, fromEnd: boolean): number {
+  const r = node.r * appearScale(node.appear) - 0.5
+  const r2 = r * r
+  let prev = 0
+  for (let step = 0; step <= CURVE_SEGMENTS; step++) {
+    const i = fromEnd ? CURVE_SEGMENTS - step : step
+    const dx = points[i * 2] - node.x
+    const dy = points[i * 2 + 1] - node.y
+    const d2 = dx * dx + dy * dy
+    if (d2 > r2) {
+      if (step === 0) return fromEnd ? 1 : 0
+      const d = Math.sqrt(d2)
+      const u = (r - prev) / Math.max(0.001, d - prev)
+      const at = (step - 1 + u) / CURVE_SEGMENTS
+      return fromEnd ? 1 - at : at
+    }
+    prev = Math.sqrt(d2)
+  }
+  return fromEnd ? 0 : 1
+}
+
+/** 선이 많을수록 작아지는 값 (1 → 0). 번짐과 빛이 쌓여 하얗게 뜨지 않게 세기를 나눈다 */
+function crowdScale(scene: Scene): number {
+  return 1 / Math.sqrt(Math.max(1, scene.links.length / 9))
+}
+
+interface LinkPass {
+  link: SceneLink
+  t0: number
+  /** 그려진 끝 */
+  tip: number
+  t1: number
+  alpha: number
+  /** 밝아진 정도 (호버, 선택, 반짝임) */
+  hot: number
+  width: number
+  gradient: CanvasGradient
+  /** 이해 안 됨이 섞인 선의 느린 깜박임 0.5 … 1 */
+  blink: number
+}
+
+function linkPasses(scene: Scene): LinkPass[] {
+  const { ctx } = scene
+  const passes: LinkPass[] = []
+  for (const link of scene.links) {
+    if (link.presence <= 0.004 || link.drawn <= 0) continue
+    const t0 = rimT(link.points, link.a, false)
+    const t1 = rimT(link.points, link.b, true)
+    if (t1 <= t0) continue
+    const flash = link.flash >= 0 ? Math.sin(Math.PI * link.flash) : 0
+    const hot = Math.min(1.6, link.hover + link.selected * 0.7 + flash * 0.9)
+    const dim = link.emph < 0 ? 1 + link.emph * 0.82 : 1
+    const gradient = ctx.createLinearGradient(link.a.x, link.a.y, link.b.x, link.b.y)
+    const last = link.colors.length - 1
+    link.colors.forEach((color, i) => gradient.addColorStop(i / last, color))
+    let blink = 1
+    if (link.link.confusedCount > 0 && scene.motion) {
+      const depth = 0.5 * (1 - 0.65 * scene.quiet) * (1 - 0.6 * Math.min(1, hot))
+      blink = 1 - depth * (0.5 - 0.5 * Math.cos(TAU * (scene.time / 3.6 + link.phase)))
+    }
+    passes.push({
+      link,
+      t0,
+      tip: t0 + (t1 - t0) * link.drawn,
+      t1,
+      alpha: link.presence * dim,
+      hot,
+      width: link.width * (1 + 0.4 * link.hover + 0.22 * link.selected) + link.hover * 0.8,
+      gradient,
+      blink,
+    })
+  }
+  return passes
+}
+
+function drawLinks(scene: Scene, passes: LinkPass[]) {
+  const { ctx, palette } = scene
+  const dark = palette.theme === 'dark'
+  // 선이 많으면 가운데에서 번짐이 쌓여 하얗게 뜬다. 수에 맞춰 번짐을 줄인다
+  const crowd = crowdScale(scene)
+  const glow = (dark ? 0.2 : 0.13) * crowd
+  // 선이 빽빽하면 선 자체도 조금 가라앉혀 겹친 곳이 덩어리지지 않게 한다
+  const thin = 0.72 + 0.28 * crowd
+
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  ctx.setLineDash([])
+  ctx.globalCompositeOperation = palette.glow
+  for (const p of passes) {
+    const lift = 0.5 + p.link.emph * 0.2 + p.hot * 0.9
+    const a = p.alpha * p.blink * lift
+    if (a <= 0.003) continue
+    ctx.strokeStyle = p.gradient
+    trace(ctx, p.link.points, p.t0, p.tip)
+    ctx.globalAlpha = Math.min(1, a * glow * 0.6)
+    ctx.lineWidth = p.width + 11 + p.hot * 5
+    ctx.stroke()
+    ctx.globalAlpha = Math.min(1, a * glow)
+    ctx.lineWidth = p.width + 4.5 + p.hot * 2
+    ctx.stroke()
+  }
+
+  ctx.globalCompositeOperation = 'source-over'
+  for (const p of passes) {
+    const { link } = p
+    const core = Math.min(
+      1,
+      (dark ? 0.74 : 0.86) * thin + Math.max(0, link.emph) * 0.26 + p.hot * 0.3,
+    )
+    ctx.strokeStyle = p.gradient
+    ctx.lineWidth = p.width
+    const confused = link.link.confusedCount
+    if (confused <= 0) {
+      ctx.globalAlpha = p.alpha * core
+      trace(ctx, link.points, p.t0, p.tip)
+      ctx.stroke()
+      continue
+    }
+    // 이해 안 됨이 섞인 선: 가운데에 점선 구간을 넣는다. 모두 이해 안 됨이면 전체가 점선이다
+    const share = confused / Math.max(1, link.link.count)
+    const span = share >= 1 ? 1 : Math.max(0.38, share * 0.9)
+    const lo = share >= 1 ? p.t0 : 0.5 - span / 2
+    const hi = share >= 1 ? p.t1 : 0.5 + span / 2
+    const from = Math.max(p.t0, lo)
+    const to = Math.min(p.t1, hi)
+    ctx.globalAlpha = p.alpha * core
+    if (from > p.t0 && p.tip > p.t0) {
+      trace(ctx, link.points, p.t0, Math.min(p.tip, from))
+      ctx.stroke()
+    }
+    if (p.tip > to && to < p.t1) {
+      trace(ctx, link.points, to, p.tip)
+      ctx.stroke()
+    }
+    if (p.tip > from) {
+      ctx.globalAlpha = p.alpha * core * p.blink
+      ctx.lineCap = 'butt'
+      ctx.setLineDash([Math.max(5, p.width * 1.7), Math.max(4.5, p.width * 1.5)])
+      trace(ctx, link.points, from, Math.min(p.tip, to))
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.lineCap = 'round'
+    }
+  }
+  ctx.globalAlpha = 1
+}
+
+/** 곡선 위 t 자리에 빛 점을 찍는다. 색은 가까운 쪽 주제 색으로 넘어간다 */
+function stamp(
+  scene: Scene,
+  link: SceneLink,
+  t: number,
+  size: number,
+  alpha: number,
+  spark = false,
+) {
+  if (alpha <= 0.01) return
+  const { ctx, palette } = scene
+  const from = spark ? link.a.spark : link.a.dot
+  const to = spark ? link.b.spark : link.b.dot
+  const [x, y] = pointAt(link.points, t)
+  const half = size / 2
+  if (palette.glow === 'lighter') {
+    // 더해 겹치는 합성에서는 두 색의 세기 합이 1이 되게 나눈다
+    ctx.globalAlpha = alpha * (1 - t)
+    ctx.drawImage(from, x - half, y - half, size, size)
+    ctx.globalAlpha = alpha * t
+    ctx.drawImage(to, x - half, y - half, size, size)
+  } else {
+    // 일반 합성에서는 한쪽을 다 그리고 그 위에 다른 쪽을 얹어야 구슬이 비치지 않는다
+    ctx.globalAlpha = alpha
+    ctx.drawImage(from, x - half, y - half, size, size)
+    ctx.globalAlpha = alpha * t
+    ctx.drawImage(to, x - half, y - half, size, size)
+  }
+}
+
+function drawSparks(scene: Scene, passes: LinkPass[]) {
+  const { ctx, palette } = scene
+  ctx.globalCompositeOperation = palette.glow
+  // 선이 많으면 빛 점도 줄인다. 화면 전체의 점이 60개 안팎을 넘지 않는다
+  const crowd = crowdScale(scene)
+  const perLink = Math.max(1, Math.min(5, Math.round(60 / Math.max(1, scene.links.length))))
+  for (const p of passes) {
+    const { link } = p
+    const span = p.t1 - p.t0
+    const dotSize = (link.width + 6.5) * 2.6
+
+    // 들어올 때 선의 끝을 이끄는 빛
+    if (link.drawn < 1) {
+      const head = Math.min(1, link.drawn * 10) * Math.min(1, (1 - link.drawn) * 5)
+      stamp(scene, link, p.tip, dotSize * 1.5, p.alpha * head * crowd, true)
+    }
+    // 새로 생긴 선을 한 번 훑는 빛
+    if (link.flash >= 0) {
+      const at = p.t0 + span * easeInOutCubic(link.flash)
+      stamp(scene, link, at, dotSize * 1.7, p.alpha * Math.sin(Math.PI * link.flash) * crowd, true)
+    }
+    // 이해함 선을 따라 천천히 흐르는 빛 점 (선당 최대 5개)
+    if (!scene.motion || link.dots <= 0.01 || link.link.confusedCount > 0) continue
+    const count = Math.min(perLink, Math.max(1, link.link.count))
+    const lit = link.emph < 0 ? 1 + link.emph : 1
+    const fade = 14 / Math.max(40, link.length)
+    for (let j = 0; j < count; j++) {
+      // 첫 점만 남기고 나머지는 선택이 있으면 사라진다
+      const keep = j === 0 ? 1 - 0.35 * scene.quiet : 1 - scene.quiet
+      const alpha = p.alpha * link.dots * lit * keep
+      if (alpha <= 0.01) continue
+      const u = (scene.travel / Math.max(40, link.length) + link.phase + j / count) % 1
+      // 짝수 번째는 source → target, 홀수 번째는 반대로 흐른다
+      const t = p.t0 + span * (j % 2 === 0 ? u : 1 - u)
+      const edge = smooth(p.t0, p.t0 + fade, t) * (1 - smooth(p.t1 - fade, p.t1, t))
+      stamp(scene, link, t, dotSize, alpha * edge)
+    }
+  }
+  ctx.globalAlpha = 1
+  ctx.globalCompositeOperation = 'source-over'
+}
+
+function drawNodes(scene: Scene) {
+  const { ctx, palette, layout } = scene
+  const dark = palette.theme === 'dark'
+  for (const n of scene.nodes) {
+    if (n.appear <= 0) continue
+    const muted = !n.node.connected
+    const scale = appearScale(n.appear)
+    const alpha = easeOutCubic(clamp01(n.appear * 1.5))
+    const dim = n.emph < 0 ? 1 + n.emph * 0.66 : 1
+    const r = n.r * scale
+
+    const lift = 0.82 + Math.max(0, n.emph) * 0.3 + n.hover * 0.45 + n.selected * 0.25
+    const haloAlpha = alpha * dim * (muted ? 0.3 : 1) * (lift + n.pulse * 0.9)
+    if (haloAlpha > 0.01) {
+      const size = r * 2 * HALO_SPREAD * (1 + n.pulse * 0.16 + n.hover * 0.05)
+      ctx.globalCompositeOperation = palette.glow
+      ctx.globalAlpha = Math.min(1, haloAlpha)
+      ctx.drawImage(n.sprite.halo, n.x - size / 2, n.y - size / 2, size, size)
+      ctx.globalCompositeOperation = 'source-over'
+    }
+
+    const body = r * 2 * n.sprite.bodyScale
+    ctx.globalAlpha = alpha * dim * (muted ? 0.88 : 1)
+    ctx.drawImage(n.sprite.body, n.x - body / 2, n.y - body / 2, body, body)
+
+    // 스프라이트는 늘리면 가장자리가 무르므로 테두리는 매번 또렷하게 긋는다
+    ctx.strokeStyle = n.sprite.rim
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(n.x, n.y, r - 0.5, 0, TAU)
+    ctx.stroke()
+
+    const ring = Math.max(n.selected, n.hover * 0.45)
+    if (ring > 0.01) {
+      ctx.globalAlpha = alpha * ring * (dark ? 0.9 : 0.82)
+      ctx.strokeStyle = rgba(palette.ink)
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.arc(n.x, n.y, r + 4 + (1 - ring) * 2.5, 0, TAU)
+      ctx.stroke()
+    }
+
+    // 주제 안 연결 수 배지 (오른쪽 위 테두리)
+    const inner = n.node.internalCount
+    if (inner > 0) {
+      const br = layout.compact ? 7.5 : 8.5
+      const bx = n.x + r * Math.SQRT1_2
+      const by = n.y - r * Math.SQRT1_2
+      ctx.globalAlpha = alpha * (n.emph < 0 ? 1 + n.emph * 0.5 : 1)
+      ctx.fillStyle = rgba(palette.raised)
+      ctx.beginPath()
+      ctx.arc(bx, by, br, 0, TAU)
+      ctx.fill()
+      ctx.strokeStyle = rgba(n.stroke)
+      ctx.lineWidth = 1.25
+      ctx.stroke()
+      ctx.fillStyle = rgba(palette.ink)
+      ctx.font = `600 ${inner > 9 ? br * 1.05 : br * 1.25}px ${palette.font}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'alphabetic'
+      const text = inner > 99 ? '99+' : String(inner)
+      const m = ctx.measureText(text)
+      ctx.fillText(text, bx, by + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
+    }
+  }
+  ctx.globalAlpha = 1
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath()
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r)
+  else ctx.rect(x, y, w, h)
+}
+
+/** 화면 좌표로 그리는 글자. 확대해도 글자 크기는 거의 그대로라 또렷하다 */
+function drawLabels(scene: Scene) {
+  const { ctx, palette, view, layout } = scene
+  const dark = palette.theme === 'dark'
+  const grow = Math.max(0.92, Math.min(1.3, view.k ** 0.3))
+
+  // 선 가운데의 연결 수
+  const pill = (layout.compact ? 10.5 : 11) * grow
+  ctx.font = `600 ${pill}px ${palette.font}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  for (const link of scene.links) {
+    const alpha = link.label * link.presence * (link.emph < 0 ? 1 + link.emph * 0.7 : 1)
+    if (alpha <= 0.01 || link.drawn < 1) continue
+    const [wx, wy] = pointAt(link.points, 0.5)
+    const x = wx * view.k + view.x
+    const y = wy * view.k + view.y
+    const text = String(link.link.count)
+    const m = ctx.measureText(text)
+    const h = pill + 6
+    const w = Math.max(h, m.width + 9)
+    ctx.globalAlpha = alpha
+    roundRect(ctx, x - w / 2, y - h / 2, w, h, h / 2)
+    ctx.fillStyle = rgba(palette.raised, dark ? 0.94 : 0.97)
+    ctx.fill()
+    ctx.strokeStyle = rgba(palette.ink, dark ? 0.34 : 0.26)
+    ctx.lineWidth = 1
+    ctx.stroke()
+    ctx.fillStyle = rgba(palette.ink)
+    ctx.fillText(text, x, y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
+  }
+
+  // 주제 이름
+  const size = (layout.compact ? 12 : 13) * grow
+  ctx.font = `500 ${size}px ${palette.font}`
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 3.5
+  for (const n of scene.nodes) {
+    if (n.appear <= 0) continue
+    const shown = easeOutCubic(clamp01(n.appear * 1.4 - 0.25))
+    if (shown <= 0.01) continue
+    const muted = !n.node.connected
+    const dim = n.emph < 0 ? 1 + n.emph * 0.58 : 1
+    const base = muted ? 0.56 : 0.9 + Math.max(0, n.emph) * 0.1
+    const reach = n.r * appearScale(n.appear) * view.k + 7 + n.selected * 3
+    const x = n.x * view.k + view.x + n.label.dx * reach
+    const y = n.y * view.k + view.y + n.label.dy * reach
+    ctx.textAlign = n.label.align
+    ctx.textBaseline = n.label.baseline
+    // 선이나 빛 위에 놓여도 읽히게 바탕색으로 글자 둘레를 받친다
+    ctx.globalAlpha = shown * dim * 0.86
+    ctx.strokeStyle = rgba(palette.canvas)
+    ctx.strokeText(n.label.text, x, y)
+    ctx.globalAlpha = shown * dim * base
+    ctx.fillStyle = rgba(palette.ink)
+    ctx.fillText(n.label.text, x, y)
+  }
+
+  if (layout.isolatedLabel) {
+    let shown = 0
+    for (const n of scene.nodes) if (!n.node.connected) shown = Math.max(shown, n.appear)
+    if (shown > 0.3) {
+      ctx.font = `400 ${12 * grow}px ${palette.font}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const x = layout.isolatedLabel.x * view.k + view.x
+      const y = layout.isolatedLabel.y * view.k + view.y
+      ctx.globalAlpha = clamp01((shown - 0.3) / 0.7) * 0.86
+      ctx.strokeStyle = rgba(palette.canvas)
+      ctx.strokeText(scene.isolatedText, x, y)
+      ctx.globalAlpha = clamp01((shown - 0.3) / 0.7) * 0.56
+      ctx.fillStyle = rgba(palette.ink)
+      ctx.fillText(scene.isolatedText, x, y)
+    }
+  }
+  ctx.globalAlpha = 1
+}
+
+export function drawScene(scene: Scene) {
+  const { ctx, dpr, view } = scene
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, scene.width, scene.height)
+  ctx.imageSmoothingQuality = 'high'
+
+  ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y)
+  const passes = linkPasses(scene)
+  drawLinks(scene, passes)
+  drawSparks(scene, passes)
+  drawNodes(scene)
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  drawLabels(scene)
+}
