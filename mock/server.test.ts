@@ -894,6 +894,47 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect(note.data.title).toBe(doc.title)
     })
 
+    it('주제 계층은 저장소를 따른다: 만든·옮긴·지운 하위 주제가 다음 응답에 보인다 (FE #66)', async () => {
+      const root = await level()
+      const netId = named(root, '네트워크').id
+      const dbId = named(root, 'DB').id
+
+      // 사이드바에서 만든 하위 주제가 그 주제 안에 보인다 (키워드 없음)
+      const created = await call('POST', '/topics', { name: '재전송', parentId: netId })
+      expect(created.status).toBe(201)
+      const net = await level(netId)
+      expect(net.topics.map((t) => t.name)).toEqual(['전송 계층', '신뢰성', '재전송'])
+      expect(named(net, '재전송')).toMatchObject({ keywordCount: 0, hasChildren: false })
+      expect(named(await level(), '네트워크').childTopicCount).toBe(3)
+      // 깊은 하위 주제도 경로를 따라 들어간다
+      const deep = await call('POST', '/topics', { name: '빠른 재전송', parentId: created.data.id })
+      expect((await level(created.data.id)).topics.map((t) => t.id)).toEqual([deep.data.id])
+      const search = (await call('GET', '/graph/search?q=빠른')).data as {
+        results: { id: string; path: { name: string }[] }[]
+      }
+      expect(search.results[0]).toMatchObject({ id: deep.data.id })
+      expect(search.results[0].path.map((p) => p.name)).toEqual(['네트워크', '재전송'])
+
+      // 옮기면 새 부모 안에 보이고, 키워드도 따라간다
+      const reliability = named(net, '신뢰성')
+      expect(
+        (await call('PUT', `/topics/${reliability.id}/parent`, { parentId: dbId })).status,
+      ).toBe(200)
+      expect((await level(netId)).topics.map((t) => t.name)).not.toContain('신뢰성')
+      const db = await level(dbId)
+      expect(named(db, '신뢰성').keywordCount).toBe(2)
+
+      // 지우면 그 주제의 키워드는 지울 때의 부모로 올라간다 (노트가 한 단계 위로 가는 것과 같다)
+      expect((await call('DELETE', `/topics/${reliability.id}`)).status).toBe(204)
+      expect((await call('GET', `/graph/topics/${reliability.id}`)).status).toBe(404)
+      expect((await level(dbId)).keywords.map((k) => k.label)).toContain('지수 백오프')
+      expect((await level(netId)).keywords.map((k) => k.label)).not.toContain('지수 백오프')
+      // 최상위 주제를 지우면 키워드는 미분류로
+      const algo = named(await level(), '알고리즘')
+      expect((await call('DELETE', `/topics/${algo.id}`)).status).toBe(204)
+      expect((await level('none')).keywords.map((k) => k.label)).toContain('BFS')
+    })
+
     it('선은 양 끝이 그 단계에 있을 때만', async () => {
       const root = await level()
       const ids = new Set(root.topics.map((t) => t.id))

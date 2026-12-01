@@ -2,7 +2,7 @@
 // Galaxy 그래프(주제 단위 키워드 그래프, FE #44 · BE #143)의 가짜 데이터. `npm run mock -- --galaxy-demo`일 때만 쓴다.
 // 응답 모양은 docs `api/openapi.yaml`의 `TopicGraph`·`GraphSearch`를 따른다 (src/api/topicGraph.ts, src/api/graphSearch.ts).
 // 주제 계층(하위 주제 포함)과 노트는 저장소(사이드바)에도 만든다(BE #141). 키워드·연결은 여기 고정 데이터로만 가진다.
-// Galaxy 응답의 주제 계층은 시작할 때의 모양 그대로다(사이드바에서 옮기거나 지워도 Galaxy에는 반영하지 않는다).
+// Galaxy 응답의 주제 계층은 요청마다 저장소에서 읽는다(FE #66). 사이드바에서 하위 주제를 만들거나 옮기거나 지우면 Galaxy에도 보인다.
 // 하위 주제의 노트는 저장소에서는 최상위 주제에 들어간다.
 import { randomUUID } from 'node:crypto'
 
@@ -220,6 +220,7 @@ const EDGES = [
  * 데모 데이터를 저장소에 넣고 Galaxy 응답을 만드는 함수를 준다.
  * @param {{
  *   createTopic: (input: { name: string, parentId?: string | null }) => { id: string },
+ *   listTopics: () => { topics: { id: string, parentId: string | null, name: string }[] },
  *   createNote: (input: unknown) => { id: string, title: string },
  *   isKeywordConfused: (label: string) => boolean | undefined,
  * }} store
@@ -244,31 +245,75 @@ export function seedGalaxyDemo(store) {
   }
   for (const key of Object.keys(KEYWORDS)) ids.set(key, randomUUID())
 
-  /** @type {Map<string, DemoTopic>} */
-  const byId = new Map()
+  /** @type {Map<string, string | null>} 키워드 key → 바로 속한 주제 id (null이면 미분류). 주제 순서대로 */
+  const keywordTopic = new Map()
   /** @param {DemoTopic} t */
-  const index = (t) => {
-    byId.set(/** @type {string} */ (ids.get(t.key)), t)
-    t.children.forEach(index)
+  const place = (t) => {
+    for (const k of t.keywords) keywordTopic.set(k, /** @type {string} */ (ids.get(t.key)))
+    t.children.forEach(place)
   }
-  TOPICS.forEach(index)
+  TOPICS.forEach(place)
 
-  /** @param {DemoTopic} t @returns {string[]} 그 주제와 모든 하위 주제의 키워드 */
-  const allKeywords = (t) => [...t.keywords, ...t.children.flatMap(allKeywords)]
+  /**
+   * 주제를 지운 뒤 (server.mjs DELETE /topics/{id}). 그 주제의 키워드는 지울 때의 부모로 한 단계 올라간다
+   * (최상위면 미분류). 노트·하위 주제가 한 단계 위로 올라가는 것과 같다 (계약 deleteTopic)
+   * @param {string} topicId @param {string | null} parentId
+   */
+  function topicDeleted(topicId, parentId) {
+    for (const [k, at] of keywordTopic) if (at === topicId) keywordTopic.set(k, parentId)
+  }
 
+  /**
+   * 지금 저장소의 주제 계층 (사이드바와 같다, FE #66). 하위 주제를 만들거나 옮기거나 지우면 다음 응답에 반영된다.
+   * 키워드는 속한 주제를 따라 움직인다
+   */
+  const tree = () => {
+    const list = store.listTopics().topics
+    const byId = new Map(list.map((t) => [t.id, t]))
+    /** @type {Map<string | null, { id: string, name: string }[]>} listTopics가 부모별 순서대로 주므로 그대로 쌓는다 */
+    const children = new Map()
+    for (const t of list) {
+      const parent = t.parentId !== null && byId.has(t.parentId) ? t.parentId : null
+      children.set(parent, [...(children.get(parent) ?? []), t])
+    }
+    /** @type {Map<string, string[]>} 주제 id → 바로 속한 키워드 key */
+    const keywordsOf = new Map()
+    const unassigned = [...UNASSIGNED_KEYWORDS]
+    for (const [keyword, topicId] of keywordTopic) {
+      if (topicId === null || !byId.has(topicId)) unassigned.push(keyword)
+      else keywordsOf.set(topicId, [...(keywordsOf.get(topicId) ?? []), keyword])
+    }
+    /** @param {string | null} id */
+    const childrenOf = (id) => children.get(id) ?? []
+    /** @param {string} id */
+    const directKeywords = (id) => keywordsOf.get(id) ?? []
+    return { byId, childrenOf, directKeywords, unassigned }
+  }
+
+  /** 고정 연결을 id 쌍으로 (주제·키워드 key 모두 ids에 있다) */
+  const edgeIds = EDGES.map(([a, b]) => [
+    /** @type {string} */ (ids.get(a)),
+    /** @type {string} */ (ids.get(b)),
+  ])
   /** 기존 고정 예시와 실제 mock 추천 피드백을 함께 표시한다. @param {string} key */
   const isConfused = (key) =>
     store.isKeywordConfused(KEYWORDS[key].label) ?? KEYWORDS[key].confused === true
 
-  /** @param {DemoTopic} t */
-  const topicView = (t) => {
-    const keys = allKeywords(t)
+  /** @param {ReturnType<typeof tree>} tr @param {{ id: string, name: string }} t */
+  const topicView = (tr, t) => {
+    /** @param {string} id @returns {string[]} 그 주제와 모든 하위 주제의 키워드 */
+    const allKeywords = (id) => [
+      ...tr.directKeywords(id),
+      ...tr.childrenOf(id).flatMap((c) => allKeywords(c.id)),
+    ]
+    const keys = allKeywords(t.id)
+    const childCount = tr.childrenOf(t.id).length
     return {
-      id: ids.get(t.key),
+      id: t.id,
       name: t.name,
       keywordCount: keys.length,
-      hasChildren: t.children.length > 0,
-      childTopicCount: t.children.length,
+      hasChildren: childCount > 0,
+      childTopicCount: childCount,
       hasRecommended: keys.some((k) => KEYWORDS[k].origin === 'generated'),
       hasConfused: keys.some(isConfused),
     }
@@ -291,13 +336,12 @@ export function seedGalaxyDemo(store) {
     }
   }
 
-  /** @param {string[]} keys */
-  const edgesAmong = (keys) => {
-    const here = new Set(keys)
-    return EDGES.filter(([a, b]) => here.has(a) && here.has(b)).map(([a, b]) => ({
-      sourceId: ids.get(a),
-      targetId: ids.get(b),
-    }))
+  /** @param {string[]} nodeIds 이 단계에 보이는 노드 id */
+  const edgesAmong = (nodeIds) => {
+    const here = new Set(nodeIds)
+    return edgeIds
+      .filter(([a, b]) => here.has(a) && here.has(b))
+      .map(([a, b]) => ({ sourceId: a, targetId: b }))
   }
 
   /**
@@ -305,53 +349,37 @@ export function seedGalaxyDemo(store) {
    * @param {string | null} topicId
    */
   function get(topicId) {
+    const tr = tree()
     if (topicId === UNASSIGNED_ID) {
       return {
         topics: [],
         // 미분류 노트의 키워드는 바로 속한 주제가 없다 (topicId null)
-        keywords: UNASSIGNED_KEYWORDS.map((key) => keywordView(key, null)),
-        edges: edgesAmong(UNASSIGNED_KEYWORDS),
+        keywords: tr.unassigned.map((key) => keywordView(key, null)),
+        edges: edgesAmong(tr.unassigned.map((k) => /** @type {string} */ (ids.get(k)))),
         unassigned: null,
       }
     }
-    const topic = topicId === null ? null : byId.get(topicId)
-    if (topicId !== null && !topic) return null
-    const children = topic ? topic.children : TOPICS
-    const keywordKeys = topic ? topic.keywords : []
+    if (topicId !== null && !tr.byId.has(topicId)) return null
+    const children = tr.childrenOf(topicId)
+    const keywordKeys = topicId === null ? [] : tr.directKeywords(topicId)
     return {
-      topics: children.map(topicView),
+      topics: children.map((t) => topicView(tr, t)),
       keywords: keywordKeys.map((key) => keywordView(key, topicId)),
-      edges: edgesAmong([...children.map((t) => t.key), ...keywordKeys]),
+      edges: edgesAmong([
+        ...children.map((t) => t.id),
+        ...keywordKeys.map((k) => /** @type {string} */ (ids.get(k))),
+      ]),
       // 최상위에만 미분류 요약, 주제 안 단계는 null
-      unassigned: topic
-        ? null
-        : {
-            keywordCount: UNASSIGNED_KEYWORDS.length,
-            hasRecommended: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].origin === 'generated'),
-            hasConfused: UNASSIGNED_KEYWORDS.some(isConfused),
-          },
+      unassigned:
+        topicId !== null
+          ? null
+          : {
+              keywordCount: tr.unassigned.length,
+              hasRecommended: tr.unassigned.some((k) => KEYWORDS[k].origin === 'generated'),
+              hasConfused: tr.unassigned.some(isConfused),
+            },
     }
   }
-
-  /** @type {Map<string, { id: string, name: string }[]>} 주제 key → 최상위부터 그 주제까지의 경로 (자기 포함) */
-  const topicPaths = new Map()
-  /** @type {{ key: string, name: string, parents: { id: string, name: string }[] }[]} */
-  const topicEntries = []
-  /** @type {{ key: string, parents: { id: string, name: string }[] }[]} */
-  const keywordEntries = UNASSIGNED_KEYWORDS.map((key) => ({
-    key,
-    // 미분류 키워드의 경로는 [{ id: none, name: 미분류 }] (계약 GraphSearch.path)
-    parents: [{ id: UNASSIGNED_ID, name: '미분류' }],
-  }))
-  /** @param {DemoTopic} t @param {{ id: string, name: string }[]} parents */
-  const walk = (t, parents) => {
-    const self = [...parents, { id: /** @type {string} */ (ids.get(t.key)), name: t.name }]
-    topicPaths.set(t.key, self)
-    topicEntries.push({ key: t.key, name: t.name, parents })
-    for (const k of t.keywords) keywordEntries.push({ key: k, parents: self })
-    t.children.forEach((c) => walk(c, self))
-  }
-  TOPICS.forEach((t) => walk(t, []))
 
   /** @param {string} text */
   const fold = (text) => text.normalize('NFC').toLowerCase()
@@ -362,6 +390,24 @@ export function seedGalaxyDemo(store) {
    * @param {string} q @param {number} [limit]
    */
   function search(q, limit = 20) {
+    const tr = tree()
+    /** @type {{ id: string, name: string, parents: { id: string, name: string }[] }[]} */
+    const topicEntries = []
+    /** @type {{ key: string, parents: { id: string, name: string }[] }[]} */
+    const keywordEntries = tr.unassigned.map((key) => ({
+      key,
+      // 미분류 키워드의 경로는 [{ id: none, name: 미분류 }] (계약 GraphSearch.path)
+      parents: [{ id: UNASSIGNED_ID, name: '미분류' }],
+    }))
+    /** @param {{ id: string, name: string }} t @param {{ id: string, name: string }[]} parents */
+    const walk = (t, parents) => {
+      const self = [...parents, { id: t.id, name: t.name }]
+      topicEntries.push({ id: t.id, name: t.name, parents })
+      for (const k of tr.directKeywords(t.id)) keywordEntries.push({ key: k, parents: self })
+      tr.childrenOf(t.id).forEach((c) => walk(c, self))
+    }
+    tr.childrenOf(null).forEach((t) => walk(t, []))
+
     const needle = fold(q.trim())
     /** @param {string} name */
     const rank = (name) => (fold(name) === needle ? 0 : fold(name).startsWith(needle) ? 1 : 2)
@@ -371,7 +417,7 @@ export function seedGalaxyDemo(store) {
       .filter((t) => fold(t.name).includes(needle))
       .map((t) => ({
         kind: 'topic',
-        id: ids.get(t.key),
+        id: t.id,
         name: t.name,
         origin: 'extracted',
         confused: false,
@@ -392,5 +438,5 @@ export function seedGalaxyDemo(store) {
     return { results: [...topics, ...keywords].slice(0, limit) }
   }
 
-  return { get, search }
+  return { get, search, topicDeleted }
 }

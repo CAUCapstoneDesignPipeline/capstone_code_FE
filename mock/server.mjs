@@ -17,7 +17,7 @@
 //   --chat-off: 추천 챗봇이 503 AI_UNAVAILABLE. 챗봇에 '끊김'이 든 질문을 보내면 답 중간에 CHAT_INTERRUPTED로 끊긴다.
 //   챗봇 413(CHAT_INPUT_TOO_LARGE)은 카드와 대화가 60,000자를 넘을 때다.
 //   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
-//   가짜 서버에는 주제 계층(BE #141)이 없어 하위 주제·키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
+//   주제 계층은 저장소(사이드바)를 따르고, 키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
 //   (경로가 없는 서버. 앱은 페이지 그래프로 돌아간다). Galaxy 검색(GET /graph/search?q=, 계약 GraphSearch · BE #144)도 이 옵션일 때만 있다.
 //   --ai-off: 지금 BE(AI-off)처럼 GET /capabilities가 모두 false, 분석 요청은 503 AI_UNAVAILABLE, 그래프·추천 경로는 404.
 
@@ -805,7 +805,13 @@ function route(store, auth, req, parts, params, body, aiOff, galaxy = null, deve
     if (!id && method === 'GET') return { status: 200, body: store.listTopics() }
     if (!id && method === 'POST') return { status: 201, body: store.createTopic(body) }
     if (id && method === 'PATCH') return { status: 200, body: store.updateTopic(id, body) }
-    if (id && method === 'DELETE') return (store.deleteTopic(id), { status: 204 })
+    if (id && method === 'DELETE') {
+      // Galaxy 데모의 키워드도 지운 주제의 부모로 올린다 (지우기 전에 부모를 읽는다)
+      const parentId = store.listTopics().topics.find((t) => t.id === id)?.parentId ?? null
+      store.deleteTopic(id)
+      galaxy?.topicDeleted(id, parentId)
+      return { status: 204 }
+    }
   }
   if (resource === 'graph' && !id && method === 'GET')
     return { status: 200, body: store.getGraph(params) }
@@ -885,7 +891,7 @@ export function createMockServer({
   const store = createStore(analysis)
   const auth = createAuth()
   const developer = developerMode ? createDeveloperDemo(developerMode === 'empty') : null
-  // Galaxy 데모: 최상위 주제·노트를 저장소에 넣고, 하위 주제·키워드는 고정 데이터로 답한다 (fakeGalaxy.mjs)
+  // Galaxy 데모: 주제·노트를 저장소에 넣고, 주제 계층은 저장소에서, 키워드는 고정 데이터로 답한다 (fakeGalaxy.mjs)
   const galaxy = analysis?.galaxyDemo ? seedGalaxyDemo(store) : null
 
   return createServer(async (req, res) => {
