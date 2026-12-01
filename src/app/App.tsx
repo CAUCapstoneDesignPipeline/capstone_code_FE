@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Button, PanelToggleButton } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -7,6 +8,7 @@ import type { RecommendationEvidence } from '../api'
 import {
   useCapabilities,
   useCreateUntitledNote,
+  keys,
   useFeatures,
   useRecommendationAnswers,
   useRecommendationDeck,
@@ -68,12 +70,15 @@ export function App() {
   useEffect(() => {
     graphModeRef.current = graphMode
   }, [graphMode])
+  const queryClient = useQueryClient()
   const leaveGraphV2 = useCallback(() => {
     if (graphModeRef.current !== 'v2') return
     graphModeRef.current = 'v1'
     setGraphMode('v1')
     toast('info', GRAPH_V2_OFF_MESSAGE)
-  }, [toast])
+    // 연결 조회가 먼저 404를 받으면 플래그는 아직 켜진 값일 수 있다. 다시 받아 사이드바 항목도 숨긴다
+    void queryClient.invalidateQueries({ queryKey: keys.features })
+  }, [toast, queryClient])
   const featuresLost = graphV2Lost(graphMode, features.data)
   useEffect(() => {
     if (featuresLost) leaveGraphV2()
