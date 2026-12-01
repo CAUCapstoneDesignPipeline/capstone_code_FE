@@ -138,7 +138,7 @@
 .chip {
   padding: var(--space-2) var(--space-8);
   border: 1px solid var(--color-border-ghost);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   font: var(--text-ui-caption);
 }
 
@@ -259,9 +259,9 @@
   overflow-y: auto;
   padding: var(--space-16);
   border: 1px solid var(--color-border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--color-surface-card);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-float);
 }
 
 .docsHeader {
@@ -294,7 +294,7 @@
   justify-content: space-between;
   gap: 6px;
   padding: 10px var(--space-12);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--color-canvas);
 }
 
@@ -330,7 +330,7 @@
   min-height: 34px;
   padding: var(--space-4) var(--space-12);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   background: var(--color-surface-card);
   color: var(--color-ink);
 }
@@ -383,7 +383,7 @@
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-surface-card);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-float);
 }
 
 .searchList {
@@ -402,7 +402,7 @@
   gap: var(--space-8);
   min-width: 0;
   padding: 6px var(--space-8);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 

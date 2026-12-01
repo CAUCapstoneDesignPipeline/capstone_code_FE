@@ -269,7 +269,7 @@
   width: 100%;
   padding: var(--space-8);
   border: 1px solid transparent;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   background: none;
   color: var(--color-ink);
   font: inherit;

@@ -63,14 +63,14 @@
   font: var(--text-ui-body-sm);
 }
 
-/* Recommend/Conclusion: 면 강조(surface-raised), primary 테두리, 모서리 8, 여백 12, 사이 4 (모서리 8은 토큰이 없어 Figma 값 그대로) */
+/* Recommend/Conclusion: 면 강조(surface-raised), primary 테두리, 모서리 8(radius-control), 여백 12, 사이 4 */
 .conclusion {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-12);
   border: 1px solid var(--color-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--color-surface-raised);
 }
 
@@ -173,7 +173,7 @@
 /* W3-07 자리 표시 */
 .skeleton {
   display: block;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   background: var(--color-surface-muted);
 }
 
@@ -218,11 +218,11 @@
   font: var(--text-ui-caption);
 }
 
-/* W3-22a Recommend/Body: 끌 수 있는 카드는 점선 테두리, 여백 10, 모서리 8 (8·10은 토큰이 없어 Figma 값 그대로) */
+/* W3-22a Recommend/Body: 끌 수 있는 카드는 점선 테두리, 여백 10, 모서리 8(radius-control) (10은 토큰이 없어 Figma 값 그대로) */
 .card {
   padding: 10px;
   border: 1px dashed var(--color-border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   cursor: grab;
 }
 
@@ -238,7 +238,7 @@
   left: -10000px;
   border: 1.5px solid var(--color-accent-link);
   background: var(--color-surface-card);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  box-shadow: var(--shadow-float);
   opacity: 0.95;
 }
 

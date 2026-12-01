@@ -216,7 +216,7 @@ function ProgressStep({ run, onClose }: { run: ImportRun; onClose: () => void })
         aria-valuemax={total}
         aria-valuenow={finished}
       >
-        <div className={styles.progressFill} style={{ width: `${(finished / total) * 100}%` }} />
+        <div className={styles.progressFill} style={{ transform: `scaleX(${finished / total})` }} />
       </div>
       <ul className={styles.fileList}>
         {run.rows.map((r) => (

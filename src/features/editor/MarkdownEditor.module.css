@@ -83,7 +83,7 @@
 
 .editor :global(.cm-lp-code) {
   padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inline);
   background: var(--color-surface-muted);
   font: var(--text-code-inline);
 }

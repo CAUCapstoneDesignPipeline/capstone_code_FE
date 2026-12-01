@@ -12,7 +12,7 @@
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-12) var(--space-16);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   background: var(--color-toast);
   color: var(--color-on-toast);
   font: var(--text-ui-body-sm);
