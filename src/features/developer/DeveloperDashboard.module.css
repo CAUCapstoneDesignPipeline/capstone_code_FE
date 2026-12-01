@@ -355,3 +355,71 @@
     padding-inline: var(--space-16);
   }
 }
+/* 기능 설정 카드 (전체 그래프 v2 설계서 5.4) */
+.features {
+  gap: var(--space-8);
+}
+.featuresTitle {
+  margin: 0;
+  font: var(--text-ui-label);
+  color: var(--color-ink-muted);
+}
+.featureRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+.featureText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.featureName {
+  font: var(--text-ui-body-sm-strong);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.switch[aria-checked='true'] {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+}
+.switch:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.switchThumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-surface-card);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
+  transition: transform 120ms ease;
+}
+.switch[aria-checked='true'] .switchThumb {
+  transform: translateX(18px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switchThumb {
+    transition: none;
+  }
+}
