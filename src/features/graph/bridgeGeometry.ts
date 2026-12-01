@@ -18,6 +18,17 @@ export interface Curve {
   to: Point
 }
 
+/** 주제 이름을 노드의 어느 쪽에 어떻게 맞춰 놓는지 */
+export interface BridgeLabel {
+  /** 노드 중심에서 이름 쪽으로 가는 단위 방향. 이름은 노드 가장자리에서 이 방향으로 조금 떨어져 놓인다 */
+  dx: number
+  dy: number
+  /** 가로 맞춤: 그 자리에서 이름이 뻗는 쪽 */
+  align: 'left' | 'center' | 'right'
+  /** 세로 맞춤 */
+  baseline: 'top' | 'middle' | 'bottom'
+}
+
 export interface BridgeLayout {
   /** 원의 중심 */
   center: Point
@@ -25,6 +36,13 @@ export interface BridgeLayout {
   radius: number
   /** 노드 id → 제자리(앵커) */
   anchors: ReadonlyMap<string, Point>
+  /**
+   * 노드 id → 주제 이름의 자리. 원 위의 노드는 원의 바깥쪽(선이 모이는 안쪽의 반대)에 둔다:
+   * 위쪽은 위, 아래쪽은 아래, 넓은 화면의 좌우는 옆. 아래 줄의 노드와 중심의 단일 노드는 아래에 둔다
+   */
+  labels: ReadonlyMap<string, BridgeLabel>
+  /** 이름 한 줄의 최대 폭 (px). 배치는 이 폭까지 캔버스 안에 들어오게 자리를 비운다. 넘는 이름은 그리는 쪽이 줄인다 */
+  labelWidth: number
   /** "아직 연결 없음" 글자를 놓을 자리. 아래 줄에 내려간 노드가 없으면 null */
   isolatedLabel: Point | null
   /** 좁은 화면 배치인지 (폭 720px 미만) */
@@ -54,10 +72,14 @@ export const BRIDGE_COMPACT_WIDTH = 720
 const NODE_RADIUS = { min: 12, max: 34 }
 const NODE_RADIUS_COMPACT = { min: 9, max: 22 }
 
-/** 노드 아래 주제 이름이 차지하는 높이와, 가로로 노드 중심에서 뻗는 최대 폭(긴 이름 기준) */
+/** 주제 이름 한 줄의 높이와, 노드 중심에서 가로로 뻗는 최대 폭의 절반(긴 이름 기준) */
 const LABEL_HEIGHT = 22
 const LABEL_HALF_WIDTH = 64
 const LABEL_HALF_WIDTH_COMPACT = 48
+/** 노드 가장자리와 이름 사이 */
+const LABEL_GAP = 8
+/** 원 위에서 이름을 옆에 두는 범위: 수평에서 60° 안쪽 (|cos| ≥ 0.5). 그보다 위·아래면 이름을 위·아래에 둔다 */
+const LABEL_SIDE_COS = 0.5
 /** 캔버스 가장자리와의 여유 */
 const EDGE_GAP = 8
 /** 원 위 이웃한 노드 사이에 남길 최소 간격 */
@@ -66,19 +88,42 @@ const NODE_GAP = 6
 const ISOLATED_LABEL_HEIGHT = 20
 /** 원과 아래 줄 사이 간격 */
 const ROW_GAP = 16
+/**
+ * 아래 줄이 양옆으로 비워 두는 폭. 화면의 아래 모서리에는 확대 막대(왼쪽)와 범례(오른쪽)가 떠 있다.
+ * 줄에 다 놓을 수 없으면 줄을 나눈다
+ */
+const ROW_CORNER = 160
+/** 아래 줄에서 이웃한 노드 사이의 최소 간격 (이름 최대 폭에 대한 비율). 이보다 촘촘해지면 줄을 나눈다 */
+const ROW_STEP_RATIO = 0.85
+/** 아래 줄이 여러 줄일 때 줄 사이 간격 */
+const ROW_LINE_GAP = 4
 /** 곡선의 제어점을 중점에서 원의 중심 쪽으로 당기는 비율 */
 const CURVE_PULL = 0.35
 /** 곡선 거리 계산의 표본 수 (구간 수) */
 const CURVE_SAMPLES = 64
-/** 선 굵기 */
+/** 선 굵기. 좁은 화면에서는 선이 뭉치지 않게 가늘게 */
 const LINK_WIDTH = { min: 2, step: 1.5, max: 8 }
+const LINK_WIDTH_COMPACT = { min: 1.25, step: 0.6, max: 3.5 }
+
+const LABEL_BELOW: BridgeLabel = { dx: 0, dy: 1, align: 'center', baseline: 'top' }
+
+/** 원 위 angle 자리에 있는 노드의 이름 자리. 좁은 화면에서는 옆에 둘 폭이 없어 위·아래만 쓴다 */
+function ringLabel(angle: number, compact: boolean): BridgeLabel {
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  if (compact || Math.abs(cos) < LABEL_SIDE_COS) {
+    return sin < -1e-6 ? { dx: 0, dy: -1, align: 'center', baseline: 'bottom' } : { ...LABEL_BELOW }
+  }
+  return { dx: cos, dy: sin, align: cos > 0 ? 'left' : 'right', baseline: 'middle' }
+}
 
 /**
  * 노드의 제자리를 정한다. 같은 입력이면 항상 같은 자리다.
  * - 연결이 있는 노드(connected=true)는 원 위에 고르게 놓는다. 주어진 순서대로 12시 방향부터 시계 방향.
- * - 연결이 없는 노드는 원 아래 한 줄에 놓고 isolatedLabel을 준다.
+ * - 연결이 없는 노드는 원 아래 줄에 놓고 isolatedLabel을 준다. 한 줄에 다 놓으면 이름이 겹칠 만큼 많으면 여러 줄로 나눈다.
  * - 연결이 있는 노드가 하나도 없으면(빈 상태) 모든 노드를 원 위에 놓고 isolatedLabel은 null이다.
  * - 노드가 1개면 중심에 놓는다.
+ * 원의 반지름은 가장 큰 노드와 그 이름(labels의 자리, labelWidth 폭)이 캔버스 안에 들어오는 가장 큰 값이다.
  */
 export function bridgeLayout(
   nodes: readonly { id: string; connected: boolean }[],
@@ -89,50 +134,93 @@ export function bridgeLayout(
   const compact = width < BRIDGE_COMPACT_WIDTH
   const nodeMax = (compact ? NODE_RADIUS_COMPACT : NODE_RADIUS).max
   const labelHalf = compact ? LABEL_HALF_WIDTH_COMPACT : LABEL_HALF_WIDTH
+  const labelWidth = labelHalf * 2
 
   const anyConnected = nodes.some((n) => n.connected)
   const ring = anyConnected ? nodes.filter((n) => n.connected) : [...nodes]
   const row = anyConnected ? nodes.filter((n) => !n.connected) : []
 
-  // 노드 위쪽은 반지름만, 아래쪽은 반지름과 이름, 옆은 반지름과 이름의 절반 폭만큼 비운다
-  const marginX = Math.max(nodeMax, labelHalf) + EDGE_GAP
-  const marginTop = nodeMax + EDGE_GAP
-  const marginBottom = nodeMax + LABEL_HEIGHT + EDGE_GAP
-  const rowHeight =
-    row.length > 0 ? 2 * nodeMax + LABEL_HEIGHT + ISOLATED_LABEL_HEIGHT + ROW_GAP : 0
-
-  const ringTop = marginTop
-  const ringBottom = Math.max(ringTop, height - rowHeight - marginBottom)
+  // 아래 줄의 폭: 아래 모서리의 확대 막대·범례를 피해 가운데에 모은다.
+  // 한 줄에 이름이 읽힐 만큼만 놓고, 넘치면 줄을 늘린다 (그만큼 원이 작아진다)
+  const rowFull = Math.max(0, width - 2 * (Math.max(nodeMax, labelHalf) + EDGE_GAP))
+  const rowStep = labelWidth * ROW_STEP_RATIO
+  // 모서리를 비우고도 한 줄에 둘은 놓을 수 있을 때만 비운다. 그보다 좁으면 폭을 다 쓴다
+  const rowInner = width - 2 * ROW_CORNER
+  const rowSpan = rowInner >= 2 * rowStep ? Math.min(rowFull, rowInner) : rowFull
+  const perLine = Math.max(1, Math.floor(rowSpan / rowStep))
+  const lines = Math.ceil(row.length / perLine)
+  const lineHeight = 2 * nodeMax + LABEL_HEIGHT + ROW_LINE_GAP
+  const rowHeight = lines > 0 ? lines * lineHeight + ISOLATED_LABEL_HEIGHT + ROW_GAP : 0
+  const ringTop = EDGE_GAP
+  const ringBottom = Math.max(ringTop, height - rowHeight - EDGE_GAP)
   const center: Point = { x: width / 2, y: (ringTop + ringBottom) / 2 }
-  const fit = Math.max(0, Math.min((width - 2 * marginX) / 2, (ringBottom - ringTop) / 2))
+  const halfW = width / 2 - EDGE_GAP
+  const halfH = (ringBottom - ringTop) / 2
+
+  const angles = ring.map((_, i) => -Math.PI / 2 + (2 * Math.PI * i) / ring.length)
+  const ringLabels = angles.map((angle) => ringLabel(angle, compact))
+
+  // 노드마다 "그 노드와 이름이 캔버스 안에 있으려면 반지름이 얼마까지인가"를 구해 가장 작은 값을 쓴다
+  let fit = Infinity
+  angles.forEach((angle, i) => {
+    const cos = Math.abs(Math.cos(angle))
+    const sin = Math.abs(Math.sin(angle))
+    const label = ringLabels[i]
+    if (label.align === 'center') {
+      // 이름이 위나 아래: 세로로 노드 + 이름, 가로로 노드와 이름 절반 중 넓은 쪽
+      if (cos > 1e-6) fit = Math.min(fit, (halfW - Math.max(nodeMax, labelHalf)) / cos)
+      if (sin > 1e-6) fit = Math.min(fit, (halfH - nodeMax - LABEL_GAP - LABEL_HEIGHT) / sin)
+    } else {
+      // 이름이 옆: 가로로 노드 가장자리 너머 이름 전체, 세로로 노드와 (비스듬히 놓인) 이름 중 높은 쪽
+      const reach = nodeMax + LABEL_GAP
+      fit = Math.min(fit, (halfW - labelWidth) / cos - reach)
+      if (sin > 1e-6) {
+        fit = Math.min(fit, (halfH - Math.max(nodeMax, reach * sin + LABEL_HEIGHT / 2)) / sin)
+      }
+    }
+  })
+  if (!Number.isFinite(fit)) fit = Math.min(halfW, halfH)
+  fit = Math.max(0, fit)
   // 원 위 이웃한 노드가 겹치지 않는 최소 반지름. 캔버스가 이보다 작으면 겹치지 않는 쪽을 고른다 (확대·이동으로 볼 수 있다)
   const noOverlap = ring.length > 1 ? (nodeMax + NODE_GAP / 2) / Math.sin(Math.PI / ring.length) : 0
   const radius = ring.length > 1 ? Math.max(fit, noOverlap) : fit
 
   const anchors = new Map<string, Point>()
+  const labels = new Map<string, BridgeLabel>()
   if (ring.length === 1 && row.length === 0) {
     anchors.set(ring[0].id, { ...center })
+    labels.set(ring[0].id, { ...LABEL_BELOW })
   } else {
     ring.forEach((node, i) => {
-      const angle = -Math.PI / 2 + (2 * Math.PI * i) / ring.length
       anchors.set(node.id, {
-        x: center.x + radius * Math.cos(angle),
-        y: center.y + radius * Math.sin(angle),
+        x: center.x + radius * Math.cos(angles[i]),
+        y: center.y + radius * Math.sin(angles[i]),
       })
+      labels.set(node.id, ringLabels[i])
     })
   }
 
   let isolatedLabel: Point | null = null
   if (row.length > 0) {
-    const rowY = height - EDGE_GAP - ISOLATED_LABEL_HEIGHT - LABEL_HEIGHT - nodeMax
-    const step = (width - 2 * marginX) / row.length
-    row.forEach((node, i) => {
-      anchors.set(node.id, { x: marginX + step * (i + 0.5), y: rowY })
-    })
+    const lastY = height - EDGE_GAP - ISOLATED_LABEL_HEIGHT - LABEL_HEIGHT - nodeMax
+    let placed = 0
+    for (let line = 0; line < lines; line++) {
+      // 남은 노드를 남은 줄에 고르게 나눈다
+      const count = Math.ceil((row.length - placed) / (lines - line))
+      const step = rowSpan / count
+      const left = (width - rowSpan) / 2
+      const y = lastY - (lines - 1 - line) * lineHeight
+      for (let i = 0; i < count; i++) {
+        const node = row[placed + i]
+        anchors.set(node.id, { x: left + step * (i + 0.5), y })
+        labels.set(node.id, { ...LABEL_BELOW })
+      }
+      placed += count
+    }
     isolatedLabel = { x: width / 2, y: height - EDGE_GAP - ISOLATED_LABEL_HEIGHT / 2 }
   }
 
-  return { center, radius, anchors, isolatedLabel, compact }
+  return { center, radius, anchors, labels, labelWidth, isolatedLabel, compact }
 }
 
 /** 노드 반지름 (px). 노트 수의 제곱근에 비례하고 최소·최대가 있다. maxNoteCount는 화면에 있는 노드 중 가장 큰 값 */
@@ -143,10 +231,11 @@ export function nodeRadius(noteCount: number, maxNoteCount: number, compact: boo
   return min + (max - min) * ratio
 }
 
-/** 선 굵기 (px). 연결 수가 늘수록 굵어지되 상한이 있다 */
-export function linkWidth(count: number): number {
+/** 선 굵기 (px). 연결 수가 늘수록 굵어지되 상한이 있다. 좁은 화면 배치(compact)에서는 범위가 가늘다 */
+export function linkWidth(count: number, compact = false): number {
+  const { min, step, max } = compact ? LINK_WIDTH_COMPACT : LINK_WIDTH
   const n = Math.max(1, count)
-  return Math.min(LINK_WIDTH.max, LINK_WIDTH.min + LINK_WIDTH.step * Math.log2(n))
+  return Math.min(max, min + step * Math.log2(n))
 }
 
 /** 두 앵커를 잇는 곡선. 제어점은 선분의 중점에서 원의 중심 쪽으로 당긴 점이다 (원의 안쪽으로 휜다) */

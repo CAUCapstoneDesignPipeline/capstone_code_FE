@@ -17,15 +17,37 @@ function nodes(count: number, connected = true) {
   return Array.from({ length: count }, (_, i) => ({ id: `t${i}`, connected }))
 }
 
-/** 가장 큰 노드(최대 반지름)와 그 아래 이름까지 캔버스 안에 있는지 */
+/** 이름 한 줄의 높이와 노드 가장자리에서 떨어진 거리 (그리는 쪽과 같은 값) */
+const LABEL_LINE = 16
+const LABEL_GAP = 8
+
+/** 가장 큰 노드(최대 반지름)에 가장 긴 이름(labelWidth)이 붙었을 때 이름이 차지하는 상자 */
+function labelBox(layout: BridgeLayout, id: string) {
+  const maxR = nodeRadius(1, 1, layout.compact)
+  const p = layout.anchors.get(id)!
+  const label = layout.labels.get(id)!
+  const x = p.x + label.dx * (maxR + LABEL_GAP)
+  const y = p.y + label.dy * (maxR + LABEL_GAP)
+  const w = layout.labelWidth
+  const left = label.align === 'left' ? x : label.align === 'right' ? x - w : x - w / 2
+  const top =
+    label.baseline === 'top' ? y : label.baseline === 'bottom' ? y - LABEL_LINE : y - LABEL_LINE / 2
+  return { left, right: left + w, top, bottom: top + LABEL_LINE }
+}
+
+/** 가장 큰 노드(최대 반지름)와 그 이름까지 캔버스 안에 있는지 */
 function expectInside(layout: BridgeLayout, size: Size) {
   const maxR = nodeRadius(1, 1, layout.compact)
-  for (const p of layout.anchors.values()) {
+  for (const [id, p] of layout.anchors) {
     expect(p.x - maxR).toBeGreaterThanOrEqual(0)
     expect(p.x + maxR).toBeLessThanOrEqual(size.width)
     expect(p.y - maxR).toBeGreaterThanOrEqual(0)
-    // 이름 한 줄(약 20px)이 아래에 들어갈 자리
-    expect(p.y + maxR + 20).toBeLessThanOrEqual(size.height)
+    expect(p.y + maxR).toBeLessThanOrEqual(size.height)
+    const box = labelBox(layout, id)
+    expect(box.left).toBeGreaterThanOrEqual(0)
+    expect(box.right).toBeLessThanOrEqual(size.width)
+    expect(box.top).toBeGreaterThanOrEqual(0)
+    expect(box.bottom).toBeLessThanOrEqual(size.height)
   }
   if (layout.isolatedLabel) {
     expect(layout.isolatedLabel.y).toBeLessThan(size.height)
@@ -158,6 +180,80 @@ describe('bridgeLayout', () => {
     }
   })
 
+  it('원 위 노드의 이름은 원의 바깥쪽에 둔다: 위는 위, 아래는 아래, 넓은 화면의 좌우는 옆', () => {
+    const layout = bridgeLayout(nodes(4), WIDE)
+    expect(layout.labels.get('t0')).toEqual({ dx: 0, dy: -1, align: 'center', baseline: 'bottom' })
+    expect(layout.labels.get('t2')).toEqual({ dx: 0, dy: 1, align: 'center', baseline: 'top' })
+    const right = layout.labels.get('t1')!
+    expect(right.align).toBe('left')
+    expect(right.dx).toBeCloseTo(1)
+    const left = layout.labels.get('t3')!
+    expect(left.align).toBe('right')
+    expect(left.dx).toBeCloseTo(-1)
+  })
+
+  it('이름은 원의 중심에서 노드보다 멀리 놓인다 (선이 모이는 안쪽을 피한다)', () => {
+    for (const count of [3, 5, 8, 12]) {
+      const layout = bridgeLayout(nodes(count), WIDE)
+      for (const [id, p] of layout.anchors) {
+        const label = layout.labels.get(id)!
+        const out = (p.x - layout.center.x) * label.dx + (p.y - layout.center.y) * label.dy
+        expect(out).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('좁은 화면에서는 이름을 위·아래에만 둔다', () => {
+    const layout = bridgeLayout(nodes(12), NARROW)
+    for (const [id, p] of layout.anchors) {
+      const label = layout.labels.get(id)!
+      expect(label.align).toBe('center')
+      // 위쪽 절반은 위, 아래쪽 절반과 옆은 아래
+      expect(label.dy).toBe(p.y < layout.center.y - 1e-6 ? -1 : 1)
+    }
+    expect(layout.labelWidth).toBeLessThan(bridgeLayout(nodes(12), WIDE).labelWidth)
+  })
+
+  it('아래 줄의 노드와 중심의 단일 노드는 이름을 아래에 둔다', () => {
+    const below = { dx: 0, dy: 1, align: 'center', baseline: 'top' }
+    const mixed = bridgeLayout([...nodes(4), { id: 'x1', connected: false }], WIDE)
+    expect(mixed.labels.get('x1')).toEqual(below)
+    expect(bridgeLayout([{ id: 'only', connected: true }], WIDE).labels.get('only')).toEqual(below)
+  })
+
+  it('넓은 화면의 아래 줄은 아래 모서리(확대 막대·범례 자리)를 비운다', () => {
+    const input = [...nodes(5), { id: 'x1', connected: false }, { id: 'x2', connected: false }]
+    const layout = bridgeLayout(input, { width: 1100, height: 760 })
+    for (const id of ['x1', 'x2']) {
+      const box = labelBox(layout, id)
+      expect(box.left).toBeGreaterThanOrEqual(160)
+      expect(box.right).toBeLessThanOrEqual(1100 - 160)
+    }
+  })
+
+  it('아래 줄의 노드가 많으면 줄을 나눠 이름이 읽힐 간격을 지킨다', () => {
+    const row = Array.from({ length: 8 }, (_, i) => ({ id: `x${i}`, connected: false }))
+    for (const size of [
+      { width: 800, height: 700 },
+      { width: 400, height: 720 },
+    ]) {
+      const layout = bridgeLayout([...nodes(3), ...row], size)
+      const points = row.map((n) => layout.anchors.get(n.id)!)
+      const maxR = nodeRadius(1, 1, layout.compact)
+      expect(new Set(points.map((p) => p.y)).size).toBeGreaterThan(1)
+      expect(minDistance(points)).toBeGreaterThanOrEqual(2 * maxR)
+      // 같은 줄의 이웃은 이름 최대 폭의 85% 이상 떨어져 있다
+      for (const a of points)
+        for (const b of points)
+          if (a !== b && a.y === b.y)
+            expect(Math.abs(a.x - b.x)).toBeGreaterThanOrEqual(layout.labelWidth * 0.85 - 1e-6)
+      expectInside(layout, size)
+      // 원은 아래 줄 위에 있다
+      const top = Math.min(...points.map((p) => p.y))
+      expect(layout.center.y + layout.radius).toBeLessThan(top)
+    }
+  })
+
   it('노드가 없어도 던지지 않는다', () => {
     const layout = bridgeLayout([], WIDE)
     expect(layout.anchors.size).toBe(0)
@@ -183,6 +279,13 @@ describe('nodeRadius', () => {
 })
 
 describe('linkWidth', () => {
+  it('좁은 화면에서는 범위가 가늘고 연결 수에 따라 여전히 굵어진다', () => {
+    expect(linkWidth(1, true)).toBeLessThan(linkWidth(1))
+    expect(linkWidth(8, true)).toBeGreaterThan(linkWidth(1, true))
+    expect(linkWidth(1000, true)).toBeLessThanOrEqual(3.5)
+    expect(linkWidth(4, false)).toBe(linkWidth(4))
+  })
+
   it('연결 수가 늘수록 굵어지되 상한이 있다', () => {
     expect(linkWidth(2)).toBeGreaterThan(linkWidth(1))
     expect(linkWidth(10)).toBeGreaterThan(linkWidth(2))
