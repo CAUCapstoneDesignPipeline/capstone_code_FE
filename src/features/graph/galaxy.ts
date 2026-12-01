@@ -132,6 +132,16 @@ export function levelSummary(path: GalaxyPath, topics: number, keywords: number)
   return `하위 주제 ${topics} · 키워드 ${keywords}`
 }
 
+/** "이해 안 됨" 문구 (노드 아래 빨간 글자, 검색 결과, 팝업) */
+export const CONFUSED_TEXT = '? 이해 안 됨'
+
+/**
+ * 노드 라벨과 다른 색으로 그리는 한 줄 (Cytoscape 라벨은 한 색뿐이라 따로 그린다).
+ * 키워드는 이름 아래, 주제는 원 아래에 순서대로 쌓는다.
+ * - confused: 빨간 "? 이해 안 됨" (color-status-danger)
+ */
+export type GalaxyMark = { kind: 'confused'; text: string }
+
 export interface GalaxyNodeData {
   id: string
   label: string
@@ -140,10 +150,15 @@ export interface GalaxyNodeData {
   colorKey: TopicColorKey
   /**
    * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함).
-   * 기존 ◆·주제 색을 유지하고 라벨과 점선 테두리로 함께 표시한다 (#49)
+   * 노드의 모양·색(◆·주제 색·추천 점)은 그대로 두고 빨간 바깥 링과 빨간 문구(marks)를 더한다 (12/01 결정, W3-23c)
    */
   confused: boolean
+  /** 라벨 아래에 따로 그리는 줄 (위에서부터) */
+  marks: GalaxyMark[]
 }
+
+const confusedMarks = (confused: boolean): GalaxyMark[] =>
+  confused ? [{ kind: 'confused', text: CONFUSED_TEXT }] : []
 
 export interface GalaxyElements {
   nodes: { data: GalaxyNodeData; classes: string }[]
@@ -178,11 +193,12 @@ export function galaxyElements(
   const topics = topicList.map((t) => ({
     data: {
       id: t.id,
-      label: `${t.name}\n${topicSubtitle(t, nested)}${t.hasConfused ? '\n? 이해 안 됨' : ''}`,
+      label: `${t.name}\n${topicSubtitle(t, nested)}`,
       kind: 'topic' as const,
       size: topicDiameter(t.keywordCount),
       colorKey: colorOf(t.id),
       confused: t.hasConfused,
+      marks: confusedMarks(t.hasConfused),
     },
     classes: ['topic', t.hasRecommended ? 'has-recommended' : '', t.hasConfused ? 'confused' : '']
       .filter(Boolean)
@@ -191,11 +207,12 @@ export function galaxyElements(
   const keywords = keywordList.map((k) => ({
     data: {
       id: k.id,
-      label: `${k.label}${k.confused ? '\n? 이해 안 됨' : ''}`,
+      label: k.label,
       kind: 'keyword' as const,
       size: keywordDiameter(k.conceptCount),
       colorKey: colorOf(k.id),
       confused: k.confused,
+      marks: confusedMarks(k.confused),
     },
     classes: ['keyword', isRecommendedKeyword(k) ? 'recommended' : '', k.confused ? 'confused' : '']
       .filter(Boolean)
@@ -368,16 +385,19 @@ export function arrivalZoom(zoom: number, baseZoom: number): number {
   return Math.max(zoom, Math.min(zoom * GALAXY_ARRIVAL_ZOOM, ceiling))
 }
 
-/** 검색 결과의 둘째 줄: "키워드 ◆ · 전체 › 네트워크" (W3-22g). 미분류 키워드는 "전체 › 미분류" */
+/**
+ * 검색 결과의 둘째 줄: "키워드 ◆ · ? 이해 안 됨 · 전체 › 네트워크" (W3-22g). 미분류 키워드는 "전체 › 미분류".
+ * "이해 안 됨"은 빨간 글자로 따로 그리므로 나눠서 돌려준다 (confused가 아니면 null)
+ */
 export function searchResultMeta(r: {
   kind: 'topic' | 'keyword'
   origin: 'extracted' | 'generated'
   confused?: boolean
   path: readonly GalaxyStep[]
-}): string {
+}): { kind: string; confused: string | null; path: string } {
   const kind = r.kind === 'topic' ? '주제' : r.origin === 'generated' ? '키워드 ◆' : '키워드'
   const names = r.path.map((s) => (s.id === UNASSIGNED_TOPIC_ID ? UNASSIGNED_NAME : s.name))
-  return `${kind}${r.confused ? ' · ? 이해 안 됨' : ''} · ${['전체', ...names].join(' › ')}`
+  return { kind, confused: r.confused ? CONFUSED_TEXT : null, path: ['전체', ...names].join(' › ') }
 }
 
 /** 검색창에서 누른 키로 할 일 */
