@@ -15,7 +15,7 @@ import { summarize, useImportRunner } from '../import/useImportRunner'
 import { moveNoteErrorMessage } from '../../lib/errorMessages'
 import { withRo } from '../../lib/korean'
 import { normalizeName } from '../../lib/names'
-import { childrenOf, topicChildren, topicPath } from '../../lib/topicTree'
+import { childrenOf, topicChildren, topicPath, topicPathName } from '../../lib/topicTree'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { AccountMenu } from './AccountMenu'
 import { DeleteTopicDialog } from './DeleteTopicDialog'
@@ -179,6 +179,7 @@ export function Sidebar(props: Props) {
         label={topic?.name ?? '미분류'}
         count={topic?.noteCount ?? topics.data?.unassignedNoteCount ?? 0}
         depth={depth}
+        fullName={topic && topics.data ? topicPathName(topics.data.topics, topic.id) : undefined}
         childTopics={childTopics}
         expanded={expanded.has(nodeKey(topicId))}
         onToggle={() => toggle(topicId)}

@@ -16,6 +16,14 @@
   font: var(--text-ui-body-sm);
 }
 
+/* 고른 주제의 "상위 › 하위" 경로. 길면 줄임표, 전체는 툴팁 (FE #66) */
+.triggerLabel {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dropdownTrigger:hover:not(:disabled),
 .dropdownTrigger[aria-expanded='true'] {
   background: var(--color-surface-selected);
@@ -31,7 +39,7 @@
   top: calc(100% + var(--space-2));
   left: 0;
   z-index: 10;
-  width: 220px;
+  width: 260px;
   padding: var(--space-4);
   border: 1px solid var(--color-border-ghost);
   border-radius: var(--radius-card);
@@ -71,6 +79,12 @@
 .option:hover,
 .option[aria-selected='true'] {
   background: var(--color-surface-selected);
+}
+
+/* 하위 주제 이름 뒤의 부모 경로 (같은 이름 구분) */
+.optionPath {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
 }
 
 .dropdownDivider {

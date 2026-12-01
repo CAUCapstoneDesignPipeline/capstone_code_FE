@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon'
 import { useToast } from '../../components/toastContext'
 import { useMoveTopic } from '../../data/queries'
 import { withRo } from '../../lib/korean'
-import { moveTargets, topicChildren } from '../../lib/topicTree'
+import { indentDepth, moveTargets, topicChildren, topicPathName } from '../../lib/topicTree'
 import styles from './MoveTopicDialog.module.css'
 import { moveTopicErrorMessage } from './topicDialogs'
 
@@ -71,7 +71,10 @@ export function MoveTopicDialog({ topic, topics, onMoved, onClose }: Props) {
           aria-checked={selected}
           disabled={current}
           className={styles.option}
-          style={{ paddingLeft: `calc(var(--space-8) + ${depth} * var(--space-16))` }}
+          style={{
+            paddingLeft: `calc(var(--space-8) + ${indentDepth(depth)} * var(--space-16))`,
+          }}
+          title={value === TOP ? label : topicPathName(topics, value)}
           onClick={() => setChosen(value)}
         >
           <Icon name={value === TOP ? 'unassigned' : 'topic'} />

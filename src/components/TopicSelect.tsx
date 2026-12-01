@@ -1,6 +1,12 @@
 import { useMemo, type KeyboardEvent } from 'react'
 import type { Topic } from '../api'
-import { flattenTopics, topicChildren } from '../lib/topicTree'
+import {
+  flattenTopics,
+  indentDepth,
+  parentPathName,
+  topicChildren,
+  topicPathName,
+} from '../lib/topicTree'
 import { usePopover } from '../lib/usePopover'
 import menuStyles from './ContextMenu.module.css'
 import { Icon } from './Icon'
@@ -11,6 +17,7 @@ interface Props {
   topics: Topic[] | undefined
   /** 고른 주제. null이면 미분류 */
   value: string | null
+  /** name은 고른 주제의 "상위 › 하위" 경로 (최상위 주제·미분류는 이름만) */
   onChange: (topicId: string | null, name: string) => void
   /** 펼친 목록 위의 제목 (예: "주제로 옮기기") */
   header: string
@@ -21,12 +28,15 @@ interface Props {
 
 /**
  * Figma DropdownTrigger + Dropdown: 주제 이름과 아이콘을 누르면 주제 목록이 열린다. 맨 아래는 미분류.
- * 하위 주제는 부모 바로 아래에 한 단계씩 들여 써 보인다 (BE #141 주제 계층).
+ * 하위 주제는 부모 바로 아래에 한 단계씩 들여 써 보이고, 이름 뒤에 부모 경로("네트워크 › 전송 계층")를 흐리게 붙여
+ * 같은 이름의 하위 주제를 구분한다. 고른 주제는 버튼에 "상위 › 하위" 경로로 보인다 (BE #141, FE #66).
  * 고르면 onChange만 부른다 (옮기기·가져오기 같은 동작은 쓰는 쪽이 정한다).
  */
 export function TopicSelect({ topics, value, onChange, header, triggerLabel, disabled }: Props) {
   const { open, setOpen, rootRef, triggerRef } = usePopover<HTMLDivElement, HTMLButtonElement>()
   const currentName = value === null ? '미분류' : (topics?.find((t) => t.id === value)?.name ?? '')
+  const currentPath =
+    value === null || !topics ? currentName : topicPathName(topics, value) || currentName
   const ordered = useMemo(() => (topics ? flattenTopics(topicChildren(topics)) : []), [topics])
 
   function choose(topicId: string | null, name: string) {
@@ -42,6 +52,8 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
 
   function option(topicId: string | null, name: string, depth = 0) {
     const selected = topicId === value
+    const parents = topicId !== null && topics ? parentPathName(topics, topicId) : ''
+    const indent = indentDepth(depth)
     return (
       <li key={topicId ?? 'none'} role="none">
         <button
@@ -50,14 +62,19 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
           aria-selected={selected}
           className={styles.option}
           style={
-            depth > 0
-              ? { paddingLeft: `calc(var(--space-8) + ${depth} * var(--space-16))` }
+            indent > 0
+              ? { paddingLeft: `calc(var(--space-8) + ${indent} * var(--space-16))` }
               : undefined
           }
-          onClick={() => choose(topicId, name)}
+          title={parents ? `${parents} › ${name}` : name}
+          // 같은 이름의 하위 주제가 있어도 알 수 있게 경로를 넘긴다 (옮긴 뒤 안내 등)
+          onClick={() => choose(topicId, parents ? `${parents} › ${name}` : name)}
         >
           <Icon name={topicId === null ? 'unassigned' : 'topic'} />
-          <span className={menuStyles.itemLabel}>{name}</span>
+          <span className={menuStyles.itemLabel}>
+            {name}
+            {parents && <span className={styles.optionPath}> · {parents}</span>}
+          </span>
           {selected && <Icon name="check" />}
         </button>
       </li>
@@ -72,12 +89,13 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
         className={styles.dropdownTrigger}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={triggerLabel(currentName)}
+        aria-label={triggerLabel(currentPath)}
+        title={currentPath}
         disabled={disabled || !topics}
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name={value === null ? 'unassigned' : 'topic'} />
-        <span>{currentName}</span>
+        <span className={styles.triggerLabel}>{currentPath}</span>
         <Icon name="chevron-down" />
       </button>
       {open && topics && (

@@ -4,6 +4,7 @@ import { CountBadge } from '../../components/Badge'
 import { ContextMenu } from '../../components/ContextMenu'
 import { Icon } from '../../components/Icon'
 import { useNotesIn, useRenameTopic } from '../../data/queries'
+import { indentDepth } from '../../lib/topicTree'
 import { hasNoteDrag, readNoteDrag, setNoteDrag, type NoteDrag } from './noteDrag'
 import styles from './Sidebar.module.css'
 import { TopicNameForm } from './TopicNameForm'
@@ -17,6 +18,8 @@ interface Props {
   onToggle: () => void
   /** 트리 깊이. 최상위·미분류는 0 (하위 주제마다 한 단계씩 들여 쓴다, W3-22·W3-23 사이드바) */
   depth: number
+  /** 툴팁에 보일 전체 경로 ("네트워크 › 전송 계층"). 잘린 이름과 깊은 주제를 확인할 수 있게 한다 (FE #66) */
+  fullName?: string
   /** 바로 아래 하위 주제 줄 (노트보다 먼저 보인다). 하위 주제 입력칸도 여기 들어온다 */
   childTopics?: ReactNode
   /** 같은 부모 안에서 위·아래로 옮길 수 없으면 undefined */
@@ -39,8 +42,8 @@ interface Props {
  */
 export function TopicNode(props: Props) {
   const { topic, label, count, expanded, onToggle, depth } = props
-  // 하위 주제마다 들여 쓴다 (CSS --depth, Sidebar.module.css)
-  const indent = { '--depth': depth } as CSSProperties
+  // 하위 주제마다 들여 쓰되 MAX_INDENT_DEPTH에서 멈춘다 (CSS --depth, Sidebar.module.css, FE #66)
+  const indent = { '--depth': indentDepth(depth) } as CSSProperties
   const [renaming, setRenaming] = useState(false)
   const [dropActive, setDropActive] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -93,6 +96,7 @@ export function TopicNode(props: Props) {
           className={menu ? `${styles.item} ${styles.selected}` : styles.item}
           aria-expanded={expanded}
           aria-haspopup={topic ? 'menu' : undefined}
+          title={props.fullName ?? label}
           onClick={onToggle}
           onContextMenu={(e) => {
             if (!topic) return

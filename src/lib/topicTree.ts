@@ -76,6 +76,25 @@ export function inheritFromRoot<V>(
   return out
 }
 
+/**
+ * 들여쓰기는 이 깊이까지만 늘린다 (FE #66: 깊어져도 사이드바가 넘치지 않게). 그보다 깊은 주제는 같은 들여쓰기로 보이고,
+ * 이름에 마우스를 올리면 전체 경로를 툴팁으로 보인다
+ */
+export const MAX_INDENT_DEPTH = 4
+
+/** 화면에 쓰는 들여쓰기 단계 (MAX_INDENT_DEPTH에서 멈춘다) */
+export function indentDepth(depth: number): number {
+  return Math.min(Math.max(depth, 0), MAX_INDENT_DEPTH)
+}
+
+/** 부모 쪽 경로 이름 ("네트워크 › 전송 계층"). 최상위 주제·모르는 주제면 빈 문자열 */
+export function parentPathName(topics: readonly Topic[], topicId: string): string {
+  return topicPath(topics, topicId)
+    .slice(0, -1)
+    .map((t) => t.name)
+    .join(' › ')
+}
+
 /** 그 주제의 모든 하위 주제 id (자기 제외) */
 export function descendantIds(children: TopicChildren, topicId: string): Set<string> {
   const out = new Set<string>()

@@ -4,9 +4,12 @@ import {
   childrenOf,
   descendantIds,
   flattenTopics,
+  indentDepth,
   inheritFromRoot,
+  MAX_INDENT_DEPTH,
   moveTargets,
   parentOf,
+  parentPathName,
   rootTopics,
   swappedSiblingIds,
   topicChildren,
@@ -112,5 +115,23 @@ describe('주제 색은 최상위 기준', () => {
       cc: 'topic-1',
       rel: 'topic-1',
     })
+  })
+})
+
+describe('깊은 트리 (FE #66)', () => {
+  it('들여쓰기는 MAX_INDENT_DEPTH에서 멈춘다', () => {
+    expect([0, 1, MAX_INDENT_DEPTH, MAX_INDENT_DEPTH + 3].map(indentDepth)).toEqual([
+      0,
+      1,
+      MAX_INDENT_DEPTH,
+      MAX_INDENT_DEPTH,
+    ])
+    expect(indentDepth(-1)).toBe(0)
+  })
+
+  it('부모 쪽 경로 이름 (같은 이름의 하위 주제 구분)', () => {
+    expect(parentPathName(list, 'cc')).toBe('네트워크 › 전송 계층')
+    expect(parentPathName(list, 'net')).toBe('')
+    expect(parentPathName(list, 'nope')).toBe('')
   })
 })
