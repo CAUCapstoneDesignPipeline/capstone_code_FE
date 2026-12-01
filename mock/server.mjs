@@ -1062,7 +1062,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       ? 'empty'
       : argv.includes('--developer-demo')
         ? 'demo'
-        : undefined,
+        : // --graph-v2-demo만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
+          graphV2
+          ? 'empty'
+          : undefined,
   }).listen(port, '127.0.0.1', () => {
     console.log(`가짜 서버: http://localhost:${port}${delayMs ? ` (응답 지연 ${delayMs}ms)` : ''}`)
     if (analysis.fail) console.log('분석은 모두 실패한다 (--fail-analysis).')
