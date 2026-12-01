@@ -7,6 +7,7 @@ import {
   afterNoteSaved,
   afterTopicCreated,
   afterTopicDeleted,
+  afterTopicMoved,
   afterTopicRenamed,
   GALAXY_REFRESH_REASONS,
   keys,
@@ -52,7 +53,12 @@ describe('Galaxy를 다시 받는 때 (PR #46)', () => {
   })
 
   it('주제 삭제', () => {
-    afterTopicDeleted(qc, 't1')
+    afterTopicDeleted(qc, { id: 't1', parentId: null })
+    expect(refreshed()).toEqual([true, true])
+  })
+
+  it('주제 이동', () => {
+    void afterTopicMoved(qc)
     expect(refreshed()).toEqual([true, true])
   })
 

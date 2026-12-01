@@ -6,6 +6,7 @@ import {
   type TopicColorKey,
   type TopicSlots,
 } from '../../lib/topicColors'
+import { inheritFromRoot, rootTopics } from '../../lib/topicTree'
 
 const STORAGE_KEY = 'capstone.graph.topicSlots'
 
@@ -23,12 +24,14 @@ let remembered: TopicSlots = readSlots()
 
 /**
  * 주제 → 색 종류. 주제를 아직 불러오지 않았으면 null (그동안 그래프를 그리지 않아 회색으로 그렸다가 다시 칠하지 않는다).
+ * 색 칸은 최상위 주제에만 주고, 하위 주제는 최상위 주제의 색을 쓴다 (BE #141 주제 계층, Galaxy와 같은 기준).
  * 저장소를 쓸 수 없으면(사생활 보호 창 등) 만든 순서로만 정한다.
  */
 export function useTopicColorKeys(
   topics: readonly Topic[] | undefined,
 ): ReadonlyMap<string, TopicColorKey> | null {
-  const slots = useMemo(() => (topics ? assignTopicSlots(topics, remembered) : null), [topics])
+  const roots = useMemo(() => (topics ? rootTopics(topics) : null), [topics])
+  const slots = useMemo(() => (roots ? assignTopicSlots(roots, remembered) : null), [roots])
 
   useEffect(() => {
     if (!slots) return
@@ -40,5 +43,8 @@ export function useTopicColorKeys(
     }
   }, [slots])
 
-  return useMemo(() => (topics && slots ? topicColorKeys(topics, slots) : null), [topics, slots])
+  return useMemo(
+    () => (topics && roots && slots ? inheritFromRoot(topics, topicColorKeys(roots, slots)) : null),
+    [topics, roots, slots],
+  )
 }

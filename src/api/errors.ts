@@ -58,6 +58,12 @@ export function titleTakenTitles(e: ApiError): string[] {
   return Array.isArray(titles) ? titles.filter((t): t is string => typeof t === 'string') : []
 }
 
+/** TOPIC_NAME_TAKEN: 겹치는 주제 이름 목록 (주제 삭제가 막혔을 때 채워진다) */
+export function nameTakenNames(e: ApiError): string[] {
+  const names = e.details.names
+  return Array.isArray(names) ? names.filter((t): t is string => typeof t === 'string') : []
+}
+
 /** NOTE_CONFLICT: 서버에 있는 현재 노트 */
 export function conflictCurrent(e: ApiError): Note | undefined {
   const current = e.details.current

@@ -1,9 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Topic } from '../../api'
 import { CountBadge } from '../../components/Badge'
 import { ContextMenu } from '../../components/ContextMenu'
 import { Icon } from '../../components/Icon'
 import { useNotesIn, useRenameTopic } from '../../data/queries'
+import { indentDepth } from '../../lib/topicTree'
 import { hasNoteDrag, readNoteDrag, setNoteDrag, type NoteDrag } from './noteDrag'
 import styles from './Sidebar.module.css'
 import { TopicNameForm } from './TopicNameForm'
@@ -15,9 +16,19 @@ interface Props {
   count: number
   expanded: boolean
   onToggle: () => void
-  /** 위·아래로 옮길 수 없으면 undefined */
+  /** 트리 깊이. 최상위·미분류는 0 (하위 주제마다 한 단계씩 들여 쓴다, W3-22·W3-23 사이드바) */
+  depth: number
+  /** 툴팁에 보일 전체 경로 ("네트워크 › 전송 계층"). 잘린 이름과 깊은 주제를 확인할 수 있게 한다 (FE #66) */
+  fullName?: string
+  /** 바로 아래 하위 주제 줄 (노트보다 먼저 보인다). 하위 주제 입력칸도 여기 들어온다 */
+  childTopics?: ReactNode
+  /** 같은 부모 안에서 위·아래로 옮길 수 없으면 undefined */
   onMoveUp?: () => void
   onMoveDown?: () => void
+  /** 하위 주제 입력칸을 띄운다 */
+  onAddChild?: () => void
+  /** 다른 주제 아래로 옮기기 대화 상자를 연다 */
+  onMoveTo?: () => void
   onDelete?: () => void
   /** 노트를 이 주제에 놓았을 때 */
   onDropNote: (drag: NoteDrag) => void
@@ -30,7 +41,9 @@ interface Props {
  * 주제 메뉴는 우클릭(또는 키보드 메뉴 키)으로 연다 (W1-04). 메뉴가 열린 줄은 selected.
  */
 export function TopicNode(props: Props) {
-  const { topic, label, count, expanded, onToggle } = props
+  const { topic, label, count, expanded, onToggle, depth } = props
+  // 하위 주제마다 들여 쓰되 MAX_INDENT_DEPTH에서 멈춘다 (CSS --depth, Sidebar.module.css, FE #66)
+  const indent = { '--depth': indentDepth(depth) } as CSSProperties
   const [renaming, setRenaming] = useState(false)
   const [dropActive, setDropActive] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -40,17 +53,26 @@ export function TopicNode(props: Props) {
   return (
     <li
       className={dropActive ? styles.dropTarget : undefined}
+      style={indent}
+      data-topic-node=""
       onDragOver={(e) => {
         if (!hasNoteDrag(e.dataTransfer)) return
+        // 하위 주제 위에서는 그 하위 주제만 놓을 곳이 된다
+        e.stopPropagation()
         e.preventDefault()
         e.dataTransfer.dropEffect = 'move'
         if (!dropActive) setDropActive(true)
       }}
       onDragLeave={(e) => {
-        // 안쪽 요소로 옮겨 갈 때도 dragleave가 오므로 바깥으로 나갔을 때만 끈다.
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropActive(false)
+        // 안쪽 요소로 옮겨 갈 때도 dragleave가 오므로 바깥으로 나가거나 하위 주제 줄로 들어갔을 때만 끈다.
+        const to = e.relatedTarget as Element | null
+        const inside = e.currentTarget.contains(to)
+        const node = to instanceof Element ? to.closest('li[data-topic-node]') : null
+        if (!inside || node !== e.currentTarget) setDropActive(false)
       }}
       onDrop={(e) => {
+        // 하위 주제에 놓으면 그 주제만 받는다 (위 주제까지 옮기지 않게)
+        e.stopPropagation()
         setDropActive(false)
         const drag = readNoteDrag(e.dataTransfer)
         if (!drag) return
@@ -74,6 +96,7 @@ export function TopicNode(props: Props) {
           className={menu ? `${styles.item} ${styles.selected}` : styles.item}
           aria-expanded={expanded}
           aria-haspopup={topic ? 'menu' : undefined}
+          title={props.fullName ?? label}
           onClick={onToggle}
           onContextMenu={(e) => {
             if (!topic) return
@@ -101,6 +124,18 @@ export function TopicNode(props: Props) {
           items={[
             { label: '이름 변경', icon: 'pencil', onSelect: () => setRenaming(true) },
             {
+              label: '하위 주제 만들기',
+              icon: 'plus',
+              onSelect: () => props.onAddChild?.(),
+              disabled: !props.onAddChild,
+            },
+            {
+              label: '다른 주제로 이동',
+              icon: 'topic',
+              onSelect: () => props.onMoveTo?.(),
+              disabled: !props.onMoveTo,
+            },
+            {
               label: '위로 이동',
               icon: 'arrow-up',
               onSelect: () => props.onMoveUp?.(),
@@ -121,8 +156,10 @@ export function TopicNode(props: Props) {
           ]}
         />
       )}
+      {expanded && props.childTopics}
       {expanded && (
         <NoteList
+          hasChildTopics={props.childTopics != null}
           topicId={topic?.id ?? null}
           selectedNoteId={props.selectedNoteId}
           onSelectNote={props.onSelectNote}
@@ -133,18 +170,21 @@ export function TopicNode(props: Props) {
 }
 
 interface NoteListProps {
+  /** 하위 주제가 보이면 노트가 없어도 "노트 없음"을 띄우지 않는다 */
+  hasChildTopics: boolean
   topicId: string | null
   selectedNoteId: string | null
   onSelectNote: (noteId: string) => void
 }
 
 /** Figma TreeItem Kind=note: 24px 들여쓰기 + 노트 아이콘 */
-function NoteList({ topicId, selectedNoteId, onSelectNote }: NoteListProps) {
+function NoteList({ hasChildTopics, topicId, selectedNoteId, onSelectNote }: NoteListProps) {
   const notes = useNotesIn(topicId)
 
   if (notes.isPending) return <p className={styles.notesStatus}>불러오는 중…</p>
   if (notes.isError) return <p className={styles.notesStatus}>{notes.error.message}</p>
-  if (notes.data.length === 0) return <p className={styles.notesStatus}>노트 없음</p>
+  if (notes.data.length === 0)
+    return hasChildTopics ? null : <p className={styles.notesStatus}>노트 없음</p>
 
   return (
     <ul className={styles.list}>

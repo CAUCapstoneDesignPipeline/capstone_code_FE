@@ -15,9 +15,11 @@ import { summarize, useImportRunner } from '../import/useImportRunner'
 import { moveNoteErrorMessage } from '../../lib/errorMessages'
 import { withRo } from '../../lib/korean'
 import { normalizeName } from '../../lib/names'
+import { childrenOf, topicChildren, topicPath, topicPathName } from '../../lib/topicTree'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { AccountMenu } from './AccountMenu'
 import { DeleteTopicDialog } from './DeleteTopicDialog'
+import { MoveTopicDialog } from './MoveTopicDialog'
 import type { NoteDrag } from './noteDrag'
 import { SearchResults } from './SearchResults'
 import styles from './Sidebar.module.css'
@@ -71,6 +73,9 @@ export function Sidebar(props: Props) {
   const currentNoteId = graphOpen ? null : selectedNoteId
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [deletingTopic, setDeletingTopic] = useState<Topic | null>(null)
+  const [movingTopic, setMovingTopic] = useState<Topic | null>(null)
+  /** 하위 주제 입력칸을 띄운 주제 */
+  const [addingUnder, setAddingUnder] = useState<string | null>(null)
   const [importOpen, setImportOpenState] = useState(false)
   // 가져오기가 끝났을 때 대화 상자가 열려 있는지 (닫혀 있으면 토스트로 알리고 결과를 지운다, W3-05)
   const importOpenRef = useRef(false)
@@ -87,14 +92,19 @@ export function Sidebar(props: Props) {
     () => new Map(topics.data?.topics.map((t) => [t.id, t.name])),
     [topics.data],
   )
+  /** 부모별 하위 주제 (BE #141: 목록은 모든 깊이를 한 배열로 준다) */
+  const tree = useMemo(() => topicChildren(topics.data?.topics ?? []), [topics.data])
 
-  // 열린 노트가 들어 있는 주제는 펼쳐서 보여준다 (새 노트, 이동, 검색 결과에서 열었을 때).
+  // 열린 노트가 들어 있는 주제(와 그 위 주제들)는 펼쳐서 보여준다 (새 노트, 이동, 검색 결과에서 열었을 때).
   // 주제가 바뀐 순간에만 펼친다. 사용자가 다시 접으면 그대로 둔다.
   const [revealedTopicId, setRevealedTopicId] = useState<string | null | undefined>(undefined)
-  if (selectedTopicId !== undefined && selectedTopicId !== revealedTopicId) {
+  if (selectedTopicId !== undefined && selectedTopicId !== revealedTopicId && topics.data) {
     setRevealedTopicId(selectedTopicId)
-    const key = nodeKey(selectedTopicId)
-    if (!expanded.has(key)) setExpanded(new Set(expanded).add(key))
+    const keys =
+      selectedTopicId === null
+        ? [nodeKey(null)]
+        : topicPath(topics.data.topics, selectedTopicId).map((t) => nodeKey(t.id))
+    if (keys.some((k) => !expanded.has(k))) setExpanded(new Set([...expanded, ...keys]))
   }
 
   function toggle(topicId: string | null) {
@@ -122,28 +132,61 @@ export function Sidebar(props: Props) {
     )
   }
 
-  function renderNode(topic: Topic | null, index: number, list: Topic[]) {
+  /** 하위 주제 입력칸을 띄운다. 그 주제를 펼쳐 입력칸이 보이게 한다 */
+  function addChild(topic: Topic) {
+    setQuery('')
+    setExpanded((prev) => new Set(prev).add(nodeKey(topic.id)))
+    setAddingUnder(topic.id)
+  }
+
+  /**
+   * 주제 줄 하나와 (펼쳤으면) 그 아래 하위 주제들. index·list는 같은 부모 안의 자리 (위·아래 이동).
+   * depth는 트리 깊이 (최상위 0)
+   */
+  function renderNode(topic: Topic | null, index: number, list: readonly Topic[], depth: number) {
     const topicId = topic?.id ?? null
-    // 앞선 순서 바꾸기가 끝나기 전에는 막는다 (PATCH 두 번이 겹치지 않게).
+    // 앞선 순서 바꾸기가 끝나기 전에는 막는다 (요청 두 번이 겹치지 않게).
     const canMove = topic !== null && !swapOrder.isPending
     const move = (direction: 'up' | 'down') => {
-      const neighbor = list[direction === 'up' ? index - 1 : index + 1]
-      if (!topic || !neighbor) return
+      if (!topic) return
       swapOrder.mutate(
-        { topic, neighbor, direction },
+        { topic, direction },
         { onError: (e) => toast('error', `순서를 바꾸지 못했습니다. ${e.message}`) },
       )
     }
+    const children = topic ? childrenOf(tree, topic.id) : []
+    const childTopics =
+      topic && (children.length > 0 || addingUnder === topic.id) ? (
+        <ul className={styles.list}>
+          {children.map((c, i, siblings) => renderNode(c, i, siblings, depth + 1))}
+          {addingUnder === topic.id && (
+            <li className={styles.childForm}>
+              <TopicNameForm
+                icon="topic"
+                placeholder="하위 주제 이름"
+                hint="Enter로 만들기 · Esc로 취소"
+                onSubmit={(name) => createTopic.mutateAsync({ name, parentId: topic.id })}
+                onDone={() => setAddingUnder(null)}
+              />
+            </li>
+          )}
+        </ul>
+      ) : null
     return (
       <TopicNode
         key={nodeKey(topicId)}
         topic={topic}
         label={topic?.name ?? '미분류'}
         count={topic?.noteCount ?? topics.data?.unassignedNoteCount ?? 0}
+        depth={depth}
+        fullName={topic && topics.data ? topicPathName(topics.data.topics, topic.id) : undefined}
+        childTopics={childTopics}
         expanded={expanded.has(nodeKey(topicId))}
         onToggle={() => toggle(topicId)}
         onMoveUp={canMove && index > 0 ? () => move('up') : undefined}
         onMoveDown={canMove && index < list.length - 1 ? () => move('down') : undefined}
+        onAddChild={topic ? () => addChild(topic) : undefined}
+        onMoveTo={topic ? () => setMovingTopic(topic) : undefined}
         onDelete={topic ? () => setDeletingTopic(topic) : undefined}
         onDropNote={(drag) => handleDropNote(topicId, drag)}
         selectedNoteId={currentNoteId}
@@ -223,7 +266,7 @@ export function Sidebar(props: Props) {
                   {topics.data.topics.length === 0 && !addingTopic && (
                     <li className={styles.hint}>아직 주제가 없습니다</li>
                   )}
-                  {topics.data.topics.map((t, i, list) => renderNode(t, i, list))}
+                  {childrenOf(tree, null).map((t, i, list) => renderNode(t, i, list, 0))}
                   {addingTopic && (
                     <li>
                       <TopicNameForm
@@ -236,7 +279,7 @@ export function Sidebar(props: Props) {
                     </li>
                   )}
                 </ul>
-                <ul className={styles.list}>{renderNode(null, -1, [])}</ul>
+                <ul className={styles.list}>{renderNode(null, -1, [], 0)}</ul>
               </>
             )}
           </>
@@ -282,7 +325,30 @@ export function Sidebar(props: Props) {
       </div>
 
       {deletingTopic && (
-        <DeleteTopicDialog topic={deletingTopic} onClose={() => setDeletingTopic(null)} />
+        <DeleteTopicDialog
+          topic={deletingTopic}
+          parentName={
+            deletingTopic.parentId === null
+              ? null
+              : (topicNames.get(deletingTopic.parentId) ?? null)
+          }
+          childCount={childrenOf(tree, deletingTopic.id).length}
+          onClose={() => setDeletingTopic(null)}
+        />
+      )}
+      {movingTopic && topics.data && (
+        <MoveTopicDialog
+          topic={movingTopic}
+          topics={topics.data.topics}
+          onMoved={(parentId) => {
+            // 옮긴 곳이 보이게 새 부모와 그 위를 펼친다
+            if (parentId !== null && topics.data) {
+              const keys = topicPath(topics.data.topics, parentId).map((t) => nodeKey(t.id))
+              setExpanded((prev) => new Set([...prev, ...keys]))
+            }
+          }}
+          onClose={() => setMovingTopic(null)}
+        />
       )}
       {importOpen && (
         <ImportDialog

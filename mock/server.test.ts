@@ -120,6 +120,95 @@ describe('주제 순서', () => {
   })
 })
 
+describe('주제 계층 (docs Topic.parentId, BE #141)', () => {
+  type T = { id: string; parentId: string | null; name: string; sortOrder: number }
+  const list = async () => (await call('GET', '/topics')).data.topics as T[]
+  const make = async (name: string, parentId: string | null = null) =>
+    (await call('POST', '/topics', { name, parentId })).data as T
+
+  it('parentId로 하위 주제를 만든다. 순서는 부모마다 0부터, 이름 중복은 같은 부모 안에서만', async () => {
+    const net = await make('네트워크')
+    const db = await make('DB')
+    const tcp = await make('TCP', net.id)
+    expect(tcp).toMatchObject({ parentId: net.id, sortOrder: 0 })
+    expect((await make('TCP', db.id)).sortOrder).toBe(0)
+    expect(errorCode(await call('POST', '/topics', { name: 'TCP', parentId: net.id }))).toBe(
+      'TOPIC_NAME_TAKEN',
+    )
+    expect((await call('POST', '/topics', { name: 'x', parentId: randomUUID() })).status).toBe(404)
+    // 목록은 모든 깊이를 한 배열로 (부모 다음에 그 하위)
+    expect((await list()).map((t) => [t.name, t.parentId === null ? null : 'child'])).toEqual([
+      ['네트워크', null],
+      ['TCP', 'child'],
+      ['DB', null],
+      ['TCP', 'child'],
+    ])
+  })
+
+  it('순서 변경은 한 부모 안의 id 전부만. 다른 부모의 id가 섞이면 409', async () => {
+    const net = await make('네트워크')
+    const a = await make('A', net.id)
+    const b = await make('B', net.id)
+    const r = await call('PUT', '/topics/order', { parentId: net.id, topicIds: [b.id, a.id] })
+    expect(r.status).toBe(200)
+    expect((await list()).filter((t) => t.parentId === net.id).map((t) => t.name)).toEqual([
+      'B',
+      'A',
+    ])
+    // 최상위 순서에 하위 주제를 섞으면 409
+    const bad = await call('PUT', '/topics/order', { topicIds: [net.id, a.id] })
+    expect(errorCode(bad)).toBe('TOPIC_ORDER_CONFLICT')
+    expect(bad.data.error.details.current.topics).toHaveLength(3)
+  })
+
+  it('다른 주제 아래로 옮기면 하위 주제가 따라가고 새 부모의 마지막 순서. 자기 하위로는 400 cycle', async () => {
+    const net = await make('네트워크')
+    const db = await make('DB')
+    const tcp = await make('TCP', net.id)
+    await make('혼잡 제어', tcp.id)
+    const moved = await call('PUT', `/topics/${tcp.id}/parent`, { parentId: db.id })
+    expect(moved.data).toMatchObject({ parentId: db.id, sortOrder: 0 })
+    const after = await list()
+    expect(after.find((t) => t.name === '혼잡 제어')?.parentId).toBe(tcp.id)
+    const cycle = await call('PUT', `/topics/${db.id}/parent`, { parentId: tcp.id })
+    expect(cycle.status).toBe(400)
+    expect(cycle.data.error.details.fields).toEqual([{ field: 'parentId', reason: 'cycle' }])
+    // 최상위로
+    expect((await call('PUT', `/topics/${tcp.id}/parent`, { parentId: null })).data).toMatchObject({
+      parentId: null,
+      sortOrder: 2,
+    })
+    // 새 부모에 같은 이름이 있으면 409
+    await make('TCP', db.id)
+    expect(errorCode(await call('PUT', `/topics/${tcp.id}/parent`, { parentId: db.id }))).toBe(
+      'TOPIC_NAME_TAKEN',
+    )
+  })
+
+  it('하위 주제를 지우면 그 하위 주제와 노트는 한 단계 위로 (미분류가 아니라 부모로)', async () => {
+    const net = await make('네트워크')
+    const tcp = await make('TCP', net.id)
+    const cc = await make('혼잡 제어', tcp.id)
+    await call('POST', '/notes', { title: '슬로 스타트', topicId: tcp.id })
+    expect((await call('DELETE', `/topics/${tcp.id}`)).status).toBe(204)
+    const after = await list()
+    expect(after.find((t) => t.id === cc.id)?.parentId).toBe(net.id)
+    expect(after.find((t) => t.id === net.id)).toMatchObject({ noteCount: 1 })
+  })
+
+  it('올라갈 곳에 같은 이름의 주제가 있으면 409 TOPIC_NAME_TAKEN (details.names)', async () => {
+    const net = await make('네트워크')
+    const tcp = await make('TCP', net.id)
+    await make('혼잡 제어', tcp.id)
+    await make('혼잡 제어', net.id)
+    const r = await call('DELETE', `/topics/${tcp.id}`)
+    expect(r.data.error).toMatchObject({
+      code: 'TOPIC_NAME_TAKEN',
+      details: { names: ['혼잡 제어'] },
+    })
+  })
+})
+
 describe('노트', () => {
   it('같은 주제 안에서만 제목이 유일하다', async () => {
     const net = (await call('POST', '/topics', { name: '네트워크' })).data
@@ -765,8 +854,17 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
         'Linux',
         '읽을거리',
       ])
-      const sidebar = (await call('GET', '/topics')).data as { topics: { id: string }[] }
-      expect(sidebar.topics.map((t) => t.id)).toEqual(root.topics.map((t) => t.id))
+      const sidebar = (await call('GET', '/topics')).data as {
+        topics: { id: string; parentId: string | null; name: string }[]
+      }
+      expect(sidebar.topics.filter((t) => t.parentId === null).map((t) => t.id)).toEqual(
+        root.topics.map((t) => t.id),
+      )
+      // 하위 주제도 사이드바(주제 목록)에 같은 id로 있다
+      const net = await level(named(root, '네트워크').id)
+      const transport = sidebar.topics.find((t) => t.name === '전송 계층')!
+      expect(transport.parentId).toBe(named(root, '네트워크').id)
+      expect(named(net, '전송 계층').id).toBe(transport.id)
       // 키워드가 없는 주제, 안에 추천 지식이 있는 주제
       expect(named(root, '읽을거리')).toMatchObject({ keywordCount: 0, hasChildren: false })
       expect(named(root, '네트워크')).toMatchObject({ childTopicCount: 2, hasRecommended: true })
@@ -794,6 +892,47 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       const note = await call('GET', `/notes/${doc.noteId}`)
       expect(note.status).toBe(200)
       expect(note.data.title).toBe(doc.title)
+    })
+
+    it('주제 계층은 저장소를 따른다: 만든·옮긴·지운 하위 주제가 다음 응답에 보인다 (FE #66)', async () => {
+      const root = await level()
+      const netId = named(root, '네트워크').id
+      const dbId = named(root, 'DB').id
+
+      // 사이드바에서 만든 하위 주제가 그 주제 안에 보인다 (키워드 없음)
+      const created = await call('POST', '/topics', { name: '재전송', parentId: netId })
+      expect(created.status).toBe(201)
+      const net = await level(netId)
+      expect(net.topics.map((t) => t.name)).toEqual(['전송 계층', '신뢰성', '재전송'])
+      expect(named(net, '재전송')).toMatchObject({ keywordCount: 0, hasChildren: false })
+      expect(named(await level(), '네트워크').childTopicCount).toBe(3)
+      // 깊은 하위 주제도 경로를 따라 들어간다
+      const deep = await call('POST', '/topics', { name: '빠른 재전송', parentId: created.data.id })
+      expect((await level(created.data.id)).topics.map((t) => t.id)).toEqual([deep.data.id])
+      const search = (await call('GET', '/graph/search?q=빠른')).data as {
+        results: { id: string; path: { name: string }[] }[]
+      }
+      expect(search.results[0]).toMatchObject({ id: deep.data.id })
+      expect(search.results[0].path.map((p) => p.name)).toEqual(['네트워크', '재전송'])
+
+      // 옮기면 새 부모 안에 보이고, 키워드도 따라간다
+      const reliability = named(net, '신뢰성')
+      expect(
+        (await call('PUT', `/topics/${reliability.id}/parent`, { parentId: dbId })).status,
+      ).toBe(200)
+      expect((await level(netId)).topics.map((t) => t.name)).not.toContain('신뢰성')
+      const db = await level(dbId)
+      expect(named(db, '신뢰성').keywordCount).toBe(2)
+
+      // 지우면 그 주제의 키워드는 지울 때의 부모로 올라간다 (노트가 한 단계 위로 가는 것과 같다)
+      expect((await call('DELETE', `/topics/${reliability.id}`)).status).toBe(204)
+      expect((await call('GET', `/graph/topics/${reliability.id}`)).status).toBe(404)
+      expect((await level(dbId)).keywords.map((k) => k.label)).toContain('지수 백오프')
+      expect((await level(netId)).keywords.map((k) => k.label)).not.toContain('지수 백오프')
+      // 최상위 주제를 지우면 키워드는 미분류로
+      const algo = named(await level(), '알고리즘')
+      expect((await call('DELETE', `/topics/${algo.id}`)).status).toBe(204)
+      expect((await level('none')).keywords.map((k) => k.label)).toContain('BFS')
     })
 
     it('선은 양 끝이 그 단계에 있을 때만', async () => {
