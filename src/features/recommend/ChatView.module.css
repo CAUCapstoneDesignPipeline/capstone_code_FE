@@ -141,7 +141,7 @@
   }
 }
 
-/* 챗봇: 흰 바탕(surface-raised) + border-subtle, 패널 폭 전체 */
+/* 챗봇: 면 강조(surface-raised) + border-subtle, 패널 폭 전체 */
 .assistant .bubble {
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-raised);

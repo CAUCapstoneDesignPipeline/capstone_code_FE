@@ -1,16 +1,10 @@
-/* Figma WD-01~03. 기존 앱 토큰을 재사용한다. status 색은 src/index.css에 있다. */
+/* Figma WD-01~03. 앱 토큰을 그대로 쓴다 (다크도 공통 토큰). status 색은 src/index.css에 있다. */
 .screen {
   display: flex;
   flex-direction: column;
   height: 100dvh;
   min-width: 0;
   background: var(--color-canvas);
-}
-:global([data-theme='dark']) .screen {
-  --color-canvas: #1a1915;
-  --color-surface-card: #22211c;
-  --color-surface-muted: #2e2d27;
-  --color-surface-selected: #34332d;
 }
 .topbar {
   display: flex;

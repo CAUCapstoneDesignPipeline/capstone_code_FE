@@ -43,7 +43,7 @@ export function EvidenceQuote(props: EvidenceQuoteProps) {
   const { kind, quote, label, className } = props
   const rootClass = `${styles.root} ${styles[kind]} ${className ?? ''}`
   const labelEl = label ? (
-    <span className={styles.label} aria-hidden>
+    <span className={styles.label} data-label={label} aria-hidden>
       {label}
     </span>
   ) : null

@@ -2,7 +2,7 @@ import type { ComponentPropsWithRef } from 'react'
 import styles from './Button.module.css'
 import { Icon, type IconName } from './Icon'
 
-// Figma Button: primary(ink 배경), secondary(surface-muted), ghost(border-ghost), text-link(accent-link). 모두 pill.
+// Figma Button: primary(primary 배경), secondary(surface-muted), ghost(border-ghost), text-link(accent-link). 모두 pill.
 // hover·focus·pressed는 디자인 미정이라 최소한으로만 표시한다.
 
 interface ButtonProps extends ComponentPropsWithRef<'button'> {
