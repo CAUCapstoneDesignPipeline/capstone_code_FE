@@ -150,7 +150,8 @@ function useCompact() {
 /** 고른 것이 지금 모델에 없으면(이해 안 됨만 보기로 선이 빠짐 등) 고르지 않은 것으로 본다 */
 function validSelection(model: BridgeModel, selection: BridgeSelection): BridgeSelection {
   if (!selection) return null
-  if (selection.kind === 'link') return model.links.some((l) => l.id === selection.id) ? selection : null
+  if (selection.kind === 'link')
+    return model.links.some((l) => l.id === selection.id) ? selection : null
   return model.nodes.some((n) => n.id === selection.id) ? selection : null
 }
 
@@ -337,7 +338,9 @@ export function BridgePanel(props: BridgePanelProps) {
   const { graph, model, names, selection, confusedOnly, canClear, onSelect, onOpenEvidence } = props
   if (!selection) {
     const overview = bridgeOverview(
-      confusedOnly ? { ...graph, bridges: graph.bridges.filter((b) => b.status === 'confused') } : graph,
+      confusedOnly
+        ? { ...graph, bridges: graph.bridges.filter((b) => b.status === 'confused') }
+        : graph,
       model,
     )
     return (
@@ -483,7 +486,7 @@ function BridgeList({
 const dateText = (value: string) =>
   new Date(value).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
 
-function BridgeItem({
+export function BridgeItem({
   bridge,
   names,
   showTopics,
@@ -511,10 +514,7 @@ function BridgeItem({
         aria-controls={bodyId}
         onClick={onToggle}
       >
-        <span
-          className={`${styles.marker} ${confused ? styles.markerConfused : ''}`}
-          aria-hidden
-        />
+        <span className={`${styles.marker} ${confused ? styles.markerConfused : ''}`} aria-hidden />
         <span className={styles.bridgeSummary}>
           {confused && <span className={styles.confusedTag}>{BRIDGE_CONFUSED_TEXT}</span>}
           <span className={styles.bridgeConclusion}>{bridge.conclusion}</span>
