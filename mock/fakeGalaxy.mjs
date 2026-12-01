@@ -218,7 +218,7 @@ const EDGES = [
 ]
 
 /**
- * 주제 경계를 넘는 관계 (키워드 key 쌍, 근거 노트 key, 근거 문장). 계약 반영 전 가정 (BE #157 "FE 요청 1"):
+ * 주제 경계를 넘는 관계 (키워드 key 쌍, 근거 노트 key, 근거 문장). 계약 docs #33 (BE #157):
  * 주제 단계에서 한쪽이 그 단계 키워드이고 다른 쪽의 home이 그 주제 하위 트리 밖이면, 다른 쪽을
  * 다른 주제 키워드(손님, external·homePath)로 내려 주고 선에 relationCount·evidence를 단다.
  * 네트워크 단계: 트랜잭션·데드락(DB)이 손님. DB 단계: 재시도·멱등성·타임아웃(네트워크)이 손님.
@@ -304,11 +304,21 @@ export function seedGalaxyDemo(store) {
       origin: k.origin ?? 'extracted',
       topicId,
       confused: isConfused(key),
+      // docs #33: 모든 키워드에 external·homePath (손님은 guestView가 덮는다)
+      external: false,
+      homePath: homePathOf(key),
       documents: k.notes.map((n) => {
         const note = /** @type {{ id: string, title: string }} */ (notes.get(n))
         return { noteId: note.id, title: note.title }
       }),
     }
+  }
+
+  /** 키워드가 바로 속한 주제까지의 경로. 미분류면 [{ id: none, name: 미분류 }] @param {string} key */
+  const homePathOf = (key) => {
+    const home = keywordHome.get(key)
+    const path = home ? topicPaths.get(home) : undefined
+    return path ?? [{ id: UNASSIGNED_ID, name: '미분류' }]
   }
 
   /** @param {string} noteKey @param {string} quote 근거 문장 (TopicGraphEdgeEvidence) */
@@ -356,7 +366,7 @@ export function seedGalaxyDemo(store) {
     return { guests, edges }
   }
 
-  /** 손님 키워드 응답: 원래 home 주제(topicId)와 external·homePath (계약 반영 전 가정, BE #157) @param {string} key */
+  /** 손님 키워드 응답: 원래 home 주제(topicId)와 external·homePath (docs #33, BE #157) @param {string} key */
   const guestView = (key) => {
     const home = keywordHome.get(key)
     const homePath = home ? topicPaths.get(home) : undefined
@@ -370,9 +380,12 @@ export function seedGalaxyDemo(store) {
   /** @param {string[]} keys */
   const edgesAmong = (keys) => {
     const here = new Set(keys)
+    // docs #33: 모든 선에 relationCount·evidence (데모의 주제 안 선은 관계 1개, 근거 없음)
     return EDGES.filter(([a, b]) => here.has(a) && here.has(b)).map(([a, b]) => ({
       sourceId: ids.get(a),
       targetId: ids.get(b),
+      relationCount: 1,
+      evidence: [],
     }))
   }
 

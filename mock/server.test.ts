@@ -806,7 +806,7 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect(congestion.keywords.map((k) => k.label)).toContain('혼잡 윈도우')
     })
 
-    it('다른 주제 키워드(손님, BE #157 가정): home 경로·근거 달린 선, 손님끼리 선 없음', async () => {
+    it('다른 주제 키워드(손님, docs #33 · BE #157): home 경로·근거 달린 선, 손님끼리 선 없음', async () => {
       const root = await level()
       const net = await level(named(root, '네트워크').id)
       const guests = net.keywords.filter((k) => k.external)
@@ -831,6 +831,14 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect((note.data.body as string).slice(evidence.startOffset, evidence.endOffset)).toBe(
         evidence.quote,
       )
+      // docs #33: 모든 키워드에 external·homePath, 모든 선에 relationCount·evidence
+      expect(
+        net.keywords.every((k) => typeof k.external === 'boolean' && Array.isArray(k.homePath)),
+      ).toBe(true)
+      expect(net.edges.every((e) => (e.relationCount ?? 0) >= 1 && Array.isArray(e.evidence))).toBe(
+        true,
+      )
+      expect(retry.homePath).toEqual([{ id: named(root, '네트워크').id, name: '네트워크' }])
       // 데드락–트랜잭션은 DB 안 관계지만 네트워크 단계에서는 둘 다 손님이라 선이 없다
       const guestIds = new Set(guests.map((g) => g.id))
       expect(net.edges.some((e) => guestIds.has(e.sourceId) && guestIds.has(e.targetId))).toBe(
