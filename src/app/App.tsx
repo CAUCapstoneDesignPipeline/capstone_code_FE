@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Button, PanelToggleButton } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
@@ -7,6 +7,7 @@ import type { RecommendationEvidence } from '../api'
 import {
   useCapabilities,
   useCreateUntitledNote,
+  useFeatures,
   useRecommendationAnswers,
   useRecommendationDeck,
   useRecommendations,
@@ -18,20 +19,28 @@ import { RecommendPanel } from '../features/recommend/RecommendPanel'
 import { Sidebar } from '../features/sidebar/Sidebar'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
+import { GRAPH_V2_OFF_MESSAGE, graphV2Lost, type GraphMode } from './graphMode'
 import { useCollapsible } from './useCollapsible'
 
 // 그래프 화면은 Cytoscape가 커서(약 400KB) 열 때 따로 불러온다.
 const GraphView = lazy(() =>
   import('../features/graph/GraphView').then((m) => ({ default: m.GraphView })),
 )
+// 전체 그래프 v2는 v1과 다른 묶음이다. v2만 여는 사용자가 Cytoscape를, v1만 여는 사용자가 d3를 받지 않게 한다.
+const BridgeView = lazy(() =>
+  import('../features/graph/BridgeView').then((m) => ({ default: m.BridgeView })),
+)
 
-/** 가운데 화면: 노트 편집기 또는 전체 그래프 */
+/** 가운데 화면: 노트 편집기 또는 전체 그래프 (v1, v2) */
 /** viaEvidence: 추천 카드의 근거를 눌러 가는 이동 (패널은 원래 추천을 그대로 보인다, W3-12) */
-type Target = { kind: 'note'; noteId: string; viaEvidence?: boolean } | { kind: 'graph' }
+type Target =
+  | { kind: 'note'; noteId: string; viaEvidence?: boolean }
+  | { kind: 'graph'; mode: Exclude<GraphMode, null> }
 
 export function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
-  const [graphOpen, setGraphOpen] = useState(false)
+  const [graphMode, setGraphMode] = useState<GraphMode>(null)
+  const graphOpen = graphMode !== null
   const {
     collapsed: sidebarCollapsed,
     setCollapsed: setSidebarCollapsed,
@@ -52,6 +61,23 @@ export function App() {
   // AI 기능 여부를 처음에 받아 둔다. 노트를 열 때 패널이 이것을 기다리지 않게 한다.
   useCapabilities()
   const toast = useToast()
+  const features = useFeatures()
+  /** 전체 그래프 v2를 보는 중에 기능 플래그가 꺼졌다: v1 그래프로 돌려보내고 알린다 (설계서 4.1) */
+  // 플래그 변화와 BridgeView의 404가 함께 와도 한 번만 알린다
+  const graphModeRef = useRef(graphMode)
+  useEffect(() => {
+    graphModeRef.current = graphMode
+  }, [graphMode])
+  const leaveGraphV2 = useCallback(() => {
+    if (graphModeRef.current !== 'v2') return
+    graphModeRef.current = 'v1'
+    setGraphMode('v1')
+    toast('info', GRAPH_V2_OFF_MESSAGE)
+  }, [toast])
+  const featuresLost = graphV2Lost(graphMode, features.data)
+  useEffect(() => {
+    if (featuresLost) leaveGraphV2()
+  }, [featuresLost, leaveGraphV2])
   // 추천 카드를 노트에 끌어다 놓기: 패널과 열린 편집기를 잇는다 (Issue #43)
   const [insertBridge] = useState(() => new InsertBridge())
   const leaveGuard = useRef<LeaveGuard | null>(null)
@@ -87,18 +113,18 @@ export function App() {
 
   function show(target: Target) {
     if (target.kind === 'graph') {
-      setGraphOpen(true)
+      setGraphMode(target.mode)
     } else {
       setSelectedNoteId(target.noteId)
       if (!target.viaEvidence) setPanelNoteId(target.noteId)
-      setGraphOpen(false)
+      setGraphMode(null)
     }
   }
 
   /** 다른 노트나 그래프로 간다. 열린 노트에 저장 안 된 내용이 있으면 먼저 묻는다. */
   function go(target: Target) {
-    const here = graphOpen ? 'graph' : selectedNoteId
-    if ((target.kind === 'graph' ? 'graph' : target.noteId) === here) return
+    const here = graphMode ? `graph:${graphMode}` : selectedNoteId
+    if ((target.kind === 'graph' ? `graph:${target.mode}` : target.noteId) === here) return
     const reason = leaveGuard.current?.() ?? null
     if (reason) setLeaving({ to: target, reason })
     else show(target)
@@ -136,8 +162,9 @@ export function App() {
         <aside className={styles.sidebar} hidden={sidebarCollapsed}>
           <Sidebar
             selectedNoteId={selectedNoteId}
-            graphOpen={graphOpen}
-            onOpenGraph={() => go({ kind: 'graph' })}
+            graphMode={graphMode}
+            onOpenGraph={() => go({ kind: 'graph', mode: 'v1' })}
+            onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
             onSelectNote={selectNote}
             addingTopic={addingTopic}
             onAddingTopicChange={setAddingTopic}
@@ -188,7 +215,11 @@ export function App() {
               }
             >
               <Suspense fallback={<p className={styles.notice}>불러오는 중…</p>}>
-                <GraphView onOpenNote={selectNote} />
+                {graphMode === 'v2' ? (
+                  <BridgeView onOpenEvidence={openEvidence} onUnavailable={leaveGraphV2} />
+                ) : (
+                  <GraphView onOpenNote={selectNote} />
+                )}
               </Suspense>
             </ErrorBoundary>
           ) : (
