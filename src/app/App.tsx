@@ -112,6 +112,15 @@ export function App() {
     go({ kind: 'note', noteId: evidence.noteId, viaEvidence: true })
   }
 
+  /**
+   * 그래프의 근거로 이동 (Galaxy 손님 키워드 팝업 → W3-12와 같다). 추천 카드에서 가는 것과 달리
+   * 패널도 그 노트를 따라간다 (그래프에서는 지켜 둘 추천이 없다)
+   */
+  function openGraphEvidence(evidence: RecommendationEvidence) {
+    setEvidenceRequest((prev) => ({ evidence, seq: (prev?.seq ?? 0) + 1 }))
+    go({ kind: 'note', noteId: evidence.noteId })
+  }
+
   /** 새 노트는 겹치지 않는 기본 제목("제목 없음", "제목 없음 1", …)으로 만들고 바로 연다. topicId가 null이면 미분류 */
   function createNoteIn(topicId: string | null) {
     createNote.mutate(topicId, {
@@ -188,7 +197,7 @@ export function App() {
               }
             >
               <Suspense fallback={<p className={styles.notice}>불러오는 중…</p>}>
-                <GraphView onOpenNote={selectNote} />
+                <GraphView onOpenNote={selectNote} onOpenEvidence={openGraphEvidence} />
               </Suspense>
             </ErrorBoundary>
           ) : (

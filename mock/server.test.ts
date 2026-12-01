@@ -732,8 +732,22 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       topicId: string
       confused: boolean
       documents: { noteId: string; title: string }[]
+      external?: boolean
+      homePath?: { id: string; name: string }[]
     }[]
-    edges: { sourceId: string; targetId: string }[]
+    edges: {
+      sourceId: string
+      targetId: string
+      relationCount?: number
+      evidence?: {
+        noteId: string
+        noteTitle: string
+        noteVersion: number
+        startOffset: number
+        endOffset: number
+        quote: string
+      }[]
+    }[]
     unassigned: { keywordCount: number; hasRecommended: boolean; hasConfused: boolean } | null
   }
   const level = async (topicId?: string) => {
@@ -777,7 +791,12 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       const root = await level()
       const net = await level(named(root, '네트워크').id)
       expect(net.topics.map((t) => t.name)).toEqual(['전송 계층', '신뢰성'])
-      expect(net.keywords.every((k) => k.topicId === named(root, '네트워크').id)).toBe(true)
+      // 다른 주제 키워드(손님, external)를 빼면 모두 이 주제에 바로 속한다
+      expect(
+        net.keywords
+          .filter((k) => !k.external)
+          .every((k) => k.topicId === named(root, '네트워크').id),
+      ).toBe(true)
       expect(net.keywords.map((k) => k.label)).not.toContain('TCP')
       expect(net.keywords.find((k) => k.label === '멱등한 쓰기 설계')?.origin).toBe('generated')
 
@@ -785,6 +804,55 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       const congestion = await level(named(transport, '혼잡 제어').id)
       expect(congestion.topics).toEqual([])
       expect(congestion.keywords.map((k) => k.label)).toContain('혼잡 윈도우')
+    })
+
+    it('다른 주제 키워드(손님, BE #157 가정): home 경로·근거 달린 선, 손님끼리 선 없음', async () => {
+      const root = await level()
+      const net = await level(named(root, '네트워크').id)
+      const guests = net.keywords.filter((k) => k.external)
+      expect(guests.map((k) => k.label).sort()).toEqual(['데드락', '트랜잭션'])
+      const db = named(root, 'DB')
+      for (const g of guests) {
+        expect(g.topicId).toBe(db.id)
+        expect(g.homePath).toEqual([{ id: db.id, name: 'DB' }])
+      }
+      const tx = guests.find((k) => k.label === '트랜잭션')!
+      const retry = net.keywords.find((k) => k.label === '재시도')!
+      const edge = net.edges.find(
+        (e) =>
+          [e.sourceId, e.targetId].includes(tx.id) && [e.sourceId, e.targetId].includes(retry.id),
+      )!
+      expect(edge.relationCount).toBe(1)
+      const [evidence] = edge.evidence!
+      // 근거 문장은 그 노트 본문의 그 자리에 있다 (노트 열기 → 강조)
+      const note = await call('GET', `/notes/${evidence.noteId}`)
+      expect(note.data.title).toBe(evidence.noteTitle)
+      expect(note.data.version).toBe(evidence.noteVersion)
+      expect((note.data.body as string).slice(evidence.startOffset, evidence.endOffset)).toBe(
+        evidence.quote,
+      )
+      // 데드락–트랜잭션은 DB 안 관계지만 네트워크 단계에서는 둘 다 손님이라 선이 없다
+      const guestIds = new Set(guests.map((g) => g.id))
+      expect(net.edges.some((e) => guestIds.has(e.sourceId) && guestIds.has(e.targetId))).toBe(
+        false,
+      )
+    })
+
+    it('손님은 반대쪽 주제에서도 같은 규칙: DB 단계에 네트워크 키워드, 하위 주제 안 키워드는 손님이 아니다', async () => {
+      const root = await level()
+      const db = await level(named(root, 'DB').id)
+      expect(
+        db.keywords
+          .filter((k) => k.external)
+          .map((k) => [k.label, k.homePath?.map((s) => s.name)])
+          .sort(),
+      ).toEqual([
+        ['멱등성', ['네트워크']],
+        ['재시도', ['네트워크']],
+        ['타임아웃', ['네트워크']],
+      ])
+      // 최상위에는 키워드가 없으므로 손님도 없다
+      expect(root.keywords).toEqual([])
     })
 
     it('키워드의 문서는 열 수 있는 노트다', async () => {

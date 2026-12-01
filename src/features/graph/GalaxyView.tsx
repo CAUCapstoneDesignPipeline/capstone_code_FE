@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { GraphSearchResult, TopicGraph } from '../../api'
+import type { GraphSearchResult, TopicGraph, TopicGraphEdgeEvidence } from '../../api'
 import { Button } from '../../components/Button'
 import { useToast } from '../../components/toastContext'
 import { keys, prefetchTopicGraph, useTopicGraph } from '../../data/queries'
@@ -13,6 +13,7 @@ import {
   enter,
   galaxyElements,
   goTo,
+  guestRelations,
   isRecommendedKeyword,
   levelKeyOf,
   levelSummary,
@@ -21,7 +22,13 @@ import {
   up,
   type GalaxyPath,
 } from './galaxy'
-import { prefersReducedMotion, runGalaxyRoute } from './galaxyNavigate'
+import { GalaxyGuestPopup } from './GalaxyGuestPopup'
+import {
+  guestTarget,
+  prefersReducedMotion,
+  runGalaxyRoute,
+  type GalaxyTarget,
+} from './galaxyNavigate'
 import { GalaxySearch } from './GalaxySearch'
 import { GALAXY_TOPIC_GONE_TOAST, pathAfterLevelError, useGalaxyPath } from './galaxyPath'
 import styles from './GraphView.module.css'
@@ -34,6 +41,8 @@ interface Props {
   colorKeys: ReadonlyMap<string, TopicColorKey>
   /** 노트를 연다 (저장 안 된 내용 확인은 App이 한다) */
   onOpenNote: (noteId: string) => void
+  /** 선의 근거 문장이 있는 노트를 열고 그 문장을 강조한다 (W3-12, 손님 키워드 팝업) */
+  onOpenEvidence: (evidence: TopicGraphEdgeEvidence) => void
 }
 
 /**
@@ -46,7 +55,7 @@ interface Props {
  * 가는 동안은 줌·클릭·경로·− +로 단계를 바꾸지 않는다.
  * 2D/3D 토글(상단 막대 오른쪽)은 다음 PR이다.
  */
-export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
+export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Props) {
   const { user } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
@@ -82,7 +91,14 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
   )
   const levelKey = levelKeyOf(path)
   const keyword = elements?.keywords.find((k) => k.id === selectedKeyword) ?? null
+  /** 누른 다른 주제 키워드 (손님 팝업, W3-23b) */
+  const guest = elements?.guests.find((k) => k.id === selectedKeyword) ?? null
+  const relations = useMemo(
+    () => (graph && elements && guest ? guestRelations(graph, elements, guest.id) : []),
+    [graph, elements, guest],
+  )
   const keywordCount = elements?.keywords.length ?? 0
+  const guestCount = elements?.guests.length ?? 0
   // 미분류 노드(최상위)도 노드로 센다
   const topicNodes = elements?.topics ?? []
   const empty = elements !== null && topicNodes.length === 0 && keywordCount === 0
@@ -102,8 +118,19 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
     toast('info', GALAXY_TOPIC_GONE_TOAST)
   }, [levelError, storePath, toast])
 
-  /** 검색 결과로 간다. 가는 중에 다른 결과를 고르면 앞의 것을 그만두고 지금 자리에서 다시 간다 */
-  async function goToResult(result: GraphSearchResult) {
+  /** 검색 결과로 간다 */
+  function goToResult(result: GraphSearchResult) {
+    return goToTarget({
+      path: searchTargetPath(result),
+      keywordId: result.kind === 'keyword' ? result.id : null,
+    })
+  }
+
+  /**
+   * 목표 단계로 한 단계씩 확대하며 간다 (검색 결과, 손님의 "DB에서 보기").
+   * 가는 중에 다른 목표를 고르면 앞의 것을 그만두고 지금 자리에서 다시 간다
+   */
+  async function goToTarget(target: GalaxyTarget) {
     navigation.current?.abort()
     const controller = new AbortController()
     navigation.current = controller
@@ -112,10 +139,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
     try {
       const outcome = await runGalaxyRoute(
         pathRef.current,
-        {
-          path: searchTargetPath(result),
-          keywordId: result.kind === 'keyword' ? result.id : null,
-        },
+        target,
         {
           setPath,
           prefetch: (id) => prefetchTopicGraph(qc, id),
@@ -205,7 +229,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
           {graph && (
             <span className={styles.caption}>
               {path.length > 0 && ' · '}
-              {levelSummary(path, graph.topics.length, keywordCount)}
+              {levelSummary(path, graph.topics.length, keywordCount, guestCount)}
             </span>
           )}
         </nav>
@@ -219,7 +243,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
           levelKey={levelKey}
           elements={elements}
           canGoUp={path.length > 0}
-          selectedKeyword={keyword ? keyword.id : null}
+          selectedKeyword={keyword?.id ?? guest?.id ?? null}
           onEnterTopic={enterTopic}
           onUp={() => setPath(up(path))}
           onTapKeyword={setSelectedKeyword}
@@ -280,6 +304,20 @@ export function GalaxyView({ root, colorKeys, onOpenNote }: Props) {
             +
           </button>
         </div>
+
+        {guest && (
+          <GalaxyGuestPopup
+            guest={guest}
+            relations={relations}
+            disabled={navigating}
+            onClose={() => setSelectedKeyword(null)}
+            onOpenEvidence={onOpenEvidence}
+            onGoHome={(() => {
+              const target = guestTarget(guest)
+              return target ? () => void goToTarget(target) : null
+            })()}
+          />
+        )}
 
         {keyword && (
           <section className={styles.docsPopup} aria-labelledby="galaxy-keyword-title">

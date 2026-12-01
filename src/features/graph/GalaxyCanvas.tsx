@@ -72,6 +72,7 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
   const recommended = resolveColor('color-recommended', theme)
   const danger = resolveColor('color-status-danger', theme)
   const canvas = resolveColor('color-canvas', theme)
+  const topicColors = COLOR_KEYS.map((key) => [key, resolveColor(`color-${key}`, theme)] as const)
   const font = getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim()
   return [
     // 주제 (W3-22d·e 큰 원): 주제 색 옅은 바탕 + 주제 색 테두리, 이름과 "하위 주제 N · 키워드 N" 두 줄
@@ -129,13 +130,10 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         'text-wrap': 'wrap',
       },
     },
-    ...COLOR_KEYS.map((key) => {
-      const color = resolveColor(`color-${key}`, theme)
-      return {
-        selector: `node[colorKey = "${key}"]`,
-        style: { 'background-color': color, 'border-color': color },
-      }
-    }),
+    ...topicColors.map(([key, color]) => ({
+      selector: `node[colorKey = "${key}"]`,
+      style: { 'background-color': color, 'border-color': color },
+    })),
     // 추천으로 들어온 지식 (◆ + recommended 색). 주제 색보다 뒤에 두어 덮는다
     {
       selector: 'node.keyword.recommended',
@@ -146,6 +144,11 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         'border-color': ink,
         color: recommended,
       },
+    },
+    // 다른 주제 키워드(손님, W3-23a): 빈 원(바탕색) + home 주제 색 테두리. 주제 색·◆보다 뒤에 두어 바탕을 덮는다
+    {
+      selector: 'node.keyword.guest',
+      style: { 'background-color': canvas, 'border-width': 2 },
     },
     // 이해 안 됨: 노드의 모양·색(◆·주제 색·추천 점)은 그대로 두고 빨간 바깥 링을 더한다 (12/01 결정, W3-23c).
     // 빨간 "? 이해 안 됨" 문구는 라벨 아래 따로 그린다 (node.mark)
@@ -180,6 +183,11 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
       },
     },
     { selector: 'node.mark-confused', style: { color: danger } },
+    // 손님의 "DB ↗": home 주제 색
+    ...topicColors.map(([key, color]) => ({
+      selector: `node.mark-home[colorKey = "${key}"]`,
+      style: { color },
+    })),
     {
       selector: 'edge',
       style: {
@@ -188,6 +196,16 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         'line-opacity': muted.opacity,
         'curve-style': 'straight',
       },
+    },
+    // 주제 경계를 넘는 선 (손님 키워드와의 선): 점선. 주제 안 선은 실선 그대로
+    {
+      selector: 'edge.cross',
+      style: { 'line-style': 'dashed', 'line-dash-pattern': [5, 4] },
+    },
+    // 누른 손님 키워드의 선은 진하게 (W3-23b)
+    {
+      selector: 'edge.highlighted',
+      style: { width: 1.5, 'line-color': ink, 'line-opacity': 1 },
     },
     // 누른 키워드 (팝업이 열린 키워드)
     {
@@ -370,7 +388,13 @@ export function GalaxyCanvas(props: Props) {
           node.classes(n.classes)
         }
         cy.edges().remove()
-        cy.add(elements.edges.map((e) => ({ group: 'edges' as const, data: e.data })))
+        cy.add(
+          elements.edges.map((e) => ({
+            group: 'edges' as const,
+            data: e.data,
+            classes: e.classes,
+          })),
+        )
         drawMarks(cy)
       })
       return
@@ -385,7 +409,7 @@ export function GalaxyCanvas(props: Props) {
     cy.elements().remove()
     cy.add([
       ...elements.nodes.map((n) => ({ group: 'nodes' as const, data: n.data, classes: n.classes })),
-      ...elements.edges.map((e) => ({ group: 'edges' as const, data: e.data })),
+      ...elements.edges.map((e) => ({ group: 'edges' as const, data: e.data, classes: e.classes })),
     ])
     drawnLevel.current = levelKey
     // 시작 위치: 주제는 안쪽 원, 키워드는 바깥 원에 순서대로 (같은 데이터면 같은 그림). 남은 노드는 원래 자리
@@ -436,7 +460,12 @@ export function GalaxyCanvas(props: Props) {
     if (!cy) return
     cy.batch(() => {
       cy.nodes('.selected').removeClass('selected')
-      if (selectedKeyword) cy.getElementById(selectedKeyword).addClass('selected')
+      cy.edges('.highlighted').removeClass('highlighted')
+      if (!selectedKeyword) return
+      const node = cy.getElementById(selectedKeyword)
+      node.addClass('selected')
+      // 손님이면 이 주제와의 선을 진하게
+      if (node.hasClass('guest')) node.connectedEdges().addClass('highlighted')
     })
   }, [selectedKeyword, elements])
 

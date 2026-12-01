@@ -37,7 +37,7 @@ const TOPICS = [
   {
     key: 'db',
     name: 'DB',
-    keywords: ['index', 'tx', 'wal'],
+    keywords: ['index', 'tx', 'wal', 'deadlock'],
     children: [
       // '타임아웃'은 네트워크에도 있다 (검색: 같은 이름이 두 경로에)
       {
@@ -110,6 +110,7 @@ const KEYWORDS = {
   index: { label: '인덱스', concepts: 3, notes: ['db-index'] },
   tx: { label: '트랜잭션', concepts: 4, notes: ['db-tx'] },
   wal: { label: 'WAL', concepts: 1, notes: ['db-tx'] },
+  deadlock: { label: '데드락', concepts: 1, notes: ['db-tx', 'timeout-setting'] },
   lock: { label: '락', concepts: 2, notes: ['db-tx'] },
   isolation: { label: '격리 수준', concepts: 2, notes: ['db-tx'] },
   bfs: { label: 'BFS', concepts: 2, notes: ['algo-graph'] },
@@ -132,7 +133,7 @@ const NOTES = {
   'retry-policy': {
     title: '재시도 정책',
     topic: 'net',
-    body: '클라이언트는 응답 시간이 초과되면 요청을 재전송한다.\n\n일시적 실패는 지수 백오프로 최대 3번 다시 보낸다.',
+    body: '클라이언트는 응답 시간이 초과되면 요청을 재전송한다.\n\n일시적 실패는 지수 백오프로 최대 3번 다시 보낸다.\n\n트랜잭션을 다시 실행해도 결과가 같으려면 쓰기가 멱등해야 한다.',
   },
   idempotency: {
     title: '멱등성',
@@ -142,7 +143,7 @@ const NOTES = {
   'timeout-setting': {
     title: '타임아웃 설정',
     topic: 'net',
-    body: '타임아웃은 RTT보다 넉넉하게 잡는다.\n\n타임아웃이 난 요청은 재시도 대상으로 본다.',
+    body: '타임아웃은 RTT보다 넉넉하게 잡는다.\n\n타임아웃이 난 요청은 재시도 대상으로 본다.\n\n락을 오래 기다리면 타임아웃으로 데드락을 끊는다.',
   },
   'tcp-congestion': {
     title: 'TCP 혼잡 제어',
@@ -157,7 +158,7 @@ const NOTES = {
   'db-tx': {
     title: '트랜잭션',
     topic: 'db',
-    body: '트랜잭션은 WAL에 먼저 기록한다.\n\n격리 수준이 높을수록 락을 오래 잡는다.',
+    body: '트랜잭션은 WAL에 먼저 기록한다.\n\n격리 수준이 높을수록 락을 오래 잡는다.\n\n데드락으로 중단된 트랜잭션은 처음부터 다시 실행한다.',
   },
   'algo-graph': { title: '그래프 탐색', topic: 'algo', body: 'BFS는 큐, 다익스트라는 힙을 쓴다.' },
   'algo-dp': {
@@ -201,6 +202,7 @@ const EDGES = [
   ['concurrency', 'tx'],
   ['index', 'tx'],
   ['tx', 'wal'],
+  ['tx', 'deadlock'],
   ['lock', 'isolation'],
   ['lock', 'db-timeout'],
   // 알고리즘
@@ -216,24 +218,43 @@ const EDGES = [
 ]
 
 /**
+ * 주제 경계를 넘는 관계 (키워드 key 쌍, 근거 노트 key, 근거 문장). 계약 반영 전 가정 (BE #157 "FE 요청 1"):
+ * 주제 단계에서 한쪽이 그 단계 키워드이고 다른 쪽의 home이 그 주제 하위 트리 밖이면, 다른 쪽을
+ * 다른 주제 키워드(손님, external·homePath)로 내려 주고 선에 relationCount·evidence를 단다.
+ * 네트워크 단계: 트랜잭션·데드락(DB)이 손님. DB 단계: 재시도·멱등성·타임아웃(네트워크)이 손님.
+ * 근거 문장은 NOTES 본문에 그대로 있다 (offset은 시작할 때 계산한다).
+ * @type {[string, string, string, string][]}
+ */
+const CROSS_RELATIONS = [
+  ['retry', 'tx', 'db-tx', '데드락으로 중단된 트랜잭션은 처음부터 다시 실행한다.'],
+  ['idem', 'tx', 'retry-policy', '트랜잭션을 다시 실행해도 결과가 같으려면 쓰기가 멱등해야 한다.'],
+  ['timeout', 'deadlock', 'timeout-setting', '락을 오래 기다리면 타임아웃으로 데드락을 끊는다.'],
+]
+
+/**
  * 데모 데이터를 저장소에 넣고 Galaxy 응답을 만드는 함수를 준다.
  * @param {{
  *   createTopic: (input: unknown) => { id: string },
- *   createNote: (input: unknown) => { id: string, title: string },
+ *   createNote: (input: unknown) => { id: string, title: string, version?: number },
  *   isKeywordConfused: (label: string) => boolean | undefined,
  * }} store
  */
 export function seedGalaxyDemo(store) {
   /** @type {Map<string, string>} key → id (최상위 주제는 저장소의 주제 id) */
   const ids = new Map()
-  /** @type {Map<string, { id: string, title: string }>} 노트 key → 저장소 노트 */
+  /** @type {Map<string, { id: string, title: string, version: number, body: string }>} 노트 key → 저장소 노트 */
   const notes = new Map()
 
   for (const t of TOPICS) ids.set(t.key, store.createTopic({ name: t.name }).id)
   for (const [key, n] of Object.entries(NOTES)) {
     const topicId = n.topic === null ? null : ids.get(n.topic)
     const created = store.createNote({ title: n.title, topicId, body: n.body })
-    notes.set(key, { id: created.id, title: created.title })
+    notes.set(key, {
+      id: created.id,
+      title: created.title,
+      version: created.version ?? 1,
+      body: n.body,
+    })
   }
   /** @param {DemoTopic} t */
   const assign = (t) => {
@@ -290,6 +311,62 @@ export function seedGalaxyDemo(store) {
     }
   }
 
+  /** @param {string} noteKey @param {string} quote 근거 문장 (TopicGraphEdgeEvidence) */
+  const evidenceOf = (noteKey, quote) => {
+    const note = /** @type {{ id: string, title: string, version: number, body: string }} */ (
+      notes.get(noteKey)
+    )
+    const start = note.body.indexOf(quote)
+    return {
+      noteId: note.id,
+      noteTitle: note.title,
+      noteVersion: note.version,
+      startOffset: start,
+      endOffset: start + quote.length,
+      quote,
+    }
+  }
+
+  /**
+   * 이 단계의 다른 주제 키워드(손님)와 그 선. levelKeys는 이 단계에 바로 속한 키워드, subtreeKeys는 하위 주제 포함 전체.
+   * 하위 주제 안 키워드와의 관계는 하위 주제 노드가 대신하므로 보지 않는다. 손님끼리의 선은 없다
+   * @param {string[]} levelKeys @param {Set<string>} subtreeKeys
+   */
+  const guestsOf = (levelKeys, subtreeKeys) => {
+    const here = new Set(levelKeys)
+    /** @type {string[]} */
+    const guests = []
+    /** @type {{ sourceId: string | undefined, targetId: string | undefined, relationCount: number, evidence: ReturnType<typeof evidenceOf>[] }[]} */
+    const edges = []
+    for (const [a, b, noteKey, quote] of CROSS_RELATIONS) {
+      for (const [mine, other] of [
+        [a, b],
+        [b, a],
+      ]) {
+        if (!here.has(mine) || subtreeKeys.has(other)) continue
+        if (!guests.includes(other)) guests.push(other)
+        edges.push({
+          sourceId: ids.get(mine),
+          targetId: ids.get(other),
+          relationCount: 1,
+          evidence: [evidenceOf(noteKey, quote)],
+        })
+      }
+    }
+    return { guests, edges }
+  }
+
+  /** 손님 키워드 응답: 원래 home 주제(topicId)와 external·homePath (계약 반영 전 가정, BE #157) @param {string} key */
+  const guestView = (key) => {
+    const home = keywordHome.get(key)
+    const homePath = home ? topicPaths.get(home) : undefined
+    return {
+      ...keywordView(key, home ? (homePath?.at(-1)?.id ?? null) : null),
+      external: true,
+      homePath: homePath ?? [{ id: UNASSIGNED_ID, name: '미분류' }],
+    }
+  }
+
   /** @param {string[]} keys */
   const edgesAmong = (keys) => {
     const here = new Set(keys)
@@ -305,11 +382,15 @@ export function seedGalaxyDemo(store) {
    */
   function get(topicId) {
     if (topicId === UNASSIGNED_ID) {
+      const cross = guestsOf(UNASSIGNED_KEYWORDS, new Set(UNASSIGNED_KEYWORDS))
       return {
         topics: [],
         // 미분류 노트의 키워드는 바로 속한 주제가 없다 (topicId null)
-        keywords: UNASSIGNED_KEYWORDS.map((key) => keywordView(key, null)),
-        edges: edgesAmong(UNASSIGNED_KEYWORDS),
+        keywords: [
+          ...UNASSIGNED_KEYWORDS.map((key) => keywordView(key, null)),
+          ...cross.guests.map(guestView),
+        ],
+        edges: [...edgesAmong(UNASSIGNED_KEYWORDS), ...cross.edges],
         unassigned: null,
       }
     }
@@ -317,10 +398,17 @@ export function seedGalaxyDemo(store) {
     if (topicId !== null && !topic) return null
     const children = topic ? topic.children : TOPICS
     const keywordKeys = topic ? topic.keywords : []
+    // 최상위에는 키워드가 없으므로 손님도 없다
+    const cross = topic
+      ? guestsOf(keywordKeys, new Set(allKeywords(topic)))
+      : { guests: [], edges: [] }
     return {
       topics: children.map(topicView),
-      keywords: keywordKeys.map((key) => keywordView(key, topicId)),
-      edges: edgesAmong([...children.map((t) => t.key), ...keywordKeys]),
+      keywords: [
+        ...keywordKeys.map((key) => keywordView(key, topicId)),
+        ...cross.guests.map(guestView),
+      ],
+      edges: [...edgesAmong([...children.map((t) => t.key), ...keywordKeys]), ...cross.edges],
       // 최상위에만 미분류 요약, 주제 안 단계는 null
       unassigned: topic
         ? null
@@ -334,6 +422,8 @@ export function seedGalaxyDemo(store) {
 
   /** @type {Map<string, { id: string, name: string }[]>} 주제 key → 최상위부터 그 주제까지의 경로 (자기 포함) */
   const topicPaths = new Map()
+  /** @type {Map<string, string>} 키워드 key → 바로 속한 주제 key (미분류 키워드는 없다) */
+  const keywordHome = new Map()
   /** @type {{ key: string, name: string, parents: { id: string, name: string }[] }[]} */
   const topicEntries = []
   /** @type {{ key: string, parents: { id: string, name: string }[] }[]} */
@@ -347,7 +437,10 @@ export function seedGalaxyDemo(store) {
     const self = [...parents, { id: /** @type {string} */ (ids.get(t.key)), name: t.name }]
     topicPaths.set(t.key, self)
     topicEntries.push({ key: t.key, name: t.name, parents })
-    for (const k of t.keywords) keywordEntries.push({ key: k, parents: self })
+    for (const k of t.keywords) {
+      keywordEntries.push({ key: k, parents: self })
+      keywordHome.set(k, t.key)
+    }
     t.children.forEach((c) => walk(c, self))
   }
   TOPICS.forEach((t) => walk(t, []))

@@ -4,6 +4,7 @@
 // 키워드가 바로 속한 주제, 선을 합치는 규칙, "이해 안 됨"(confused)을 세는 규칙은 계약의 `TopicGraph` 설명에 있다.
 // BE가 이 경로를 주지 않으면(404 NOT_FOUND) 그래프 화면은 페이지 그래프로 돌아간다 (GraphView).
 import { request } from './client'
+import type { GraphSearchPathStep } from './graphSearch'
 
 /** 이 단계에 보이는 하위 주제 (큰 원). 같은 부모 안의 sortOrder 순으로 온다 */
 export interface TopicGraphTopic {
@@ -42,12 +43,41 @@ export interface TopicGraphKeyword {
   confused: boolean
   /** 키워드가 나온 문서(제목 순, 다른 주제의 노트 포함). 키워드를 누르면 보인다 */
   documents: TopicGraphDocument[]
+  /**
+   * 계약 반영 전 가정 (BE #157 "FE 요청 1", TODO.md B5): 다른 주제 키워드(손님)인지.
+   * true면 home이 지금 주제의 하위 트리 밖이고, 이 단계 키워드와 관계(relation)가 있어 함께 내려온다.
+   * 없으면(지금 BE) false로 본다. 읽을 때는 isGuestKeyword를 쓴다
+   */
+  external?: boolean
+  /**
+   * 계약 반영 전 가정 (BE #157): 손님 키워드의 home 주제 경로 (최상위부터 home까지, GraphSearch.path와 같은 모양).
+   * 미분류면 [{ id: 'none', name: '미분류' }]. 읽을 때는 keywordHomePath를 쓴다
+   */
+  homePath?: GraphSearchPathStep[]
+}
+
+/**
+ * 계약 반영 전 가정 (BE #157): 선의 근거 문장 하나. 추천 근거(RecommendationEvidence)와 같은 모양이라
+ * 노트를 열고 그 문장을 강조하는 데(W3-12) 그대로 쓴다
+ */
+export interface TopicGraphEdgeEvidence {
+  noteId: string
+  noteTitle: string
+  /** 근거를 고른 시점의 노트 version (지금 version과 다르면 강조하지 않는다) */
+  noteVersion: number
+  startOffset: number
+  endOffset: number
+  quote: string
 }
 
 /** 노드 사이 연결 (키워드–키워드, 키워드–주제, 주제–주제). 방향 없음 */
 export interface TopicGraphEdge {
   sourceId: string
   targetId: string
+  /** 계약 반영 전 가정 (BE #157): 두 키워드 사이 관계(relation, evidence_lost 제외) 수. 읽을 때는 edgeRelations */
+  relationCount?: number
+  /** 계약 반영 전 가정 (BE #157): 관계의 근거 문장 (최대 3개). 읽을 때는 edgeRelations */
+  evidence?: TopicGraphEdgeEvidence[]
 }
 
 /** 미분류 노드 요약. 최상위 응답에만 있다 */
@@ -81,4 +111,28 @@ export const UNASSIGNED_TOPIC_ID = 'none'
 export function getTopicGraph(topicId: string | null, signal?: AbortSignal): Promise<TopicGraph> {
   const path = topicId === null ? '/graph/topics' : `/graph/topics/${encodeURIComponent(topicId)}`
   return request('GET', path, { signal })
+}
+
+// ---- 계약 반영 전 가정 필드 읽기 (BE #157). 계약이 확정되면 여기만 고친다 ----
+
+/** 다른 주제 키워드(손님)인지. 지금 BE처럼 필드가 없으면 false */
+export function isGuestKeyword(k: TopicGraphKeyword): boolean {
+  return k.external === true
+}
+
+/**
+ * 손님 키워드의 home 주제 경로 (최상위부터). 없으면(손님이 아니거나 BE가 주지 않음) 빈 배열.
+ * 'none'은 미분류다
+ */
+export function keywordHomePath(k: TopicGraphKeyword): GraphSearchPathStep[] {
+  return k.homePath ?? []
+}
+
+/** 선의 관계 수와 근거. 필드가 없으면 관계 수는 근거 수(최소 1), 근거는 빈 배열 */
+export function edgeRelations(e: TopicGraphEdge): {
+  relationCount: number
+  evidence: TopicGraphEdgeEvidence[]
+} {
+  const evidence = e.evidence ?? []
+  return { relationCount: e.relationCount ?? Math.max(1, evidence.length), evidence }
 }

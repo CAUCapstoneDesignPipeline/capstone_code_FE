@@ -32,7 +32,12 @@ export function drawMarks(cy: Core): void {
     data.marks.forEach((mark, i) => {
       added.push({
         group: 'nodes',
-        data: { id: markId(data.id, i), label: mark.text },
+        // home 줄은 home 주제 색으로 그린다 (GalaxyCanvas: node.mark-home[colorKey])
+        data: {
+          id: markId(data.id, i),
+          label: mark.text,
+          ...(mark.kind === 'home' ? { colorKey: mark.colorKey } : {}),
+        },
         classes: `mark mark-${mark.kind}`,
         position: { x: p.x, y: p.y + top + MARK_LINE * (i + 0.5) },
       })
