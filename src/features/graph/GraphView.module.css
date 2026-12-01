@@ -419,6 +419,11 @@
   white-space: nowrap;
 }
 
+/* "이해 안 됨" 문구 (검색 결과·키워드 팝업). 그래프의 빨간 링·문구와 같은 색 */
+.confusedText {
+  color: var(--color-status-danger);
+}
+
 .searchMeta {
   min-width: 0;
   overflow: hidden;

@@ -1,7 +1,5 @@
-/* Figma WD-01~03. 기존 앱 토큰을 재사용하고 status 색은 Figma의 확정 값만 추가한다. */
+/* Figma WD-01~03. 기존 앱 토큰을 재사용한다. status 색은 src/index.css에 있다. */
 .screen {
-  --color-status-success: #2e7d4f;
-  --color-status-danger: #c2372b;
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -9,8 +7,6 @@
   background: var(--color-canvas);
 }
 :global([data-theme='dark']) .screen {
-  --color-status-success: #6fcf97;
-  --color-status-danger: #f0796c;
   --color-canvas: #1a1915;
   --color-surface-card: #22211c;
   --color-surface-muted: #2e2d27;

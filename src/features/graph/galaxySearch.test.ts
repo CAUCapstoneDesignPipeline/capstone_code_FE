@@ -98,16 +98,28 @@ describe('키워드 도착 확대', () => {
 })
 
 describe('검색 결과 표시', () => {
+  /** 화면에 보이는 한 줄 (GalaxySearch의 SearchMeta와 같은 순서) */
+  const line = (m: ReturnType<typeof searchResultMeta>) =>
+    [m.kind, m.confused, m.path].filter(Boolean).join(' · ')
+
   it('종류(◆) · 전체부터의 경로', () => {
-    expect(searchResultMeta({ kind: 'keyword', origin: 'extracted', path: [net] })).toBe(
+    expect(line(searchResultMeta({ kind: 'keyword', origin: 'extracted', path: [net] }))).toBe(
       '키워드 · 전체 › 네트워크',
     )
-    expect(searchResultMeta({ kind: 'keyword', origin: 'generated', path: [net] })).toBe(
+    expect(line(searchResultMeta({ kind: 'keyword', origin: 'generated', path: [net] }))).toBe(
       '키워드 ◆ · 전체 › 네트워크',
     )
-    expect(searchResultMeta({ kind: 'topic', origin: 'extracted', path: [] })).toBe('주제 · 전체')
+    expect(line(searchResultMeta({ kind: 'topic', origin: 'extracted', path: [] }))).toBe(
+      '주제 · 전체',
+    )
     expect(
-      searchResultMeta({ kind: 'keyword', origin: 'extracted', path: [{ id: 'none', name: '' }] }),
+      line(
+        searchResultMeta({
+          kind: 'keyword',
+          origin: 'extracted',
+          path: [{ id: 'none', name: '' }],
+        }),
+      ),
     ).toBe('키워드 · 전체 › 미분류')
   })
 })
@@ -145,6 +157,15 @@ it('검색 결과에 ◆와 이해 안 됨을 함께 표시하고 false 응답�
     path: [net],
     confused: true,
   }
-  expect(searchResultMeta(result)).toBe('키워드 ◆ · ? 이해 안 됨 · 전체 › 네트워크')
-  expect(searchResultMeta({ ...result, confused: false })).toBe('키워드 ◆ · 전체 › 네트워크')
+  // "이해 안 됨"은 빨간 글자로 따로 그리므로 나눠 받는다
+  expect(searchResultMeta(result)).toEqual({
+    kind: '키워드 ◆',
+    confused: '? 이해 안 됨',
+    path: '전체 › 네트워크',
+  })
+  expect(searchResultMeta({ ...result, confused: false })).toEqual({
+    kind: '키워드 ◆',
+    confused: null,
+    path: '전체 › 네트워크',
+  })
 })
