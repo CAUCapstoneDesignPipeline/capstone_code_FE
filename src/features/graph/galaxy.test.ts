@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { TopicGraph, TopicGraphKeyword, TopicGraphTopic } from '../../api'
+import type { Recommendation, TopicGraph, TopicGraphKeyword, TopicGraphTopic } from '../../api'
 import type { TopicColorKey } from '../../lib/topicColors'
 import {
   refreshPathNames,
@@ -17,7 +17,10 @@ import {
   guestHomeName,
   guestHomePath,
   guestRelations,
+  isConfusedKnowledge,
+  isRecommendedKeyword,
   keywordDiameter,
+  knowledgeChatRecommendation,
   keywordDocs,
   levelSummary,
   ROOT,
@@ -568,5 +571,96 @@ describe('다른 주제 키워드 (손님, 12/01 결정 B안 · W3-23a·b)', () 
     ])
     // 하위 주제 노드와의 관계도 이 주제와의 관계다. 손님끼리(트랜잭션)는 뺀다
     expect(guestRelations(g, el, 'deadlock').map((r) => r.otherLabel)).toEqual(['전송 계층'])
+  })
+})
+
+describe('"이해가 안 됨" 지식 노드 ◇ (12/01 결정 4 · W3-23c, BE #170 가정)', () => {
+  const db = { id: 'db', name: 'DB' }
+  const recommendation = {
+    id: 'rec-1',
+    revision: 1,
+    freshness: 'current',
+    evidenceA: {
+      noteId: 'n1',
+      noteTitle: '재시도 정책',
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: 1,
+      quote: 'a',
+    },
+    evidenceB: {
+      noteId: 'n2',
+      noteTitle: '트랜잭션',
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: 1,
+      quote: 'b',
+    },
+    externalKnowledge: null,
+    conclusion: '결론',
+    relatedKeywords: ['재시도', '트랜잭션'],
+  } satisfies Recommendation
+  const knowledge = (over: Partial<TopicGraphKeyword> = {}) =>
+    keyword('know', 'net', {
+      label: '트랜잭션 재실행 조건',
+      origin: 'generated',
+      understanding: 'confused',
+      recommendation,
+      ...over,
+    })
+  const graph = (k: TopicGraphKeyword): TopicGraph => ({
+    topics: [],
+    keywords: [
+      keyword('retry', 'net', { label: '재시도', confused: true }),
+      keyword('tx', 'db', { label: '트랜잭션', external: true, homePath: [db], confused: true }),
+      k,
+    ],
+    edges: [
+      { sourceId: 'know', targetId: 'retry' },
+      { sourceId: 'know', targetId: 'tx' },
+    ],
+    unassigned: null,
+  })
+
+  it('confused 지식은 ◇(knowledge-confused): ◆·빨간 바깥 링이 아니고 "? 이해 안 됨" 줄', () => {
+    const node = galaxyElements(graph(knowledge()), [net], new Map()).nodes.find(
+      (n) => n.data.id === 'know',
+    )!
+    expect(node.classes).toBe('keyword knowledge-confused')
+    expect(node.data.label).toBe('트랜잭션 재실행 조건')
+    expect(node.data.marks).toEqual([{ kind: 'confused', text: '? 이해 안 됨' }])
+    expect(isRecommendedKeyword(knowledge())).toBe(false)
+  })
+
+  it('경로 키워드와 이어진다: 이 주제 키워드는 실선, 손님이면 점선', () => {
+    const { edges } = galaxyElements(graph(knowledge()), [net], new Map())
+    expect(edges.map((e) => [e.data.id, e.classes])).toEqual([
+      ['know|retry', ''],
+      ['know|tx', 'cross'],
+    ])
+  })
+
+  it('understood로 바뀌면 같은 노드가 ◆(recommended), 챗봇은 열지 않는다', () => {
+    const k = knowledge({ understanding: 'understood' })
+    const node = galaxyElements(graph(k), [net], new Map()).nodes.find((n) => n.data.id === 'know')!
+    expect(node.classes).toBe('keyword recommended')
+    expect(node.data.marks).toEqual([])
+    expect(knowledgeChatRecommendation(k)).toBeNull()
+  })
+
+  it('◇를 누르면 열 추천: confused 지식의 recommendation. 추천을 받지 못했으면 null(문서 팝업)', () => {
+    expect(knowledgeChatRecommendation(knowledge())).toBe(recommendation)
+    expect(knowledgeChatRecommendation(knowledge({ recommendation: undefined }))).toBeNull()
+    // extracted 키워드의 understanding은 보지 않는다
+    const extracted = keyword('x', 'net', { understanding: 'confused', recommendation })
+    expect(isConfusedKnowledge(extracted)).toBe(false)
+    expect(knowledgeChatRecommendation(extracted)).toBeNull()
+  })
+
+  it('understanding이 없는 지금 BE 응답의 generated 키워드는 전처럼 ◆', () => {
+    const k = knowledge({ understanding: undefined, recommendation: undefined })
+    expect(isRecommendedKeyword(k)).toBe(true)
+    const node = galaxyElements(graph(k), [net], new Map()).nodes.find((n) => n.data.id === 'know')!
+    expect(node.classes).toBe('keyword recommended')
   })
 })

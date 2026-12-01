@@ -5,6 +5,7 @@
 // BE가 이 경로를 주지 않으면(404 NOT_FOUND) 그래프 화면은 페이지 그래프로 돌아간다 (GraphView).
 import { request } from './client'
 import type { GraphSearchPathStep } from './graphSearch'
+import type { Recommendation } from './types'
 
 /** 이 단계에 보이는 하위 주제 (큰 원). 같은 부모 안의 sortOrder 순으로 온다 */
 export interface TopicGraphTopic {
@@ -54,6 +55,16 @@ export interface TopicGraphKeyword {
    * 미분류면 [{ id: 'none', name: '미분류' }]. 읽을 때는 keywordHomePath
    */
   homePath?: GraphSearchPathStep[]
+  /**
+   * 계약 반영 전 가정 (BE #170): origin=generated인 지식의 이해 상태. confused = "이해가 안 됨"으로 답한 지식(◇),
+   * understood = "이해함"(◆). 그 밖의 키워드는 null 또는 없음. 읽을 때는 keywordUnderstanding을 쓴다
+   */
+  understanding?: 'understood' | 'confused' | null
+  /**
+   * 계약 반영 전 가정 (BE #170에 추가 요청할 값): 이 지식을 만든 추천. ◇를 누르면 이 추천으로 챗봇(W3-03)을 연다.
+   * 계약에는 추천 하나를 id로 받는 경로가 없어 내용째 받는다고 가정했다. 읽을 때는 keywordRecommendation
+   */
+  recommendation?: Recommendation | null
 }
 
 /**
@@ -126,6 +137,16 @@ export function isGuestKeyword(k: TopicGraphKeyword): boolean {
  */
 export function keywordHomePath(k: TopicGraphKeyword): GraphSearchPathStep[] {
   return k.homePath ?? []
+}
+
+/** 추천으로 들어온 지식의 이해 상태 (BE #170 가정). generated가 아니거나 값이 없으면 null */
+export function keywordUnderstanding(k: TopicGraphKeyword): 'understood' | 'confused' | null {
+  return k.origin === 'generated' ? (k.understanding ?? null) : null
+}
+
+/** 지식 노드의 챗봇을 열 추천 (BE #170 가정). 없으면 null */
+export function keywordRecommendation(k: TopicGraphKeyword): Recommendation | null {
+  return k.recommendation ?? null
 }
 
 /** 선의 관계 수와 근거. 필드가 없으면 관계 수는 근거 수(최소 1), 근거는 빈 배열 */

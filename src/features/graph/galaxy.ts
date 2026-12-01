@@ -5,6 +5,8 @@ import {
   edgeRelations,
   isGuestKeyword,
   keywordHomePath,
+  keywordRecommendation,
+  keywordUnderstanding,
   UNASSIGNED_TOPIC_ID,
   type TopicGraph,
   type TopicGraphEdgeEvidence,
@@ -120,8 +122,20 @@ export function levelTopics(graph: TopicGraph, path: GalaxyPath): TopicGraphTopi
 
 const byId = <T extends { id: string }>(a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-/** 추천으로 들어온 지식인지 (◆ 모양 + recommended 색) */
-export const isRecommendedKeyword = (k: TopicGraphKeyword) => k.origin === 'generated'
+/**
+ * "이해가 안 됨"으로 답한 지식인지 (◇ 빨간 테두리, 12/01 결정 4 · W3-23c). 계약 반영 전 가정 (BE #170).
+ * 나중에 "이해함"으로 답하면 understood(◆)가 되고, "알고 있던 내용"·근거 소실이면 BE가 노드를 뺀다
+ */
+export const isConfusedKnowledge = (k: TopicGraphKeyword) => keywordUnderstanding(k) === 'confused'
+
+/** 추천으로 들어온 지식인지 (◆ 모양 + recommended 색). 아직 이해하지 못한 지식(◇)은 뺀다 */
+export const isRecommendedKeyword = (k: TopicGraphKeyword) =>
+  k.origin === 'generated' && !isConfusedKnowledge(k)
+
+/** ◇를 눌렀을 때 챗봇을 열 추천. ◇가 아니거나 BE가 추천을 주지 않았으면 null (그때는 문서 팝업) */
+export function knowledgeChatRecommendation(k: TopicGraphKeyword) {
+  return isConfusedKnowledge(k) ? keywordRecommendation(k) : null
+}
 
 /** 주제 노드 지름: 키워드 수에 따라 (W3-22d: 키워드 3 → 112, 4 → 184 정도) */
 const TOPIC_MIN = 96
@@ -183,7 +197,7 @@ export interface GalaxyNodeData {
   /** 노드 색. 손님 키워드는 home 최상위 주제의 색 (빈 원의 테두리) */
   colorKey: TopicColorKey
   /**
-   * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함).
+   * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함), 이해 안 된 지식(◇)은 항상 true.
    * 노드의 모양·색(◆·주제 색·추천 점)은 그대로 두고 빨간 바깥 링과 빨간 문구(marks)를 더한다 (12/01 결정, W3-23c)
    */
   confused: boolean
@@ -259,23 +273,14 @@ export function galaxyElements(
       .filter(Boolean)
       .join(' '),
   }))
-  const keywords = keywordList.map((k) => ({
-    data: {
-      id: k.id,
-      label: k.label,
-      kind: 'keyword' as const,
-      size: keywordDiameter(k.conceptCount),
-      colorKey: colorOf(k.id),
-      confused: k.confused,
-      marks: confusedMarks(k.confused),
-    },
-    classes: ['keyword', isRecommendedKeyword(k) ? 'recommended' : '', k.confused ? 'confused' : '']
-      .filter(Boolean)
-      .join(' '),
-  }))
-  const guests = guestList.map((k) => {
-    const colorKey = homeColor(k, colorKeys)
-    const home = guestHomeName(k)
+  /**
+   * 키워드 노드 하나. 손님이면 빈 원 + home 색과 "DB ↗" 줄.
+   * 이해 안 된 지식(◇)은 빨간 테두리·빨간 이름과 "? 이해 안 됨" 줄 (빨간 바깥 링은 경로 키워드 표시라 붙이지 않는다)
+   */
+  const keywordNode = (k: TopicGraphKeyword, guest: boolean) => {
+    const knowledge = isConfusedKnowledge(k)
+    const colorKey = guest ? homeColor(k, colorKeys) : colorOf(k.id)
+    const home = guest ? guestHomeName(k) : null
     const marks: GalaxyMark[] = home ? [{ kind: 'home', text: `${home} ↗`, colorKey }] : []
     return {
       data: {
@@ -284,19 +289,22 @@ export function galaxyElements(
         kind: 'keyword' as const,
         size: keywordDiameter(k.conceptCount),
         colorKey,
-        confused: k.confused,
-        marks: [...marks, ...confusedMarks(k.confused)],
+        confused: k.confused || knowledge,
+        marks: [...marks, ...confusedMarks(k.confused || knowledge)],
       },
       classes: [
         'keyword',
         isRecommendedKeyword(k) ? 'recommended' : '',
-        'guest',
-        k.confused ? 'confused' : '',
+        knowledge ? 'knowledge-confused' : '',
+        guest ? 'guest' : '',
+        k.confused && !knowledge ? 'confused' : '',
       ]
         .filter(Boolean)
         .join(' '),
     }
-  })
+  }
+  const keywords = keywordList.map((k) => keywordNode(k, false))
+  const guests = guestList.map((k) => keywordNode(k, true))
 
   const ids = new Set([...topics, ...keywords, ...guests].map((n) => n.data.id))
   const guestIds = new Set(guests.map((n) => n.data.id))
@@ -516,11 +524,20 @@ export function searchResultMeta(r: {
   kind: 'topic' | 'keyword'
   origin: 'extracted' | 'generated'
   confused?: boolean
+  /** 계약 반영 전 가정 (BE #170). generated이고 confused면 ◇ */
+  understanding?: 'understood' | 'confused' | null
   path: readonly GalaxyStep[]
 }): { kind: string; confused: string | null; path: string } {
-  const kind = r.kind === 'topic' ? '주제' : r.origin === 'generated' ? '키워드 ◆' : '키워드'
+  const knowledge = r.kind === 'keyword' && r.origin === 'generated'
+  const unclear = knowledge && r.understanding === 'confused'
+  const kind =
+    r.kind === 'topic' ? '주제' : unclear ? '키워드 ◇' : knowledge ? '키워드 ◆' : '키워드'
   const names = r.path.map((s) => (s.id === UNASSIGNED_TOPIC_ID ? UNASSIGNED_NAME : s.name))
-  return { kind, confused: r.confused ? CONFUSED_TEXT : null, path: ['전체', ...names].join(' › ') }
+  return {
+    kind,
+    confused: r.confused || unclear ? CONFUSED_TEXT : null,
+    path: ['전체', ...names].join(' › '),
+  }
 }
 
 /** 검색창에서 누른 키로 할 일 */

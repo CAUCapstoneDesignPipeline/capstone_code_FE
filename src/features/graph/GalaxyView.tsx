@@ -15,13 +15,17 @@ import {
   goTo,
   guestRelations,
   isRecommendedKeyword,
+  knowledgeChatRecommendation,
   levelKeyOf,
   levelSummary,
   refreshPathNames,
   searchTargetPath,
   up,
+  type GalaxyElements,
   type GalaxyPath,
 } from './galaxy'
+import { useChatSession } from '../recommend/useChatSession'
+import { GalaxyChatPopup } from './GalaxyChatPopup'
 import { GalaxyGuestPopup } from './GalaxyGuestPopup'
 import {
   guestTarget,
@@ -65,9 +69,22 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
     id === null ? root : qc.getQueryData<TopicGraph>(keys.topicGraph(id)),
   )
   const [selectedKeyword, setSelectedKeyword] = useState<string | null>(null)
+  /** ◇(이해 안 된 지식)를 누르면 그 추천의 챗봇을 그래프 위에 연다 (W3-03). 그래프 화면에는 추천 패널이 없다(W3-13) */
+  const chat = useChatSession()
+  /** 지금 단계의 요소 (검색으로 도착한 뒤처럼 비동기 처리 안에서 읽는다) */
+  const elementsRef = useRef<GalaxyElements | null>(null)
+  /** 키워드를 고르거나(null이면) 닫는다. ◇면 챗봇을 열고, 다른 것을 고르거나 닫으면 받던 답을 끊는다 */
+  function selectKeyword(id: string | null) {
+    setSelectedKeyword(id)
+    const el = elementsRef.current
+    const k = id && el ? [...el.keywords, ...el.guests].find((x) => x.id === id) : null
+    const recommendation = k ? knowledgeChatRecommendation(k) : null
+    if (recommendation) chat.open(recommendation.id)
+    else chat.stop()
+  }
   const setPath = (next: GalaxyPath) => {
     storePath(next)
-    setSelectedKeyword(null)
+    selectKeyword(null)
   }
   const canvasRef = useRef<GalaxyCanvasHandle>(null)
   /** 검색 결과로 가는 중 */
@@ -78,8 +95,15 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
   useEffect(() => {
     pathRef.current = path
   })
-  // 화면을 떠나면 가던 것을 그만둔다
-  useEffect(() => () => navigation.current?.abort(), [])
+  // 화면을 떠나면 가던 것을 그만두고, 받던 챗봇 답도 끊는다
+  const stopChat = chat.stop
+  useEffect(
+    () => () => {
+      navigation.current?.abort()
+      stopChat()
+    },
+    [stopChat],
+  )
 
   const topicId = currentTopicId(path)
   // 최상위는 GraphView가 받아 둔 것을 쓴다
@@ -89,10 +113,18 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
     () => (graph ? galaxyElements(graph, path, colorKeys) : null),
     [graph, path, colorKeys],
   )
+  useEffect(() => {
+    elementsRef.current = elements
+  })
   const levelKey = levelKeyOf(path)
   const keyword = elements?.keywords.find((k) => k.id === selectedKeyword) ?? null
   /** 누른 다른 주제 키워드 (손님 팝업, W3-23b) */
   const guest = elements?.guests.find((k) => k.id === selectedKeyword) ?? null
+  /** 누른 ◇의 추천 (있으면 문서·손님 팝업 대신 챗봇) */
+  const chatRecommendation = (() => {
+    const k = keyword ?? guest
+    return k ? knowledgeChatRecommendation(k) : null
+  })()
   const relations = useMemo(
     () => (graph && elements && guest ? guestRelations(graph, elements, guest.id) : []),
     [graph, elements, guest],
@@ -134,7 +166,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
     navigation.current?.abort()
     const controller = new AbortController()
     navigation.current = controller
-    setSelectedKeyword(null)
+    selectKeyword(null)
     setNavigating(true)
     try {
       const outcome = await runGalaxyRoute(
@@ -148,7 +180,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
             canvasRef.current?.whenDrawn(levelKeyOf(p), signal) ?? Promise.resolve(),
           focusKeyword: (id, signal) =>
             canvasRef.current?.focusKeyword(id, signal) ?? Promise.resolve(),
-          openKeyword: setSelectedKeyword,
+          openKeyword: selectKeyword,
           reducedMotion: prefersReducedMotion(),
         },
         controller.signal,
@@ -170,7 +202,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
 
   /** 빈 곳: 팝업이 열려 있으면 닫고, 아니면 한 단계 위로 */
   function tapBackground() {
-    if (selectedKeyword) setSelectedKeyword(null)
+    if (selectedKeyword) selectKeyword(null)
     else if (path.length > 0) setPath(up(path))
   }
 
@@ -178,11 +210,13 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
   useEffect(() => {
     if (!selectedKeyword) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedKeyword(null)
+      if (e.key !== 'Escape') return
+      setSelectedKeyword(null)
+      stopChat()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedKeyword])
+  }, [selectedKeyword, stopChat])
 
   const crumbs = (
     <>
@@ -246,7 +280,7 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
           selectedKeyword={keyword?.id ?? guest?.id ?? null}
           onEnterTopic={enterTopic}
           onUp={() => setPath(up(path))}
-          onTapKeyword={setSelectedKeyword}
+          onTapKeyword={selectKeyword}
           onTapBackground={tapBackground}
           locked={navigating}
         />
@@ -305,12 +339,22 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
           </button>
         </div>
 
-        {guest && (
+        {chatRecommendation && chat.conversation?.recommendationId === chatRecommendation.id && (
+          <GalaxyChatPopup
+            label={(keyword ?? guest)?.label ?? ''}
+            recommendation={chatRecommendation}
+            session={chat}
+            conversation={chat.conversation}
+            onClose={() => selectKeyword(null)}
+          />
+        )}
+
+        {guest && !chatRecommendation && (
           <GalaxyGuestPopup
             guest={guest}
             relations={relations}
             disabled={navigating}
-            onClose={() => setSelectedKeyword(null)}
+            onClose={() => selectKeyword(null)}
             onOpenEvidence={onOpenEvidence}
             onGoHome={(() => {
               const target = guestTarget(guest)
@@ -319,13 +363,13 @@ export function GalaxyView({ root, colorKeys, onOpenNote, onOpenEvidence }: Prop
           />
         )}
 
-        {keyword && (
+        {keyword && !chatRecommendation && (
           <section className={styles.docsPopup} aria-labelledby="galaxy-keyword-title">
             <header className={styles.docsHeader}>
               <h2 id="galaxy-keyword-title" className={styles.docsTitle}>
                 {keyword.label}
               </h2>
-              <Button variant="text-link" onClick={() => setSelectedKeyword(null)}>
+              <Button variant="text-link" onClick={() => selectKeyword(null)}>
                 닫기
               </Button>
             </header>

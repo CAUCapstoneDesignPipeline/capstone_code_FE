@@ -292,6 +292,36 @@ export function createRecommendationQueue(deps, options = {}) {
       return answered ? false : undefined
     },
 
+    /**
+     * 작업 없이 만든 추천 카드를 등록한다 (Galaxy 데모의 "이해 안 됨" 지식 노드, 12/01 결정 4).
+     * 등록하면 답(feedback)·챗봇·answeredKnowledge가 다른 카드와 같이 동작한다. 이미 받은 답은 action으로 둔다
+     * @param {any} card @param {string | null} [action]
+     */
+    register(card, action = null) {
+      cards.set(card.id, card)
+      revisions.set(card.id, card.revision)
+      freshness.set(card.id, card.freshness)
+      if (!feedback.has(card.id)) feedback.set(card.id, action)
+    },
+
+    /**
+     * "이해가 안 됨"·"이해함"으로 답한 추천 (그래프의 지식 노드, 계약 반영 전 가정 BE #170).
+     * "알고 있던 내용"·답 없음·근거 소실은 뺀다 (노드가 없어진다)
+     * @returns {{ card: any, understanding: 'confused' | 'understood' }[]}
+     */
+    answeredKnowledge() {
+      refreshEvidence()
+      /** @type {{ card: any, understanding: 'confused' | 'understood' }[]} */
+      const out = []
+      for (const [id, card] of cards) {
+        const action = feedback.get(id)
+        if (action !== 'confused' && action !== 'understood') continue
+        if (freshness.get(id) === 'evidence_lost') continue
+        out.push({ card, understanding: action })
+      }
+      return out
+    },
+
     /** 마지막으로 준 추천 카드 (챗봇이 카드 내용을 채울 때 쓴다) @param {string} recommendationId */
     find(recommendationId) {
       return cards.get(recommendationId)
