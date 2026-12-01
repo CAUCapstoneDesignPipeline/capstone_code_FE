@@ -29,6 +29,7 @@
     "cytoscape": "^3.34.4",
     "cytoscape-fcose": "^2.2.0",
     "katex": "^0.19.1",
+    "mermaid": "12.3.0",
     "pretendard": "^1.3.9",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

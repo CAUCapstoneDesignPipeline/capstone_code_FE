@@ -14,6 +14,8 @@ import { insertionAt } from '../../lib/insertedKnowledge'
 import { livePreview } from './livePreview'
 import styles from './MarkdownEditor.module.css'
 import { mathPreview, mathSyntax } from './mathPreview'
+import { mermaidPreview } from './mermaidPreview'
+import { openNoteHandler } from './noteLinks'
 import { pasteMarkdown } from './pasteMarkdown'
 import {
   blockBefore,
@@ -54,6 +56,8 @@ interface Props {
   onRecommendationDrop?: (recommendationId: string, pos: number) => void
   /** 끌고 있는 추천 카드를 이 편집기에 놓을 수 있는지. 없으면 놓을 수 없다 */
   acceptsRecommendationDrop?: () => boolean
+  /** 노트 링크(`capsnote:note/<id>`)를 ⌘/Ctrl+클릭했을 때. 없으면 노트 링크는 열리지 않는다 */
+  onOpenNote?: (noteId: string) => void
   placeholder: string
   ariaLabel: string
   autoFocus?: boolean
@@ -67,10 +71,12 @@ export function MarkdownEditor(props: Props) {
   const onChangeRef = useRef(props.onChange)
   const onDropRef = useRef(props.onRecommendationDrop)
   const acceptsDropRef = useRef(props.acceptsRecommendationDrop)
+  const openNoteRef = useRef(props.onOpenNote)
   useLayoutEffect(() => {
     onChangeRef.current = props.onChange
     onDropRef.current = props.onRecommendationDrop
     acceptsDropRef.current = props.acceptsRecommendationDrop
+    openNoteRef.current = props.onOpenNote
   })
 
   useImperativeHandle(props.ref, () => ({
@@ -151,6 +157,8 @@ export function MarkdownEditor(props: Props) {
           livePreview,
           tablePreview,
           mathPreview,
+          mermaidPreview,
+          openNoteHandler.of((noteId) => openNoteRef.current?.(noteId)),
           pasteMarkdown,
           evidenceHighlight,
           recommendDrop({

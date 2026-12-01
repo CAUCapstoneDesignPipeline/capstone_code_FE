@@ -46,12 +46,21 @@ interface Props {
   registerLeaveGuard?: (guard: LeaveGuard | null) => void
   /** 이 화면에서 노트를 삭제했을 때 */
   onDeleted: () => void
+  /** 본문의 노트 링크를 ⌘/Ctrl+클릭했을 때 그 노트를 연다 */
+  onOpenNote?: (noteId: string) => void
   /** 가장 최근 분석 작업. 불러오기 전이거나 분석한 적이 없으면 표시하지 않는다. */
   analysis?: AnalysisJob | null
   ref?: Ref<NoteEditorHandle>
 }
 
-export function NoteEditor({ note, registerLeaveGuard, onDeleted, analysis, ref }: Props) {
+export function NoteEditor({
+  note,
+  registerLeaveGuard,
+  onDeleted,
+  onOpenNote,
+  analysis,
+  ref,
+}: Props) {
   const applySavedNote = useApplySavedNote()
   // 입력은 추천 트리거다 (11/04). 입력이 멈추거나 오래 이어지면 저장된 내용으로 요청한다.
   const recommendTrigger = useRecommendTrigger()
@@ -295,6 +304,7 @@ export function NoteEditor({ note, registerLeaveGuard, onDeleted, analysis, ref 
             }
             onRecommendationDrop={(id, pos) => bridge?.drop(id, pos)}
             acceptsRecommendationDrop={() => bridge?.acceptsDrop(note.id) ?? false}
+            onOpenNote={onOpenNote}
             placeholder="내용을 입력하세요"
             ariaLabel="본문"
             autoFocus={!isNew}

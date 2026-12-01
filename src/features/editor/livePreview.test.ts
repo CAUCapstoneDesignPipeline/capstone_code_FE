@@ -6,6 +6,7 @@ import {
   buildDecorations,
   deleteEmptyHeadingLine,
   linkAt,
+  linkHref,
   safeUrl,
 } from './livePreview'
 
@@ -391,5 +392,59 @@ describe('노트에 넣은 추천 지식 (Issue #43, W3-22c)', () => {
   it('이스케이프한 기호는 \\를 숨기고 글자로 보인다', () => {
     const { hidden } = decorate('> A · \\*\\*굵게 아님\\*\\*\n\n끝', 3)
     expect(hidden.filter((h) => h === '\\')).toHaveLength(4)
+  })
+})
+
+describe('callout', () => {
+  const NOTE = '> [!NOTE] 정규 언어\n> 유한 오토마타로 인식한다.\n\n본문'
+
+  it('커서가 밖이면 줄마다 종류 상자를 입히고 [!NOTE]를 아이콘·이름으로 바꾼다', () => {
+    const d = decorate(NOTE, 4)
+    expect(d.lines[1]).toBe('cm-lp-callout cm-lp-callout-note cm-lp-callout-title')
+    expect(d.lines[2]).toBe('cm-lp-callout cm-lp-callout-note cm-lp-callout-bottom')
+    // `> `는 인용 기호로 숨기고, `[!NOTE] `는 위젯으로 바꾼다 (링크로 그리지 않는다)
+    expect(d.hidden).toEqual(['> ', '> '])
+    expect(d.bullets).toEqual([2])
+    expect(d.marks.find(([cls]) => cls.startsWith('cm-lp-link'))).toBeUndefined()
+  })
+
+  it('커서가 첫 줄에 오면 [!NOTE] 원문을 드러낸다', () => {
+    const d = decorate(NOTE, 1)
+    expect(d.bullets).toEqual([])
+    expect(d.marks).toContainEqual(['cm-lp-callout-marker', '[!NOTE]'])
+  })
+
+  it('TIP·WARNING은 대소문자와 관계없이 종류 색, 다른 종류는 그냥 인용', () => {
+    expect(decorate('> [!tip]\n> 팁\n\n끝', 4).lines[1]).toContain('cm-lp-callout-tip')
+    expect(decorate('> [!WARNING]\n> 주의\n\n끝', 4).lines[2]).toContain('cm-lp-callout-warning')
+    expect(decorate('> [!IMPORTANT]\n> 중요\n\n끝', 4).lines[1]).toBe('cm-lp-quote')
+  })
+})
+
+describe('노트 링크', () => {
+  const ID = '0b6f6a1e-3c1d-4a5e-9f2b-7c8d9e0f1a2b'
+
+  it('capsnote:note/<id>는 노트 링크로 그리고 주소 대신 여는 법을 보인다', () => {
+    const d = decorate(`- [03 Regular Expression](capsnote:note/${ID})\n끝`, 2)
+    expect(d.marks).toContainEqual([
+      'cm-lp-link cm-lp-note-link',
+      `[03 Regular Expression](capsnote:note/${ID})`,
+    ])
+  })
+
+  it('linkHref: 노트 링크는 그대로, 형식이 틀린 capsnote 주소는 막는다', () => {
+    expect(linkHref(`capsnote:note/${ID.toUpperCase()}`)).toBe(`capsnote:note/${ID}`)
+    expect(linkHref('capsnote:note/abc')).toBeNull()
+    expect(linkHref('capsnote:topic/' + ID)).toBeNull()
+    expect(linkHref('javascript:alert(1)')).toBeNull()
+    expect(linkHref('https://a.com')).toBe('https://a.com/')
+  })
+
+  it('linkAt은 노트 링크 주소를 돌려준다', () => {
+    const state = EditorState.create({
+      doc: `목차: [강의](capsnote:note/${ID})`,
+      extensions: [markdown({ base: markdownLanguage })],
+    })
+    expect(linkAt(state, 6)).toBe(`capsnote:note/${ID}`)
   })
 })

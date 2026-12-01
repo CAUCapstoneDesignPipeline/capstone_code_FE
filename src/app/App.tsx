@@ -201,6 +201,7 @@ export function App() {
               onCreateNote={() => createNoteIn(null)}
               onCreateTopic={() => setAddingTopic(true)}
               onNoteGone={clearSelection}
+              onOpenNote={selectNote}
             />
           )}
         </main>
