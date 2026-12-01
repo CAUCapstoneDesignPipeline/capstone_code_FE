@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo]
+// 실행: npm run mock [-- --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -19,6 +19,10 @@
 //   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   주제 계층은 저장소(사이드바)를 따르고, 키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
 //   (경로가 없는 서버. 앱은 페이지 그래프로 돌아간다). Galaxy 검색(GET /graph/search?q=, 계약 GraphSearch · BE #144)도 이 옵션일 때만 있다.
+//   --graph-v2-demo [default|empty|one|single|many]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
+//   (GET /features, GET /developer/features, PUT /developer/features/graph_v2)를 준다. 시작할 때 데모 주제·노트를 만든다.
+//   플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있어 /graph/bridges가 404 NOT_FOUND다. PUT으로 켜면 200이다.
+//   변형은 fakeBridges.mjs 맨 위 주석에 있다 (연결 0개·1개, 주제 1개, 주제 12개). 이 옵션이 없으면 /features는 graphV2Enabled: false다.
 //   --ai-off: 지금 BE(AI-off)처럼 GET /capabilities가 모두 false, 분석 요청은 503 AI_UNAVAILABLE, 그래프·추천 경로는 404.
 
 import { randomUUID } from 'node:crypto'
@@ -27,6 +31,7 @@ import { pathToFileURL } from 'node:url'
 import { createAnalysisQueue, createConceptRegistry } from './fakeAnalysis.mjs'
 import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat.mjs'
 import { createDeveloperDemo } from './fakeDeveloper.mjs'
+import { GRAPH_V2_VARIANTS, seedBridgesDemo } from './fakeBridges.mjs'
 import { seedGalaxyDemo } from './fakeGalaxy.mjs'
 import { createRecommendationQueue } from './fakeRecommend.mjs'
 
@@ -725,9 +730,21 @@ function consentRoute(auth, req, parts, body) {
  * @param {string[]} parts @param {URLSearchParams} params @param {unknown} body @param {boolean} aiOff
  * @param {ReturnType<typeof seedGalaxyDemo> | null} [galaxy] --galaxy-demo일 때만 있다
  * @param {ReturnType<typeof createDeveloperDemo> | null} [developer] 개발자 조회 합성 데이터
+ * @param {ReturnType<typeof seedBridgesDemo> | null} [bridges] --graph-v2-demo일 때만 있다
  * @returns {Reply}
  */
-function route(store, auth, req, parts, params, body, aiOff, galaxy = null, developer = null) {
+function route(
+  store,
+  auth,
+  req,
+  parts,
+  params,
+  body,
+  aiOff,
+  galaxy = null,
+  developer = null,
+  bridges = null,
+) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
   const [resource, id, sub, ...rest] = parts
@@ -756,7 +773,25 @@ function route(store, auth, req, parts, params, body, aiOff, galaxy = null, deve
   }
 
   // 그 밖의 경로는 모두 로그인이 필요하다.
-  auth.requireUser(req.headers.authorization)
+  const user = auth.requireUser(req.headers.authorization)
+
+  // 기능 플래그 (계약 GET /features). --graph-v2-demo가 아니면 v2는 꺼져 있다
+  if (resource === 'features' && !id && method === 'GET')
+    return { status: 200, body: bridges ? bridges.features() : { graphV2Enabled: false } }
+
+  // 개발자 기능 플래그 (계약 GET /developer/features, PUT /developer/features/{key}). --graph-v2-demo일 때만 있고,
+  // 그때는 --developer-demo 없이도 개발 사용자를 개발자로 본다 (플래그를 켜 보려고 다른 옵션을 함께 줄 필요가 없게)
+  if (resource === 'developer' && id === 'features' && bridges) {
+    if (!sub && method === 'GET') return { status: 200, body: bridges.developerFeatures() }
+    if (sub && method === 'PUT') {
+      const result = bridges.setDeveloperFeature(sub, body, user)
+      if (result === null) throw new HttpError(404, 'NOT_FOUND', '없는 기능 플래그입니다.')
+      if (result === 'invalid')
+        throw invalid('enabled', 'invalid', 'enabled는 true 또는 false입니다.')
+      return { status: 200, body: result }
+    }
+    throw notFound()
+  }
 
   if (resource === 'developer') {
     if (!developer) throw new HttpError(403, 'FORBIDDEN', '개발자 계정만 사용할 수 있습니다.')
@@ -825,6 +860,12 @@ function route(store, auth, req, parts, params, body, aiOff, galaxy = null, deve
     if (!level) throw new HttpError(404, 'NOT_FOUND', '삭제된 주제입니다.')
     return { status: 200, body: level }
   }
+  // 전체 그래프 v2 (계약 GET /graph/bridges). --graph-v2-demo가 아니거나 플래그 graph_v2가 꺼져 있으면 404
+  if (resource === 'graph' && id === 'bridges' && !sub && method === 'GET') {
+    const graph = bridges?.bridges()
+    if (!graph) throw notFound()
+    return { status: 200, body: graph }
+  }
   // Galaxy 검색 (계약 GET /graph/search, BE #144). --galaxy-demo가 아니면 404
   if (resource === 'graph' && id === 'search' && !sub && method === 'GET') {
     if (!galaxy) throw notFound()
@@ -878,13 +919,15 @@ async function readBody(req) {
 }
 
 /**
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty' }} [options]
+ * graphV2: --graph-v2-demo의 변형 (fakeBridges.mjs). 없으면 전체 그래프 v2와 기능 플래그 API가 없다
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant }} [options]
  */
 export function createMockServer({
   delayMs = 0,
   log = false,
   analysis,
   developer: developerMode,
+  graphV2,
 } = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
@@ -893,6 +936,8 @@ export function createMockServer({
   const developer = developerMode ? createDeveloperDemo(developerMode === 'empty') : null
   // Galaxy 데모: 주제·노트를 저장소에 넣고, 주제 계층은 저장소에서, 키워드는 고정 데이터로 답한다 (fakeGalaxy.mjs)
   const galaxy = analysis?.galaxyDemo ? seedGalaxyDemo(store) : null
+  // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고(Galaxy 데모와 이름이 같으면 그것을 쓴다), 연결은 요청마다 저장소에서 만든다
+  const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now) : null
 
   return createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin ?? '*')
@@ -909,7 +954,8 @@ export function createMockServer({
     // 실제 BE 주소(/api)와 Prism 주소(/) 모두 받는다.
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
     if (parts[0] === 'api') parts.shift()
-    if (parts[0] === 'developer') res.setHeader('Cache-Control', 'no-store')
+    if (parts[0] === 'developer' || (parts[0] === 'graph' && parts[1] === 'bridges'))
+      res.setHeader('Cache-Control', 'no-store')
 
     /** @type {Reply} */
     let reply
@@ -925,6 +971,7 @@ export function createMockServer({
         analysis?.off === true,
         galaxy,
         developer,
+        bridges,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -991,10 +1038,26 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     failFeedback: argv.includes('--fail-feedback'),
     failNoteSave: argv.includes('--fail-note-save'),
   }
+  const graphV2At = argv.indexOf('--graph-v2-demo')
+  const graphV2Value = graphV2At >= 0 ? argv[graphV2At + 1] : undefined
+  /** @type {import('./fakeBridges.mjs').GraphV2Variant | undefined} */
+  let graphV2
+  if (graphV2At >= 0) {
+    if (!graphV2Value || graphV2Value.startsWith('--')) graphV2 = 'default'
+    else if (/** @type {readonly string[]} */ (GRAPH_V2_VARIANTS).includes(graphV2Value))
+      graphV2 = /** @type {import('./fakeBridges.mjs').GraphV2Variant} */ (graphV2Value)
+    else {
+      console.error(
+        `--graph-v2-demo의 값은 ${GRAPH_V2_VARIANTS.join(', ')} 중 하나입니다: ${graphV2Value}`,
+      )
+      process.exit(1)
+    }
+  }
   createMockServer({
     delayMs,
     log: true,
     analysis,
+    graphV2,
     developer: argv.includes('--developer-empty')
       ? 'empty'
       : argv.includes('--developer-demo')
@@ -1004,6 +1067,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.log(`가짜 서버: http://localhost:${port}${delayMs ? ` (응답 지연 ${delayMs}ms)` : ''}`)
     if (analysis.fail) console.log('분석은 모두 실패한다 (--fail-analysis).')
     if (analysis.off) console.log('AI-off: 지금 BE처럼 분석·그래프를 쓸 수 없다 (--ai-off).')
+    if (graphV2)
+      console.log(
+        `전체 그래프 v2 데모 (${graphV2}). 플래그 graph_v2는 꺼져 있다: PUT /developer/features/graph_v2 {"enabled":true}로 켠다.`,
+      )
     console.log('데이터는 메모리에만 있다. 끄면 사라진다.')
   })
 }
