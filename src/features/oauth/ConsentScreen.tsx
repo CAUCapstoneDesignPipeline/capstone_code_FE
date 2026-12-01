@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '../../components/Button'
 import { Icon } from '../../components/Icon'
-import { decideConsent, getConsentRequest, MCP_SCOPE_WRITE } from '../../api'
+import { decideConsent, getConsentRequest, isApiError, MCP_SCOPE_WRITE } from '../../api'
 import { useAuth } from '../auth/authContext'
 import loginStyles from '../auth/Login.module.css'
 import styles from './Consent.module.css'
@@ -33,11 +33,14 @@ export function ConsentScreen({ requestId }: Props) {
     onSuccess: ({ redirectUrl }) => window.location.assign(redirectUrl),
   })
 
+  const closed = isApiError(consent.error, 'NOT_FOUND') || isApiError(decide.error, 'NOT_FOUND')
   const failure =
     requestId === null
       ? '연결 요청 주소가 올바르지 않습니다. Claude에서 다시 연결하세요.'
-      : (consent.error?.message ?? decide.error?.message ?? null)
-  const data = consent.data
+      : closed
+        ? '연결 요청이 만료되었거나 이미 처리되었습니다. Claude에서 다시 연결하세요.'
+        : (consent.error?.message ?? decide.error?.message ?? null)
+  const data = closed ? undefined : consent.data
   const writeRequested = data?.scopes.includes(MCP_SCOPE_WRITE) ?? false
   const busy = decide.isPending || decide.isSuccess
 

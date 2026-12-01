@@ -1,6 +1,6 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { sendRecommendationFeedback, type Note } from '../api'
+import { ApiError, sendRecommendationFeedback, type Note } from '../api'
 import {
   afterNoteDeleted,
   afterNoteMoved,
@@ -78,6 +78,54 @@ describe('Galaxy를 다시 받는 때 (PR #46)', () => {
     expect(refreshed()).toEqual([true, true])
   })
 
+  it.each(['confused', 'known', 'understood'] as const)(
+    '%s 성공 뒤 Galaxy와 검색의 상태를 다시 받는다',
+    async (action) => {
+      qc.setQueryData(keys.graphSearch('키워드'), { results: [] })
+      await submitRecommendationAnswer(qc, 'r1', action)
+      expect(refreshed()).toEqual([true, true])
+      expect(qc.getQueryState(keys.graphSearch('키워드'))?.isInvalidated).toBe(true)
+    },
+  )
+
+  it.each([
+    ['Galaxy', keys.topicGraph(null)],
+    ['검색', keys.graphSearch('키워드')],
+  ])(
+    '%s의 답 전송 전 첫 조회가 늦게 끝나도 성공 후 상태를 덮지 않는다',
+    async (_name, queryKey) => {
+      qc.removeQueries({ queryKey })
+      const resolve: ((data: { confused: boolean }) => void)[] = []
+      const observer = new QueryObserver(qc, {
+        queryKey,
+        queryFn: () => new Promise<{ confused: boolean }>((done) => resolve.push(done)),
+        staleTime: Infinity,
+      })
+      const unsubscribe = observer.subscribe(() => {})
+      try {
+        expect(resolve).toHaveLength(1)
+        await submitRecommendationAnswer(qc, 'r1', 'confused')
+        expect(resolve).toHaveLength(2)
+        resolve[1]({ confused: true })
+        await vi.waitFor(() => expect(qc.getQueryData(queryKey)).toEqual({ confused: true }))
+        resolve[0]({ confused: false })
+        await Promise.resolve()
+        expect(qc.getQueryData(queryKey)).toEqual({ confused: true })
+      } finally {
+        unsubscribe()
+        qc.clear()
+      }
+    },
+  )
+
+  it('답 전송 실패 시에는 Galaxy와 검색의 서버 상태를 유지한다', async () => {
+    qc.setQueryData(keys.graphSearch('키워드'), { results: [] })
+    vi.mocked(sendRecommendationFeedback).mockRejectedValue(new ApiError('INTERNAL', '실패', 500))
+    await expect(submitRecommendationAnswer(qc, 'r1', 'confused')).rejects.toThrow()
+    expect(refreshed()).toEqual([false, false])
+    expect(qc.getQueryState(keys.graphSearch('키워드'))?.isInvalidated).toBe(false)
+  })
+
   it('노트 본문 저장으로는 다시 받지 않는다 (페이지 그래프는 다시 받는다)', () => {
     qc.setQueryData(keys.graph, { nodes: [], edges: [] })
     afterNoteSaved(qc, { ...note, body: '바뀐 본문', version: 3 })
@@ -90,6 +138,8 @@ describe('Galaxy를 다시 받는 때 (PR #46)', () => {
     expect(Object.keys(GALAXY_REFRESH_REASONS)).toEqual([
       'recommendationCompleted',
       'understood',
+      'confused',
+      'known',
       'topicCreated',
       'topicRenamed',
       'topicDeleted',
@@ -113,7 +163,7 @@ describe('Galaxy 무효화는 queries.ts의 refreshGalaxy 한 곳에서만', () 
   it('keys.galaxy를 무효화하는 코드는 refreshGalaxy 하나뿐이다', () => {
     expect(sources.length).toBeGreaterThan(20)
     const hits = sources.flatMap(([file, text]) => {
-      const count = (text.match(/queryKey:\s*keys\.galaxy\b/g) ?? []).length
+      const count = (text.match(/invalidateQueries\(\{\s*queryKey:\s*keys\.galaxy\b/g) ?? []).length
       return count > 0 ? [[file, count] as const] : []
     })
     expect(hits).toEqual([['./queries.ts', 1]])

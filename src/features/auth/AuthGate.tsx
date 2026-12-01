@@ -110,7 +110,14 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
   )
 
   if (state.kind === 'loading') return null
-  if (state.kind === 'signedOut') return <LoginScreen error={state.error} returnTo={returnTo} />
+  if (state.kind === 'signedOut')
+    return (
+      <LoginScreen
+        error={state.error}
+        returnTo={safeReturnTo(returnTo ?? window.location.pathname + window.location.search)}
+      />
+    )
+
   return (
     <AuthContext.Provider value={value}>
       {children}

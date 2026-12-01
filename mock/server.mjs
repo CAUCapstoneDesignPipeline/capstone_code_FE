@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo]
+// 실행: npm run mock [-- --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -26,6 +26,7 @@ import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { createAnalysisQueue, createConceptRegistry } from './fakeAnalysis.mjs'
 import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat.mjs'
+import { createDeveloperDemo } from './fakeDeveloper.mjs'
 import { seedGalaxyDemo } from './fakeGalaxy.mjs'
 import { createRecommendationQueue } from './fakeRecommend.mjs'
 
@@ -185,6 +186,9 @@ export function createStore(analysisOptions) {
   const topicView = (t) => ({ ...t, noteCount: notesIn(t.id).length })
 
   return {
+    /** Galaxy 데모의 피드백 표시. @param {string} label */
+    isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
+
     listTopics() {
       const list = [...topics.values()].sort(
         (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko'),
@@ -343,6 +347,7 @@ export function createStore(analysisOptions) {
       assertTitleFree(note.topicId, title, id)
       Object.assign(note, { title, body: text, version: note.version + 1, updatedAt: now() })
       analysis.inputChanged(note)
+      recommendations.refreshEvidence()
       return { ...note }
     },
 
@@ -350,6 +355,7 @@ export function createStore(analysisOptions) {
     deleteNote(id) {
       noteOr404(id)
       notes.delete(id)
+      recommendations.refreshEvidence()
       analysis.forget(id)
     },
 
@@ -621,9 +627,10 @@ function consentRoute(auth, req, parts, body) {
  * @param {Store} store @param {Auth} auth @param {import('node:http').IncomingMessage} req
  * @param {string[]} parts @param {URLSearchParams} params @param {unknown} body @param {boolean} aiOff
  * @param {ReturnType<typeof seedGalaxyDemo> | null} [galaxy] --galaxy-demo일 때만 있다
+ * @param {ReturnType<typeof createDeveloperDemo> | null} [developer] 개발자 조회 합성 데이터
  * @returns {Reply}
  */
-function route(store, auth, req, parts, params, body, aiOff, galaxy = null) {
+function route(store, auth, req, parts, params, body, aiOff, galaxy = null, developer = null) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
   const [resource, id, sub, ...rest] = parts
@@ -653,6 +660,27 @@ function route(store, auth, req, parts, params, body, aiOff, galaxy = null) {
 
   // 그 밖의 경로는 모두 로그인이 필요하다.
   auth.requireUser(req.headers.authorization)
+
+  if (resource === 'developer') {
+    if (!developer) throw new HttpError(403, 'FORBIDDEN', '개발자 계정만 사용할 수 있습니다.')
+    if (id === 'analysis-jobs' && method === 'GET') {
+      if (!sub) {
+        const result = developer.list(params)
+        if ('field' in result)
+          throw invalid(
+            /** @type {string} */ (result.field),
+            'invalid',
+            '요청 값이 올바르지 않습니다.',
+          )
+        return { status: 200, body: result }
+      }
+      if (!UUID_RE.test(sub)) throw invalid('jobId', 'invalid', '작업 id가 올바르지 않습니다.')
+      const job = developer.get(sub)
+      if (!job) throw new HttpError(404, 'NOT_FOUND', '분석 작업을 찾을 수 없습니다.')
+      return { status: 200, body: job }
+    }
+    throw notFound()
+  }
 
   if (aiOff) {
     // 지금 BE(AI-off)처럼: 분석 요청은 503, 그래프 경로는 없다(404). 노트가 없으면 먼저 404.
@@ -745,13 +773,19 @@ async function readBody(req) {
 }
 
 /**
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions }} [options]
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty' }} [options]
  */
-export function createMockServer({ delayMs = 0, log = false, analysis } = {}) {
+export function createMockServer({
+  delayMs = 0,
+  log = false,
+  analysis,
+  developer: developerMode,
+} = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
   const store = createStore(analysis)
   const auth = createAuth()
+  const developer = developerMode ? createDeveloperDemo(developerMode === 'empty') : null
   // Galaxy 데모: 최상위 주제·노트를 저장소에 넣고, 하위 주제·키워드는 고정 데이터로 답한다 (fakeGalaxy.mjs)
   const galaxy = analysis?.galaxyDemo ? seedGalaxyDemo(store) : null
 
@@ -770,12 +804,23 @@ export function createMockServer({ delayMs = 0, log = false, analysis } = {}) {
     // 실제 BE 주소(/api)와 Prism 주소(/) 모두 받는다.
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
     if (parts[0] === 'api') parts.shift()
+    if (parts[0] === 'developer') res.setHeader('Cache-Control', 'no-store')
 
     /** @type {Reply} */
     let reply
     try {
       const body = await readBody(req)
-      reply = route(store, auth, req, parts, url.searchParams, body, analysis?.off === true, galaxy)
+      reply = route(
+        store,
+        auth,
+        req,
+        parts,
+        url.searchParams,
+        body,
+        analysis?.off === true,
+        galaxy,
+        developer,
+      )
     } catch (e) {
       if (e instanceof HttpError) {
         reply = {
@@ -841,7 +886,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     failFeedback: argv.includes('--fail-feedback'),
     failNoteSave: argv.includes('--fail-note-save'),
   }
-  createMockServer({ delayMs, log: true, analysis }).listen(port, '127.0.0.1', () => {
+  createMockServer({
+    delayMs,
+    log: true,
+    analysis,
+    developer: argv.includes('--developer-empty')
+      ? 'empty'
+      : argv.includes('--developer-demo')
+        ? 'demo'
+        : undefined,
+  }).listen(port, '127.0.0.1', () => {
     console.log(`가짜 서버: http://localhost:${port}${delayMs ? ` (응답 지연 ${delayMs}ms)` : ''}`)
     if (analysis.fail) console.log('분석은 모두 실패한다 (--fail-analysis).')
     if (analysis.off) console.log('AI-off: 지금 BE처럼 분석·그래프를 쓸 수 없다 (--ai-off).')

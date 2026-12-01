@@ -7,8 +7,8 @@
 // 같은 id 카드는 결론을 조금 바꾸고, 역할이 '그대로'인 카드 하나는 빼고, 새 id 카드 3개를 더하고, 순서를 섞는다.
 // 또 근거가 바뀐 카드 처리(11/04 회의)를 확인할 수 있게, 같은 id 카드에 회차마다 돌아가며 역할을 준다
 // (statusRole): stale · evidence_lost · 새 revision(current) · 그대로(current).
-// 이번 회차에 stale이던 카드는 다음 회차에 새 revision으로 돌아온다. evidence_lost였던 카드는 다음 회차에
-// 같은 revision의 current로 오므로 FE에서는 막힌 채로 남는다. freshness·revision·outcome은 docs PR #22를 따른다.
+// 이번 회차에 stale이던 카드는 다음 회차에 새 revision으로 돌아온다. evidence_lost였던 카드는 다음 회차에도
+// 같은 revision이면 evidence_lost를 유지한다. freshness·revision·outcome은 docs PR #22를 따른다.
 // 외부 지식은 지금 AI가 만들지 않아 기본은 null이다 (AI #19). external 옵션을 켜면 예시 외부 지식을 준다.
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -190,7 +190,23 @@ export function createRecommendationQueue(deps, options = {}) {
   /** @type {Map<string, any>} 추천 id → 마지막으로 준 카드 */
   const cards = new Map()
 
+  // 소실된 근거는 같은 revision에서 본문을 되돌려도 되살리지 않는다.
+  function refreshEvidence() {
+    for (const [id, card] of cards) {
+      const intact = [card.evidenceA, card.evidenceB].every((e) => {
+        const note = deps.getNote(e.noteId)
+        return note && note.body.includes(e.quote)
+      })
+      if (!intact) {
+        card.freshness = 'evidence_lost'
+        freshness.set(id, 'evidence_lost')
+      }
+    }
+  }
+
   return {
+    refreshEvidence,
+
     /** @param {NoteLike} note */
     request(note) {
       const running = active.get(note.id)
@@ -218,6 +234,8 @@ export function createRecommendationQueue(deps, options = {}) {
         for (const r of recommendations) {
           // 같은 id로 다시 온 추천은 이미 받은 답을 지우지 않는다
           if (!feedback.has(r.id)) feedback.set(r.id, null)
+          if (freshness.get(r.id) === 'evidence_lost' && cards.get(r.id)?.revision === r.revision)
+            r.freshness = 'evidence_lost'
           freshness.set(r.id, r.freshness)
           cards.set(r.id, r)
         }
@@ -240,7 +258,7 @@ export function createRecommendationQueue(deps, options = {}) {
      * 추천 카드의 답 (docs PR #22). 없는 추천이면 'missing'.
      * 마지막으로 준 freshness가 current가 아니면(stale·evidence_lost) 어떤 답이든 'stale'(409 RECOMMENDATION_STALE).
      * 같은 답 재전송·confused 뒤 최종 답은 'ok'(204). 최종 답(understood·known) 뒤 다른 답은 'conflict'(409 REVIEW_CONFLICT).
-     * 그래프 반영·거절 기록은 흉내 내지 않는다.
+     * Galaxy 데모는 이 최신 답을 읽어 이해 안 됨 표시를 계산한다 (#49).
      * @param {string} recommendationId @param {string} action
      * @returns {'ok' | 'missing' | 'stale' | 'conflict'}
      */
@@ -251,6 +269,27 @@ export function createRecommendationQueue(deps, options = {}) {
       if (before && FINAL.has(before) && before !== action) return 'conflict'
       feedback.set(recommendationId, action)
       return 'ok'
+    },
+
+    /**
+     * 유효한 confused 추천이 하나라도 남아 있는지. 답이 없으면 undefined로 고정 데모 예시를 유지한다.
+     * @param {string} label
+     * @returns {boolean | undefined}
+     */
+    isKeywordConfused(label) {
+      refreshEvidence()
+      const key = keyOf(label)
+      let answered = false
+      for (const [id, card] of cards) {
+        if (!card.relatedKeywords.some((/** @type {string} */ word) => keyOf(word) === key))
+          continue
+        const action = feedback.get(id)
+        if (!action) continue
+        answered = true
+        if (action !== 'confused' || freshness.get(id) === 'evidence_lost') continue
+        return true
+      }
+      return answered ? false : undefined
     },
 
     /** 마지막으로 준 추천 카드 (챗봇이 카드 내용을 채울 때 쓴다) @param {string} recommendationId */

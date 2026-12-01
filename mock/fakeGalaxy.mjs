@@ -220,6 +220,7 @@ const EDGES = [
  * @param {{
  *   createTopic: (input: unknown) => { id: string },
  *   createNote: (input: unknown) => { id: string, title: string },
+ *   isKeywordConfused: (label: string) => boolean | undefined,
  * }} store
  */
 export function seedGalaxyDemo(store) {
@@ -254,6 +255,10 @@ export function seedGalaxyDemo(store) {
   /** @param {DemoTopic} t @returns {string[]} 그 주제와 모든 하위 주제의 키워드 */
   const allKeywords = (t) => [...t.keywords, ...t.children.flatMap(allKeywords)]
 
+  /** 기존 고정 예시와 실제 mock 추천 피드백을 함께 표시한다. @param {string} key */
+  const isConfused = (key) =>
+    store.isKeywordConfused(KEYWORDS[key].label) ?? KEYWORDS[key].confused === true
+
   /** @param {DemoTopic} t */
   const topicView = (t) => {
     const keys = allKeywords(t)
@@ -264,7 +269,7 @@ export function seedGalaxyDemo(store) {
       hasChildren: t.children.length > 0,
       childTopicCount: t.children.length,
       hasRecommended: keys.some((k) => KEYWORDS[k].origin === 'generated'),
-      hasConfused: keys.some((k) => KEYWORDS[k].confused === true),
+      hasConfused: keys.some(isConfused),
     }
   }
 
@@ -277,7 +282,7 @@ export function seedGalaxyDemo(store) {
       conceptCount: k.concepts,
       origin: k.origin ?? 'extracted',
       topicId,
-      confused: k.confused === true,
+      confused: isConfused(key),
       documents: k.notes.map((n) => {
         const note = /** @type {{ id: string, title: string }} */ (notes.get(n))
         return { noteId: note.id, title: note.title }
@@ -322,7 +327,7 @@ export function seedGalaxyDemo(store) {
         : {
             keywordCount: UNASSIGNED_KEYWORDS.length,
             hasRecommended: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].origin === 'generated'),
-            hasConfused: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].confused === true),
+            hasConfused: UNASSIGNED_KEYWORDS.some(isConfused),
           },
     }
   }
@@ -379,7 +384,7 @@ export function seedGalaxyDemo(store) {
         id: ids.get(k.key),
         name: KEYWORDS[k.key].label,
         origin: KEYWORDS[k.key].origin ?? 'extracted',
-        confused: KEYWORDS[k.key].confused === true,
+        confused: isConfused(k.key),
         path: k.parents,
       }))
       .sort(byMatch)

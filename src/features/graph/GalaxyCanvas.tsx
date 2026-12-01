@@ -119,6 +119,7 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         'text-valign': 'bottom',
         'text-halign': 'center',
         'text-margin-y': 4,
+        'text-wrap': 'wrap',
       },
     },
     ...COLOR_KEYS.map((key) => {
@@ -138,6 +139,11 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         'border-color': ink,
         color: recommended,
       },
+    },
+    // 이해 안 됨: ◆·주제 색·추천 점을 유지하고 점선 테두리와 라벨 문구로 구분한다 (#49)
+    {
+      selector: 'node.confused',
+      style: { 'border-width': 2, 'border-style': 'dashed', 'border-color': ink },
     },
     {
       selector: 'edge',

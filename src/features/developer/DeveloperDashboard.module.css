@@ -1,0 +1,361 @@
+/* Figma WD-01~03. 기존 앱 토큰을 재사용하고 status 색은 Figma의 확정 값만 추가한다. */
+.screen {
+  --color-status-success: #2e7d4f;
+  --color-status-danger: #c2372b;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 0;
+  background: var(--color-canvas);
+}
+:global([data-theme='dark']) .screen {
+  --color-status-success: #6fcf97;
+  --color-status-danger: #f0796c;
+  --color-canvas: #1a1915;
+  --color-surface-card: #22211c;
+  --color-surface-muted: #2e2d27;
+  --color-surface-selected: #34332d;
+}
+.topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--layout-topbar-height);
+  gap: var(--space-16);
+  padding: var(--space-8) var(--space-24);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-card);
+}
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.title h1 {
+  margin: 0;
+  font: var(--text-ui-title-sm);
+  white-space: nowrap;
+}
+.title > span:last-child {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-24);
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-16);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  min-width: 0;
+}
+.stats .card {
+  gap: var(--space-4);
+}
+.card strong {
+  font: var(--text-ui-title-sm);
+}
+.card p {
+  margin: 0;
+}
+.success {
+  color: var(--color-status-success);
+}
+.danger {
+  color: var(--color-status-danger);
+}
+.muted {
+  color: var(--color-ink-muted);
+}
+.caption {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
+  color: var(--color-ink-muted);
+}
+.filter select {
+  max-width: 160px;
+  border: none;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+.search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 300px;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-card);
+}
+.search input {
+  border: none;
+  outline: none;
+  background: none;
+  min-width: 0;
+  width: 100%;
+  font: var(--text-ui-body-sm);
+}
+.search:focus-within {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.refresh {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+.tableWrap {
+  flex: none;
+  overflow: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+}
+.tableWrap table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+.tableWrap th {
+  padding: var(--space-8) var(--space-16);
+  background: var(--color-surface-muted);
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label-strong);
+}
+.tableWrap td {
+  padding: var(--space-8) var(--space-16);
+  height: 44px;
+  border-top: 1px solid var(--color-border-subtle);
+  font: var(--text-ui-body-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tableWrap td.code {
+  font: var(--text-code-inline);
+}
+.jobTable {
+  min-width: 1280px;
+}
+.jobTable th:nth-child(1) {
+  width: 158px;
+}
+.jobTable th:nth-child(2) {
+  width: 120px;
+}
+.jobTable th:nth-child(3) {
+  width: 160px;
+}
+.jobTable th:nth-child(5) {
+  width: 140px;
+}
+.jobTable th:nth-child(6) {
+  width: 180px;
+}
+.jobTable th:nth-child(7),
+.jobTable th:nth-child(9) {
+  width: 120px;
+}
+.jobTable th:nth-child(8) {
+  width: 92px;
+}
+.jobRow {
+  cursor: pointer;
+}
+.jobRow:hover,
+.jobRow:focus-within {
+  background: var(--color-surface-selected);
+}
+.jobLink {
+  border: none;
+  padding: 0;
+  background: none;
+  font: var(--text-code-inline);
+  color: inherit;
+}
+.jobLink:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 4px;
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  gap: var(--space-8);
+}
+.empty p {
+  margin: 0;
+  font: var(--text-ui-body-sm-strong);
+}
+.empty span {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+.center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 280px;
+}
+.center h2 {
+  margin: 0;
+  font: var(--text-ui-title-sm);
+}
+.center p {
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+.skeleton span {
+  display: block;
+  height: 12px;
+  width: 75%;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-muted);
+}
+.loadingText {
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  font: var(--text-ui-caption);
+  color: var(--color-ink-muted);
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+.pager {
+  display: flex;
+  gap: var(--space-8);
+}
+.detail {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-24);
+}
+.detail h2 {
+  margin: 0;
+  font: var(--text-ui-body-sm-strong);
+}
+.detailMain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.keyValues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  margin: 0;
+}
+.keyValue {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-12);
+}
+.keyValue dt {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label);
+}
+.keyValue dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--text-code-inline);
+}
+.failureNotice {
+  display: flex;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-emphasis);
+}
+.failureNotice p {
+  margin: 0 0 var(--space-4);
+  font: var(--text-ui-body-sm-strong);
+}
+.stageTable {
+  min-width: 620px;
+}
+.stageTable th:nth-child(1) {
+  width: 34%;
+}
+.stageTable th:nth-child(2) {
+  width: 18%;
+}
+.stageTable th:nth-child(3) {
+  width: 12%;
+}
+.stageTable th:nth-child(4) {
+  width: 14%;
+}
+.inputTable {
+  min-width: 440px;
+}
+.inputTable th:nth-child(1) {
+  width: 70%;
+}
+.noRecords {
+  margin: 0;
+  padding: var(--space-16);
+  color: var(--color-ink-muted);
+}
+.detailActions {
+  display: flex;
+  gap: var(--space-8);
+}
+@media (max-width: 900px) {
+  .detail {
+    grid-template-columns: 1fr;
+  }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .body {
+    padding: var(--space-16);
+  }
+  .topbar {
+    padding-inline: var(--space-16);
+  }
+}

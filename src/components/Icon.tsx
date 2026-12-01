@@ -28,6 +28,7 @@ import pencil from '../assets/icons/pencil.svg'
 import plus from '../assets/icons/plus.svg'
 import provider from '../assets/icons/provider.svg'
 import search from '../assets/icons/search.svg'
+import refresh from '../assets/icons/refresh.svg'
 import sun from '../assets/icons/sun.svg'
 import terminal from '../assets/icons/terminal.svg'
 import topic from '../assets/icons/topic.svg'
@@ -68,6 +69,7 @@ const ICONS = {
   plus,
   provider,
   search,
+  refresh,
   sun,
   terminal,
   topic,

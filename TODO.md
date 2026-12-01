@@ -1,131 +1,125 @@
 # TODO (FE)
 
-- 기준일: 2026-11-07
-- 확인한 커밋
-  - fe `origin/main` `20b9a64`
-  - docs `origin/main` `71c4f80` (11/04 회의록 포함). 추천 API 초안: `origin/docs/8-gcp-operations-handoff` `4040f7a` (docs PR #17 병합 대상)
-  - be `origin/main` `5e04ba7`
-- 다음 일정: 3차 멘토링 **2026-11-12(목) 22:00** 온라인, 파이널 데모 **2026-12-04(금)** (docs `product/overview.md`, `team/current-decisions.md`)
+- 기준일: 2026-11-29
+- 확인 범위: BE·AI·docs에서 `git pull --ff-only` 완료 후 코드·계약·Git 이력을 대조했다. GitHub PR 상태 직접 조회와 실제 서버·운영 배포 검증은 하지 않았다.
+- 확인한 source: FE 작업 base `361a61c` (`origin/main`, fetch 완료), BE `d2b259b` (`dev`, pull 완료), AI `c9e8d52` (`develop`, pull 완료), docs `9c6cb86` (`main`, pull 완료).
+- BE는 fetch된 `origin/main` **`5e70c84`**도 `git show`로 읽었다. 최신 폴더 계층·Galaxy·검색·confused 표시·개발자 API는 이 source를 기준으로 한다. 로컬 BE 체크아웃은 `dev`를 유지했으므로 그대로 실행하면 최신 `main` 기능이 없는 점에 주의한다.
+- 현재 작업 브랜치: `feat/49-graph-confused` (최신 FE `origin/main`에서 시작). 이전 `docs/refresh-fe-todo`의 미커밋 TODO 현행화 내용은 보존해 함께 갱신했다. FE main에는 #53의 Galaxy 계약·mock 필드 반영까지 들어왔다.
+- 기존 문서에 기록된 파이널 데모 일정은 **2026-12-04(금)**이다 (`../docs/product/overview.md`, `../docs/team/current-decisions.md`). 일정 변경 여부는 별도 확인이 필요하다.
 
-줄 번호는 위 커밋 기준이다. 회의록 = `../docs/team/meetings/2026-11-04-meeting.md`, 초안 계약 = docs `docs/8-gcp-operations-handoff:api/openapi.yaml`.
+체크된 항목은 로컬 source에 구현이 있다는 뜻이다. mock·단위 테스트·실제 BE/AI·운영 검증을 서로 구분한다. 아래 우선순위는 이번 현행화의 제안이며 새로운 팀 합의를 뜻하지 않는다.
 
----
+## A. 현재 연결 상태와 완료한 작업
 
-## A. 병합 대기 (사람이 할 일)
+### 연결 상태
 
-에이전트는 리뷰·병합하지 않는다. 아래 PR이 병합되기 전에 같은 파일을 고치는 작업은 그 브랜치 위에서 시작하고 PR 설명에 base를 적는다.
+| 영역                         | 현재 로컬 상태                                                                | 남은 확인                                                  |
+| ---------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| FE API 주소                  | 점검 당시 `.env.local`은 `http://localhost:8080/api`                          | 개인 설정이며 커밋하지 않음. 실제 BE 실행·응답은 별도 확인 |
+| 로그인·주제·노트·검색        | FE와 BE 구현 있음                                                             | 실제 브라우저에서 인증·저장·재접속·충돌 검증               |
+| 분석·추천·챗봇·페이지 그래프 | BE `dev`에 API와 처리 코드 있음                                               | 실제 AI 연결 및 FE 통합 검증                               |
+| AI 활성화                    | BE 기본값 `CAPSTONE_AI_ENABLED=false`. 점검 당시 BE `.env`에는 해당 변수 없음 | 실행 환경의 override·설정·readiness와 `/capabilities` 확인 |
+| Galaxy 그래프·검색           | BE `origin/main`과 docs `main`에 경로·계약 구현됨. 로컬 BE `dev`에는 없음     | 최신 BE 실행 기준 선택, FE 타입·표시·실제 데이터 연결      |
+| 폴더 계층                    | BE `origin/main`에 생성·이동·부모별 정렬·삭제 시 한 단계 올리기 구현          | FE의 평면 목록·전체 정렬·삭제 안내를 트리 계약에 맞추기    |
+| OCR                          | BE 업로드·변환 API와 worker 기반 있음. 기본 `DocumentConverter` 구현 없음     | 실제 엔진·FE 흐름 연결. 환경변수만으로 엔진이 생기지 않음  |
 
-- [ ] **#26** `feat/graph-no-topic-groups` → `main`: 페이지 그래프의 주제별 묶음 배치 제거 (회의록 19행)
-- [ ] **#28** `feat/recommend-merge` → `main`: 다시 분석해도 카드 유지, 새 추천 합치기, 지금 보는 카드와 그 앞 고정, 최대 5장 (회의록 15행, 57~59행)
-- [ ] **#29** `feat/recommend-stale` → `feat/recommend-merge`: stale·evidence_lost 카드 알림, 버튼 3개 모두 비활성, 넘기면 제거, 새 revision이면 "내용이 갱신되었습니다" (회의록 13·14행, 60~64행)
-  - 순서: **#28 병합 → #29의 base를 `main`으로 바꾸고 병합**
-- [ ] **#30** `feat/evidence-quote` → `main`: 근거 문장 `EvidenceQuote` 공통 컴포넌트 (커밋 제목의 `#27`은 Issue 번호로 보임, PR 번호는 #30)
-  - #30과 #28·#29가 모두 `src/features/recommend/RecommendPanel.tsx`를 고친다. 나중에 병합하는 쪽에서 충돌을 풀어야 한다.
+기존의 “BE에는 그래프·추천·변환 API가 없고 분석은 항상 503” 설명은 위 BE source에는 맞지 않는다. `/analysis`와 `/recommendation-jobs`는 각각 구현되어 있으므로 호출 경로 신설 요청을 다시 할 필요는 없다. AI-off 또는 설정·readiness 실패 시에는 계속 `AI_UNAVAILABLE`이 가능하다.
 
----
+### 구현 완료 (기존 병합 대기·이전 계획 정리)
 
-## B. 바로 할 수 있는 FE 작업 (우선순위 순)
+- [x] 페이지 그래프의 주제별 묶음 배치 제거 — `72e6fda` (#26). 주제별 색·필터에 필요한 데이터 유지 여부는 D에 남김.
+- [x] 재분석 시 카드 유지·새 추천 합치기·현재 카드와 앞 순서 고정·최대 5장 — `b24d3ec` (#28), `src/lib/recommendations.ts`.
+- [x] stale·evidence_lost 안내와 응답 차단, revision 갱신 처리 — `5f49630`, `0374e33`, `066958f` (#29·#33 관련).
+- [x] 공통 `EvidenceQuote` — `f4a20fc` (#30), `src/components/EvidenceQuote.tsx`.
+- [x] 분석 요청 debug 버튼 — `915a0fa`, `a4cb3b3` (#40·#42). 현재 Dockerfile은 배포 빌드에서도 표시하도록 설정함. 최종 사용자 기능·위치는 C에서 결정.
+- [x] Galaxy 2D·단계 이동·검색의 FE/mock 구현 — `cac31dd`, `54cceca` (#44·#46 관련). 실제 BE 연결 완료를 뜻하지 않음.
 
-### B1. 분석(추천) 트리거를 11/04 규칙으로 바꾸기
+위 항목은 현재 이력에 반영되어 있어 기존 #26·#28·#29·#30의 병합 순서와 충돌 해결을 다음 작업에서 제거했다. GitHub의 현재 open/closed 상태를 조회한 것은 아니다.
 
-- [x] 구현 (#32)
-- [ ] BE Issue 초안 (호출 경로)
+## B. 다음 작업
 
-- **근거**: 회의록 11행(마지막 입력 후 5초, 계속 입력 중이면 최대 30초마다), 12행(노트 이동 시 다시 분석하지 않음, 이전 노트 타이머는 끄지 않음), 21행(업로드·작성 시 제안).
-- **지금**: `src/data/queries.ts`의 `useScheduleRecommendations`가 **저장 성공** 뒤 5초(`RECOMMEND_AFTER_SAVE_MS`) 동안 저장이 없으면 `POST /notes/{id}/recommendation-jobs`를 부른다(`src/features/editor/NoteEditor.tsx` `onSaved`). 30초 상한과 "변경 없으면 생략"은 없다. 가져오기 완료 트리거는 `src/features/import/useImportRunner.ts`에 있다. 노트별 타이머라 노트를 옮겨도 이전 타이머는 남는다.
-- **할 일**
-  - 기준을 저장이 아니라 **입력**으로: 마지막 입력 후 5초 유휴면 요청. 계속 입력하면 첫 입력부터 최대 30초마다 한 번.
-  - 요청 시점에 내용이 아직 저장되지 않았으면 저장이 끝난 뒤 요청한다(BE는 저장된 내용으로 분석한다).
-  - 마지막으로 요청한 노트 `version`과 같으면 요청하지 않는다(변경 없으면 생략).
-  - 가져오기 완료 트리거는 유지.
-  - 노트를 옮겨도 이전 노트 타이머 유지(지금 동작 유지, 테스트로 고정).
-  - 5초·30초는 상수로 둔다(실측 후 조정한다고 했음).
-- **완료 기준 (mock, vitest fake timer)**
-  - 입력 후 5초 동안 입력이 없으면 요청 1번.
-  - 4초 간격으로 40초 계속 입력하면 30초 시점에 1번, 멈춘 뒤 5초에 1번.
-  - 타이머가 끝났을 때 노트 `version`이 마지막으로 요청한 `version`과 같으면 요청 없음.
-  - A 노트 입력 직후 B 노트로 옮기면 5초 뒤 A에 대해 1번 요청, B에는 요청 없음.
-  - 마크다운 가져오기 완료 시 노트마다 1번.
-  - `--ai-off`에서는 요청하지 않음(`discoveriesEnabled` 확인, 지금 동작).
-- **막히는 것**: 호출 경로. FE는 초안의 `POST /notes/{id}/recommendation-jobs`(초안 계약 1375행)를 쓰지만, docs `main` 계약과 be `main`에는 `POST /notes/{id}/analysis`만 있다(be는 항상 503 `AI_UNAVAILABLE`). 경로는 바꾸지 말고 타이밍만 고친다. BE Issue 초안에 "분석과 추천 작업을 하나로 볼지, 추천 작업 경로를 만들지"를 묻는다.
+권장 순서: **B2 계약·타입 갱신 → B5 폴더 정렬·삭제 호환 및 Galaxy 연결 → B1 실제 BE/AI 통합 → B3 복구·사용성**. B4 OCR·3D는 데모 범위 결정 후 진행하고 B6은 통합 검증에 활용한다. 기존 코드가 참조하는 B3·B5 번호는 유지한다.
 
-### B2. 분석 실패와 추천 없음 화면 분리
+### B1. 실제 BE·AI 연결 검증
 
-- [x] 화면·상태 분기 (#33: docs PR #22의 `RecommendationJob.outcome`으로 구분)
-- [x] BE Issue 초안 (오류 코드) — BE #74
+- [x] 입력 기준 추천 트리거: 마지막 입력 후 5초, 계속 입력하면 첫 입력부터 최대 30초. 저장 완료 후 요청·동일 version 생략·노트 이동 후 타이머 유지·가져오기 즉시 요청 — `src/data/recommendTrigger.ts`, 관련 테스트 (#32).
+- [x] FE의 추천 요청 경로와 BE `RecommendationController` 경로 일치: `POST /notes/{id}/recommendation-jobs`, `GET /recommendation-jobs/{id}`.
+- [ ] 실제 BE에서 로그인 → refresh → 주제·노트 생성 → 자동 저장 → 새로고침 → 검색·이동·삭제 확인. 저장 409·삭제 404·로그인 만료 시 자동 저장 중단도 확인.
+- [ ] BE/AI 담당과 실제 AI 설정·인증·profile·정책·attestation·예산·readiness를 맞추고 `/capabilities`의 세 boolean을 확인. `CAPSTONE_AI_ENABLED=true` 하나만 바꾸면 완료되는 구조가 아님.
+- [ ] 실제 AI로 입력 → 저장 → 분석·추천 완료 → 카드 표시 → 챗봇 → 삽입·피드백 → 그래프 반영을 확인. 자동 분석과 추천 요청이 함께 발생할 때 작업 중복 여부도 확인.
+- [ ] AI-off·연결 실패·시간 초과·추천 없음·오래된 근거 응답을 확인하고 mock 결과와 실제 연동 결과를 따로 기록.
 
-- **근거**: 회의록 20행(BE가 구분해 서로 다른 오류 코드로 전달, FE가 화면을 다르게).
-- **지금**: 초안 계약 2689행은 "실패·보류·결과 없음은 completed + 빈 recommendations"(10/30 실패 비노출)이라 FE가 구분할 수 없다. 11/04 결정과 충돌한다.
-- **할 일**: 패널에 "추천 없음"과 "분석 실패" 두 상태를 만든다. 구분 값은 `src/api/`에 상수 하나로 둔다(예: 실패 오류 코드 상수, 주석에 "BE 확정 전 가정"). 문구는 Figma에 있으면 그대로, 없으면 기존 코드 말투로 쓰고 PR 설명에 적는다.
-- **완료 기준 (mock)**: mock에 실패 응답을 낼 방법을 추가(기존 `--fail-analysis`를 추천 작업에도 적용하거나 새 옵션) → 실패 화면이 보인다. 빈 결과면 추천 없음 화면이 보인다. `--ai-off`의 "아직 사용할 수 없습니다"와도 다르다.
-- **막히는 것**: 오류 코드와 응답 모양(작업 `status: failed`인지, `error.code`인지) 미정. 상수만 바꾸면 되도록 둔다.
+근거: `../be/src/main/java/com/example/capstone/analysis/service/AiActivationService.java`, `../be/src/main/java/com/example/capstone/candidate/controller/RecommendationController.java`, [AI 설정 문서](../docs/development/ai-runtime-configuration.md). 기존 로컬·합성 대역 인수 기록은 실제 provider·모델 품질·운영 활성화 증거가 아니다.
 
-### B3. "이해함" 뒤 문서 반영 허용 흐름
+### B2. 추천 계약과 오류 상태 대조
 
-- [x] 11/18 회의로 바뀜: "이해함" 버튼을 없애고, 카드를 노트의 블록 사이에 끌어다 놓으면 이해함 (Issue #43)
-  - 놓으면 `PUT /notes/{id}`(version) → 성공하면 `POST /recommendations/{id}/feedback {understood}`. 이 저장은 분석 트리거로 치지 않는다
-  - 넣는 내용: 결론·A·B·외부 지식·URL을 인용(`>`) 블록으로, 첫 줄 `**새로 이해한 지식**`이면 Live Preview가 W3-22c 모양으로 그린다 (FE 결정, 계약 밖)
-  - 키보드: 카드의 끌기 손잡이(DragHint)에서 Space·Enter로 집고 ↑↓로 자리, Enter로 넣기, Esc 취소
-  - 남은 것: 넣은 본문이 다음 분석에서 중복 추출될 수 있음, `understood`의 그래프 반영 — BE #142
-  - [ ] "넣었지만 끝나지 않은 카드"(저장 안 됨·이해함 못 보냄, `src/features/recommend/insertFlow.ts`)는 메모리에만 있어 새로 고치면 사라진다. 그러면 같은 카드를 다시 넣어 블록이 두 번 들어갈 수 있다. 저장 위치(localStorage 등)나 BE 쪽 표시를 정해야 한다 (PR #45에서 남김)
-  - [ ] 노트가 열려 있지 않거나(그래프 화면·노트 없음) 다른 노트가 열려 있으면 "이해함"으로 답할 방법이 없다 ("이해함" 버튼이 없어졌으므로). 카드를 그 노트에 넣는 것만 된다. 노트를 열어 주는 안내나 다른 방법이 필요한지 정해야 한다 (PR #45 리뷰에서 남김)
-  - [ ] 끄는 동안 dragover마다 블록 경계(`blockBoundaries`: 구문 트리 전체 + 경계마다 `lineBlockAt`)를 다시 계산한다. 긴 노트에서 끌기가 버벅일 수 있고, 구문 분석이 시간 안에 끝나지 않으면 자리가 문서 끝 하나뿐이다. dragenter에서 한 번 계산하거나 문서별로 캐시한다 (PR #45 리뷰에서 남김)
-- 아래는 이전 계획 (기록용)
+- [x] `RecommendationJob.outcome`으로 추천 있음·추천 없음·분석 실패 구분 (#33). mock의 `--fail-analysis`, `--ai-off` 지원.
+- [x] FE는 생성 타입의 `freshness`·`revision`, `RECOMMENDATION_STALE`·`REVIEW_CONFLICT`를 사용. 과거 가정 필드 `status` 추가 계획과 중복 docs PR 초안 작업은 제거.
+- [x] 챗봇 FE SSE 처리와 BE 공개 `POST /recommendations/{id}/chat` 구현 있음. 실제 연결 확인은 B1에 포함.
+- [ ] FE 생성 타입의 기준 계약과 현재 docs/BE 계약을 대조하고 추천·챗봇·그래프 응답 및 오류 코드 차이를 정리. docs `main` `9c6cb86`에는 추천·챗봇·Galaxy·검색·폴더 계층 계약이 들어왔다(docs #28~#31). 이전의 “추천 경로 없음” 차단 사유는 해소됐다. 일부 `fe-draft` 표시와 미결 항목은 남아 있으므로 구현 상태와 승인 상태를 구분한다.
+- [ ] docs `main` `9c6cb86`을 기준으로 `DOCS_CONTRACT_PATH=../docs/api/openapi.yaml npm run gen:api` 실행 후 타입·mock·호출부를 함께 맞추기. `Topic.parentId`, `TopicMove`, 부모별 `TopicOrder`, Galaxy·검색의 confused 관련 필드가 핵심이다. 이 현행화에서는 생성 파일을 바꾸지 않음. PR 설명에 계약 source를 기록.
 
-- **근거**: 회의록 16행("이해함"은 시스템 그래프에 반영, 문서에는 사용자가 허용할 때만).
-- **지금**: "이해함"은 `POST /recommendations/{id}/feedback` `{action: understood}`만 보낸다(초안 계약 1484행). 초안 1495행: "페이지에 반영할 위치와 방식은 나중에 결정". 문서에 넣는 API는 없다.
-- **할 일**: "이해함" 뒤 "문서에 추가할까요?" 같은 허용 단계 화면만 만든다. 넣을 위치(P·Q·새 페이지)는 미정이므로 고르지 않고 TODO로 둔다. API 호출은 하지 않는다.
-- **완료 기준 (mock)**: "이해함" → 허용 화면 → "추가 안 함"이면 다음 카드, "추가"는 비활성 또는 TODO 안내. 기존 피드백 전송은 그대로.
-- **막히는 것**: 반영 API·위치 결정(BE·팀). 화면 문구(Figma 미확인).
+관련 기록: docs PR #17·#22, BE #74·#75·#77·#78. 과거 결정 기록과 현재 원격 PR 상태는 구분한다. `gen:api` 기본 경로는 `../capstone_docs/api/openapi.yaml`이므로 이 작업 공간에서는 명시적인 경로가 필요하다.
 
-### B4. 추천 `status`·`revision`·후보 지문을 계약에 반영
+### B3. 추천 카드 삽입의 복구·사용성
 
-- [x] 계약 반영: BE가 docs PR #22(`docs/8-gcp-operations-handoff`에 병합)로 `freshness`·`revision`·409 `RECOMMENDATION_STALE`·`REVIEW_CONFLICT`를 정했다. FE는 #33에서 맞췄다. 아래는 기록용
-- [ ] docs PR 초안
-- 관련 BE Issue: #75(후보 지문·revision), #77(근거 상태·409). #77 작업 범위에 openapi.yaml 반영이 들어 있어서, 명세 PR을 FE와 BE 중 누가 쓸지는 11/11 회의에서 정함
+- [x] 기존 TODO에 기록된 11/18 변경 반영: “이해함” 버튼 대신 카드를 블록 사이에 삽입 → `PUT /notes/{id}` 저장 성공 → `feedback {action: understood}` (#43·#45).
+- [x] 키보드로 집기·위치 이동·삽입·취소, 저장 실패·피드백 실패 시 다시 시도 흐름 구현.
+- [ ] 미완료 삽입 상태의 복구 방식 결정·구현. `src/features/recommend/insertFlow.ts`는 메모리에만 보관하므로 새로고침 후 같은 카드 재삽입으로 본문이 중복될 수 있음. 저장 성공·피드백 실패 후 새로고침하는 경우를 검증.
+- [ ] 해당 노트가 닫혀 있거나 다른 노트가 열려 있을 때, 대상 노트를 여는 안내 등 삽입 경로 결정·구현.
+- [ ] 긴 노트에서 dragover마다 `blockBoundaries`를 다시 계산하는 비용 실측 (`src/features/editor/recommendDrop.ts`). 지연이 확인되면 문서 변경을 고려한 캐시 등 최소 수정 후 재검증.
+- [ ] 삽입한 인용 블록이 다음 분석에서 중복 추출되는지 실제 AI로 확인하고 FE·BE·AI 처리 범위 결정 (BE #142 관련).
+- [ ] `understood`의 그래프 반영을 실제 연결로 확인. BE에는 accept 검토 기록 코드가 있으므로 “그래프 반영 코드 없음”으로 단정하지 않음.
 
-- **근거**: 회의록 55~64행(후보 지문, 같은 지문이면 id 유지·revision 증가, stale·evidence_lost).
-- **지금**: `feat/recommend-stale`(#29)의 `src/api/types.ts`가 `Recommendation`에 `status?: 'current' | 'stale' | 'evidence_lost'`, `revision?: number`를 가정 필드로 덧붙였다. 초안 계약 `Recommendation`(2709행)에는 없다. 참고로 초안의 `DraftInsight`에는 `revision`과 `freshness: current | stale | evidence_lost`가 이미 있다.
-- **할 일**: docs PR 초안을 쓴다(올리지 않음). `Recommendation`에 `revision`, 상태 필드(이름은 `DraftInsight.freshness`와 맞출지 함께 제안), stale 추천에 답하면 409 오류 코드, 후보 지문은 BE 내부 값이라 응답에 넣지 않음을 적는다. 계약이 바뀌면 FE 필드 이름을 맞춘다.
-- **막히는 것**: #29 병합(같은 파일). 필드 이름은 BE·docs 리뷰로 정해진다.
+본문 형식은 결론·A·B·외부 지식·URL의 인용 블록이며 첫 줄은 `**새로 이해한 지식**`이다. 이전의 별도 “문서에 추가할까요?” 허용 화면 계획은 현재 작업에서 제외한다.
 
----
+### B4. 파일 가져오기·OCR 연결
+
+- [x] FE는 `.md`·`.markdown`·`.txt`를 UTF-8로 읽어 노트 생성. 제목 중복 번호 처리·완료 후 추천 요청 구현 (`src/features/import/`).
+- [ ] OCR을 이번 데모에 포함할지 및 지원 형식 확정 후 FE 작업 범위 결정.
+- [ ] OCR 포함 시 원본 업로드 → 변환 접수·상태 조회 → 결과 확인·수정 → 노트 확정 흐름 구현. 현재 FE에는 변환 API 클라이언트·해당 화면이 없음.
+- [ ] 실제 OCR 엔진 adapter와 실행 환경 준비를 BE/AI 담당에게 확인하고 PDF·이미지 성공·실패·취소·만료를 통합 검증.
+
+근거: [OCR 설정·로컬 인수](../docs/development/ocr-runtime-configuration.md). BE 기본 변환은 꺼짐이며, 공개 업로드·변환 기반과 실제 OCR 엔진 인수는 별개다. 지원 형식은 C와 함께 결정한다.
 
 ### B5. Galaxy 그래프 (FE #44)
 
-- [x] 1단계: 2D + 단계 이동, mock (`npm run mock -- --galaxy-demo`)
-- [ ] 2D/3D 토글 (상단 막대 오른쪽 자리를 비워 둠), 3D 라이브러리 검토
-- [ ] 폴더 사이드바 트리 (하위 폴더 생성·이동·펼치기) — BE #141 필요
-- [x] 타입·mock을 계약에 맞춤 (#52): docs `api/openapi.yaml`의 `GET /graph/topics`, `GET /graph/topics/{topicId}`(`none` = 미분류), `TopicGraph`. BE #143·#156이 be main에 있다
-- [ ] 실제 BE로 최상위 → 하위 주제 → 키워드 이동 확인 (로그인이 필요해 #52에서는 확인하지 못함)
-- [ ] "이해 안 됨" 표시 — #49. 값(`keywords[].confused`, `topics[].hasConfused`, `unassigned.hasConfused`)은 Galaxy 요소 데이터(`GalaxyNodeData.confused`)까지 오지만 그리지 않는다. 모양·색은 디자인에서 정한다
-- [ ] 줌으로 단계를 바꾸는 배율 `GALAXY_LEVEL_ZOOM`(1.8) 실측 후 조정 (`src/features/graph/galaxy.ts`)
-- [x] Galaxy를 다시 받는 때를 `GALAXY_REFRESH_REASONS`·`refreshGalaxy`(`src/data/queries.ts`) 한 곳에 모음: 추천 작업 완료, "이해함" 기록, 주제 생성·삭제·이름 변경, 노트 삭제, 노트의 주제 이동. 노트 본문 저장은 다시 받지 않음
-- [ ] 주제 이동(다른 주제 아래로): 계약 `PUT /topics/{topicId}/parent`(BE #141)는 있지만 FE에 이 호출과 화면이 없어 `topicMoved` 자리만 있다. 이동 mutation을 만들면 그 onSuccess에서 `refreshGalaxy(qc, 'topicMoved')`
-- [ ] 줌 판단 상수 `GALAXY_LEVEL_QUIET_MS`(400)·`GALAXY_WHEEL_FRESH_MS`(300) 실측 후 조정 (`src/features/graph/galaxyZoom.ts`)
-- [ ] 노드를 키보드로 고를 수 없다 (경로·− + 버튼만 키보드로 된다). 페이지 그래프도 같다. 검색(↑↓·Enter)으로는 갈 수 있다
-- [x] 검색 (W3-22g): 그래프 왼쪽 위, 주제·키워드만, 고르면 한 단계씩 확대하며 감 (`galaxyNavigate.ts`), mock
-- [x] 검색 타입·mock을 계약에 맞춤 (#52): `GET /graph/search?q=&limit=`, `GraphSearch`(`confused` 포함). 경로가 없는 서버(404)에서는 검색창을 끄고 툴팁을 보인다
-- [ ] 검색을 실제 BE로 확인 (#52에서는 확인하지 못함)
-- [ ] 검색 단계당 확대 시간 `GALAXY_SEARCH_STEP_MS`(350)·도착 확대 `GALAXY_ARRIVAL_ZOOM`(1.4) 실측 후 조정
-- Galaxy 경로가 없는 서버(404)에서는 페이지 그래프를 안내와 함께 보인다. 경로가 있으면 Galaxy를 보인다
+- [x] 2D·단계 이동·검색, mock `npm run mock -- --galaxy-demo`.
+- [x] `GALAXY_REFRESH_REASONS`·`refreshGalaxy`로 갱신 사유 통합: 추천 완료·모든 피드백 성공·주제 생성/삭제/이름 변경·노트 삭제/주제 이동. 본문 저장만으로 갱신하지 않음.
+- [x] BE #141·#143·#144의 구현과 docs 계약을 원격 main 이력에서 확인. 더 이상 API 신설·계약 작성 대기가 아님. 단, 실제 서비스에 배포됐는지는 확인하지 않음.
+- [ ] 최신 BE 실행 기준을 정하고 실제 Galaxy·검색 연결 검증. 로컬 `be/dev`에는 없으므로 pull 성공만으로 이 경로를 사용할 수 있다고 보고하지 않음.
+- [x] FE main #53에서 `src/api/topicGraph.ts`·`src/api/graphSearch.ts` 및 mock을 Galaxy 계약에 맞추고 오래된 주석 정리. 전체 schema 재생성은 B2에 남김. 기존 FE 추가 가정이던 `childTopicCount`, `hasRecommended`, `topicId`, `unassigned`, `/graph/topics/none`, 검색 `origin`·미분류 `path`는 docs 계약에 반영됨.
+- [x] Issue #49: 주제·미분류 `hasConfused`, 키워드·검색 결과 `confused` 표시 구현. 사용자가 선택한 “기존 ◆·주제 색 유지 + ?·이해 안 됨 문구”를 적용하고 점선 테두리 및 키워드 문서 목록 문구를 추가. API 타입·mock 필드는 선행 #53에 포함됨.
+- [x] Issue #49: 모든 피드백 성공 후 이전 Galaxy·검색 조회를 취소하고 무효화. 실패 시 서버 상태 유지. mock에서 confused → known/understood 해제·다중 추천 유지·근거 소실을 검증. 실제 BE/AI 통합·브라우저 시각 검증은 미완료(이번 실행의 브라우저 접근 호스트 불가).
+- [ ] 폴더 사이드바 트리: `Topic.parentId`로 구성, 하위 폴더 생성·이동·펼치기 구현. 생성은 `parentId`, 이동은 `PUT /topics/{id}/parent {parentId}`를 사용하며 자기 자신·자손으로 이동 오류도 처리.
+- [ ] **폴더 정렬 계약 우선 수정**: 현재 `reorderTopics(topicIds)`는 전체 목록을 보내지만 BE는 `{parentId, topicIds}`로 같은 부모의 직계 자식 전체만 받음. 계층 데이터에서 전체 ID를 보내면 `TOPIC_ORDER_CONFLICT`가 날 수 있음. 409의 `details.current`로 트리를 갱신하는 흐름도 확인.
+- [ ] 폴더 삭제 안내·캐시 갱신 수정: 이제 직계 하위 폴더와 소속 노트를 지운 폴더의 부모로 한 단계 올림. 최상위 삭제 때만 노트가 미분류로 감. `NOTE_TITLE_TAKEN` 및 `TOPIC_NAME_TAKEN` 충돌을 처리하고 기존 “항상 미분류로 이동” 안내를 바꾸기.
+- [ ] 주제 이동 API 연결 시 mutation 성공 뒤 `refreshGalaxy(qc, 'topicMoved')` 호출. 현재는 자리만 있음 (`src/data/queries.ts`).
+- [ ] 노드 키보드 선택 구현. 현재 경로·줌 버튼과 검색의 키보드 이동은 가능하지만 그래프 노드 직접 선택은 불가. 페이지 그래프도 확인.
+- [ ] 줌·검색 이동 실측 후 필요할 때 조정: `GALAXY_LEVEL_ZOOM=1.8`, `GALAXY_LEVEL_QUIET_MS=400`, `GALAXY_WHEEL_FRESH_MS=300`, `GALAXY_SEARCH_STEP_MS=350`, `GALAXY_ARRIVAL_ZOOM=1.4`.
+- [ ] 2D/3D 토글과 라이브러리 검토 — 기본 연동 이후 우선순위·데모 포함 여부 결정.
 
-## C. 다른 쪽 결정 대기
+근거: docs `api/openapi.yaml`의 `Topic`·`TopicMove`·`TopicOrder`·`TopicGraph`·`GraphSearch`, BE `origin/main:concept/controller/GraphController.java` 및 주제·그래프 DTO. Galaxy 404 시 페이지 그래프 fallback, 검색 404 시 비활성 안내는 구버전 BE 대응으로 유지할 수 있다. 최신 BE에서의 실제 응답·탐색·검색 도착·미분류·동일 이름 경로는 별도 검증한다.
 
-형식: 항목 — 담당 — 원자료
+### B6. 최신 AI·개발자 API를 고려한 연동 검증
 
-- [ ] 분석/추천 호출 경로(`analysis` vs `recommendation-jobs`), 추천 API를 docs `main`에 올릴지 — BE·docs — 회의록 11행, docs PR #17
-- [x] 분석 실패 / 추천 없음 오류 코드 — BE — 회의록 20행 (docs PR #22: `outcome`)
-- [ ] 동시성 S1~S4 — BE — 회의록 38·44~49행
-- [ ] "이해함"의 문서 반영 위치·방식, API — BE·팀 — 회의록 16행, 초안 계약 1495행
-- [x] 챗봇 멀티턴·스트리밍·중지·시간 제한 — AI 구현 완료, 공개 API는 BE #78 — 회의록 41행 (docs PR #22로 정해짐, FE는 #34에서 연결)
-- [ ] 분석 버튼 위치 — 팀(다음 회의) — 회의록 10행
-- [ ] 지원 파일 형식 — 팀(OCR 이후) — 회의록 42행
-- [ ] `GET /graph` 엣지 계산·`sharedKeywords`·응답 크기 — BE — 회의록 18·24~31행
-- [ ] 추천 카드 중복·순서 제안(후보 지문) 채택 여부 — 팀·BE — 회의록 39·51~64행
-- [ ] 글꼴 — 팀(디자인) — 미확인 (회의록에 없음)
-- [ ] 챗봇 답변 중·실패 상태 디자인 — 팀(디자인) — 미확인 (Figma 확인 안 함). #34는 기존 Banner·말풍선으로 최소한만 보인다
-- [x] 추천 status·revision 명세 PR 작성 주체 (FE 초안 vs BE #77) — 팀 — 11/11 회의 (BE가 docs PR #22로 작성)
+- [ ] 최신 AI profile 선택을 BE 담당과 확인. AI `develop`에는 학생 모델·Decisions·관계 pairs·LLM 2단계 추출과 `extract-default`, 내부 `/pipeline` 조회·변경 API가 추가됨. BE `origin/main`의 코드 기본 추출 profile은 여전히 `extract-det-3`이며 설정으로 바꿀 수 있음. AI pull만으로 BE가 새 profile을 쓴다고 가정하지 않음.
+- [ ] 점진적 추출을 채택하는 경우 빠른 결과 → 정밀 결과 교체 중 카드·그래프·원문 근거의 version·revision 갱신을 검증. 채택·BE 대응 여부를 먼저 확인하며 FE가 내부 AI API를 직접 호출하는 기능은 추가하지 않음.
+- [ ] 카드 외부 지식 통합 확인: BE `origin/main`에 외부 지식 비동기 조회·저장이 있고 AI에도 `/external-knowledge`가 구현됨. AI는 기본 꺼짐이며 FE는 summary·sourceUrl 표시 코드가 있음. null·지연 후 추가·출처 링크 표시를 실제 연결로 확인. 과거 FE 주석의 “AI는 항상 null”은 후속 코드 작업에서 정리.
+- [ ] 통합 점검 시 필요하면 BE의 개발자 전용 분석 작업 목록·상세 API(#159)를 이용해 실패 단계를 확인. 계정 분석 초기화 API(#158)는 별도 명시적 요청이 있을 때만 사용. 사용자용 화면 추가는 이번 작업 범위가 아님.
+
+근거: [AI BE 연동 가이드](../ai/docs/be-integration.md), [AI 외부 지식 문서](../ai/docs/external-knowledge.md), docs `api/openapi.yaml`의 `/developer/analysis-jobs`·상세·`analysis-reset`. AI `/pipeline`은 AI 쪽 제안 operation이며 공개 FE API가 아니다. 최신 release manifest·배포 workflow 존재는 현재 운영 상태 검증과 구분한다.
+
+## C. 다른 쪽 결정·확인 대기
+
+- [ ] 동시성 S1~S4 — BE·팀. 기존 11/04 회의 기록 이후 확정·구현 여부를 담당자에게 확인. 코드 존재만으로 합의 완료를 주장하지 않음.
+- [ ] 분석 버튼의 최종 위치·노출 여부 — 팀. 현재 개발 모드 및 Docker 배포 빌드에는 debug 버튼이 표시됨.
+- [ ] 지원 파일 형식·OCR 데모 범위 — 팀·BE·AI. 현재 FE 텍스트 가져오기와 BE PNG/JPEG/PDF 원본 업로드의 범위가 다름.
+- [ ] 추천 후보 지문·순서·근거 갱신 규칙의 남은 초안·미결 항목 — BE·docs. docs `main`에 계약은 합류했으며 실제 응답 정합성은 B2에서 확인.
+- [ ] 글꼴 최종 결정 — 디자인. 현재 적용된 글꼴과 최종 합의 여부를 구분.
+- [ ] 챗봇 답변 중·실패 상태 디자인 — 디자인. 현재 기존 Banner·말풍선으로 최소 표시.
+
+이전의 “분석/추천 경로 신설 대기”, “outcome 미정”, “이해함의 문서 반영 방식 미정”, “챗봇 공개 API 없음”은 현재 코드와 맞지 않아 제거했다. 남은 통합 확인은 B1~B3에 둔다.
 
 ### C-MCP. MCP 연결 동의 (FE #54, BE #163)
 
@@ -134,5 +128,27 @@
 
 ## D. FE가 정할 것
 
-- [ ] 그래프 데이터의 `topics` 유지 여부와 주제 없이 배치하는 방식 (회의록 31행). 정하면 docs PR 초안으로 계약의 `TBD: topics 유지 여부`(`src/api/schema.gen.ts`에 남은 주석)를 정리한다. #26 병합 뒤 진행.
-- [x] B1의 30초 상한을 어디부터 셀지 — 2026-11-10 확정: 마지막 요청(또는 처음) 뒤의 첫 입력부터 (#32)
+- [ ] 그래프 데이터의 `topics` 유지 여부. 묶음 배치는 제거됐지만 주제 색·필터와 `GraphNode.topicId` 사용을 고려해 판단. `src/api/schema.gen.ts`의 `TBD: topics 유지 여부`는 계약 확정 뒤 재생성으로 정리. docs 변경은 초안으로 제안하며 다른 저장소를 직접 수정하지 않음.
+- [x] 추천 30초 상한의 시작점: 마지막 요청(또는 처음) 뒤 첫 입력부터 (#32), `src/data/recommendTrigger.ts`.
+
+## E. 작업 검증·기록
+
+- 코드 변경 뒤 필수: `npm run typecheck && npm test && npm run lint`.
+- 문서 형식 확인: `npx prettier --check TODO.md`, 변경 범위 확인: `git diff --check`.
+- mock 시나리오는 [README.md](README.md)의 옵션을 사용하고 실행 옵션·확인 결과를 기록.
+- 실제 연동 검증에는 FE·BE·AI 커밋, 계약 source, 활성 기능, 검증 시나리오와 결과를 기록. secret 값은 기록하지 않음.
+- 이 현행화는 문서 수정이다. 실제 브라우저·BE/AI 통합·운영 배포 검증을 완료 처리하지 않는다. AGENTS.md·README.md의 오래된 BE/API 설명은 별도 현행화 대상으로 남긴다.
+
+## F. 개발자 로그 대시보드 (FE #50)
+
+- [x] 사용자가 `/dev/logs` 별도 경로 + 조회 전용을 선택. 일반 앱의 진입 버튼·초기화/삭제 기능은 추가하지 않음.
+- [x] Figma WD-01·WD-02·WD-03·로딩·빈 결과·실패 필터·성공 상세·Dark의 design context와 screenshot 확인.
+- [x] docs `main` `9c6cb86`의 개발자 목록·상세 API 클라이언트, 상태·기간 필터, 현재 페이지 검색·통계·이전/다음·새로 고침 구현. 상세에는 단계·실패 위치·입력 캐시·결과·피드백 이벤트 집계를 표시.
+- [x] 기존 로그인과 OAuth 복귀 연결, BE `FORBIDDEN` 처리. 오류·권한 거부·오프라인 재조회 대기 시 과거 데이터 비노출. 세션 만료 시 개발자 로그를 내리고 다시 로그인 버튼 제공.
+- [x] 기본 mock은 FORBIDDEN, `--developer-demo`·`--developer-empty`에서 합성 목록·상세 제공. AI-off와 독립이며 실사용자 데이터는 없음.
+- [ ] 실제 개발자 계정으로 BE 연동·권한 회수·로그인 복귀를 검증. 로컬 BE `dev`에는 최신 개발자 API가 없으므로 BE `origin/main` 또는 해당 배포를 기준으로 확인.
+- [ ] 브라우저에서 시각·키보드·뒤로 가기 검증. 이번 실행에서는 browser access host unavailable로 시각 검증 미완료.
+- 미결: 계정 분석 초기화 버튼은 이번 범위에서 제외. 추천 결론·답 없음 수·전체 통계·노트 제목은 현재 조회 계약이 제공하지 않음. 같은 createdAt의 페이지 경계 누락은 복합 커서 계약 후속 필요(README 참조).
+- 이 작업은 최신 `origin/main` `361a61c`에서 별도 브랜치 `feat/50-developer-logs`로 시작. #49의 미병합 PR #56을 포함하지 않는다.
+
+- #50 검증: 48개 파일·510개 테스트, typecheck·lint·build·변경 텍스트 파일 Prettier·diff 검사 통과. 리뷰의 오프라인 캐시 노출·밀리초 미만 날짜 경계·만료 후 재진입 지적을 회귀 테스트로 보완. 빌드의 기존 500 kB 초과 청크 경고는 남음.

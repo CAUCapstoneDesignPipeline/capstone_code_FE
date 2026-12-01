@@ -36,6 +36,8 @@ API 주소는 `.env.local`의 `VITE_API_BASE_URL`로 정한다.
   - `npm run mock -- --external-knowledge`: 추천 카드에 예시 외부 지식을 넣는다. 기본은 지금 AI처럼 `null`이다.
   - 추천 챗봇(SSE)은 카드 결론을 넣은 예시 답을 몇 글자씩 보낸다. 질문에 `끊김`을 넣으면 답 중간에 `CHAT_INTERRUPTED`로 끊긴다. `npm run mock -- --chat-off`면 챗봇이 503 `AI_UNAVAILABLE`이다.
   - `npm run mock -- --galaxy-demo`면 Galaxy 그래프(주제 단계 그래프, `GET /graph/topics`, 계약 `TopicGraph`)를 준다. 시작할 때 데모 주제·노트를 만들고, 하위 주제·키워드는 `mock/fakeGalaxy.mjs`의 고정 데이터다(가짜 서버 저장소에는 주제 계층이 없다). Galaxy 검색(`GET /graph/search?q=`, 계약 `GraphSearch`)도 이 옵션일 때만 있다(같은 이름 '타임아웃'이 두 경로에, 3단계 깊이 '패킷 페이싱' ◆, 미분류 '캐시', "이해 안 됨"(`confused`) 키워드 '3-way 핸드셰이크'·'TTL'). 이 옵션이 없으면 경로가 404라 그래프 화면은 페이지 그래프를 보인다.
+  - Galaxy의 “이해 안 됨”은 노드의 `? 이해 안 됨` 문구와 점선 테두리, 검색 결과·키워드 문서 목록의 같은 문구로 구분한다 (#49). 기존 ◆·주제 색·추천 점은 유지한다.
+  - `--galaxy-demo`는 TTL·3-way 핸드셰이크에 예시 표시를 준다. 기존 데모 키워드(예: WAL)를 `**WAL**`처럼 두 노트에 써 추천을 만든 뒤 “이해가 안 됨”으로 답하면 그래프·검색에도 반영된다. 같은 추천에 “이해함”·“알고 있던 내용”으로 답하면 해제되고, 같은 키워드에 다른 confused 추천이 남으면 유지된다. 고정 예시도 해당 키워드에 실제 mock 피드백이 생기면 그 상태를 우선한다. 근거 소실은 같은 revision에서 본문을 복원해도 해제되지 않는다.
   - `npm run mock -- --fail-feedback`면 추천 카드의 답(feedback)이 모두 500 `INTERNAL`이다. 카드를 노트에 끌어다 놓은 뒤 '이해함'을 보내지 못하는 경우(다시 보내기 → 카드 위 안내)를 본다.
   - `npm run mock -- --fail-note-save`면 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL`이다. 카드를 넣은 뒤 저장이 실패하는 경우(카드 위 "아직 저장되지 않았어요" → 다시 시도)를 본다.
   - `npm run mock -- --ai-off`: 지금 BE(AI-off)와 같게 `GET /capabilities`가 모두 `false`이고, 분석 요청은 503 `AI_UNAVAILABLE`, 그래프 경로는 404다. 앱은 이때 분석 상태를 조회하지 않고 패널·그래프 화면에 "아직 사용할 수 없습니다"를 보인다.
@@ -66,3 +68,25 @@ npm run build                    # 배포용 빌드 (dist/)
 - 브랜치: `feat/<영역>-<내용>`, `fix/<영역>-<내용>` (예: `feat/sidebar-topic-tree`)
 - 커밋 메시지: `[fe] 주제 트리 펼치기·접기`
 - `.env`, `.env.local`은 커밋하지 않는다.
+
+## 개발자 로그 대시보드 (FE #50)
+
+`/dev/logs`에서 분석 작업 목록·상세를 조회한다. 일반 사용자 앱에는 진입 버튼이 없고, 기존 로그인 뒤 BE의 개발자 권한 검사(`FORBIDDEN`)를 통과해야 한다. 실제 계정 허용 목록은 BE의 `CAPSTONE_DEVELOPER_EMAILS` 설정을 따른다(FE에는 이메일 목록을 넣지 않음). OAuth 로그인 후에도 이 경로로 돌아온다. 조회 전용이며 계정 분석 초기화·삭제 버튼은 넣지 않는다.
+
+- 상태·기간은 `GET /developer/analysis-jobs`의 `status`, `from`, `to`, `limit=50`으로 거른다. 목록은 요청 시각(`createdAt`) 최신순이다.
+- 통계와 사용자·노트·작업 ID 검색은 **현재 페이지 기준**이다. 전체 작업 수·노트 제목·멈춘 단계·추천 수는 목록 API가 주지 않아 지어내지 않는다. 단계·추천 집계는 작업 상세에서 확인한다.
+- 상세는 `GET /developer/analysis-jobs/{jobId}`로 받으며 입력 노트별 사실 추출 캐시, 단계·operation·시도 횟수·소요, 분석 결과·추천 가능 수와 피드백 기록 수를 보인다. 미완료 단계의 `durationMs=0`은 실제 소요가 아니므로 `—`로 표시한다. 반복 피드백 이벤트가 포함되어 `답 없음` 수를 역산하지 않는다.
+- 다음 페이지는 계약대로 마지막 행의 `createdAt`을 `to`(제외)에 넣는다. 같은 `createdAt`이 페이지 경계에 걸리면 항목이 누락될 수 있는 API 한계가 있으며, 완전한 순회에는 BE의 복합 커서 계약이 필요하다. 필터 변경·새로 고침은 첫 페이지로 돌아간다.
+- 개발자 응답은 서버 `no-store`, FE 쿼리는 사용자별 키·`staleTime=0`·`gcTime=0`을 사용한다. 요청 실패·권한 거부·오프라인 재조회 대기 때 과거 기록을 숨기고 세션 만료 시 로그 화면을 내린다. 만료 안내의 “다시 로그인”은 현재 URL을 새로 열어 상세 경로를 유지한다.
+
+mock 확인:
+
+```bash
+npm run mock -- --developer-demo  # 합성 작업 56건, 성공·실패·진행·대기·null 기록 포함
+VITE_API_BASE_URL=http://localhost:4010 npm run dev
+# http://localhost:5173/dev/logs → 개발용 로그인
+```
+
+기본 `npm run mock`는 개발자 API가 `403 FORBIDDEN`이다. `--developer-empty`는 빈 목록이며 `--delay 500`을 함께 쓰면 로딩 화면을 확인한다. 이 mock은 실제 사용자·운영 로그를 사용하지 않으며 AI-off와 독립적으로 조회된다.
+
+디자인: Figma `06 Wireframes · 개발자 도구`의 WD-01·WD-02·WD-03·빈 결과·로딩·실패 필터·성공 상세·Dark. 실제 계약에 없는 예시 정보와 미정 초기화 화면 WD-04는 제외했다. 토큰·Button·Icon·StatusPill은 기존 구현을 재사용하고 refresh 아이콘은 Figma 제공 SVG를 저장했다. 새로운 안내 문구는 이 절의 계약 차이·조회 범위를 설명하기 위해 기존 말투에 맞췄다.

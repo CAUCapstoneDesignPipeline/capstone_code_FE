@@ -140,7 +140,7 @@ export interface GalaxyNodeData {
   colorKey: TopicColorKey
   /**
    * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함).
-   * 값만 실어 두고 아직 그리지 않는다. 모양·색은 #49에서 정한다
+   * 기존 ◆·주제 색을 유지하고 라벨과 점선 테두리로 함께 표시한다 (#49)
    */
   confused: boolean
 }
@@ -178,24 +178,28 @@ export function galaxyElements(
   const topics = topicList.map((t) => ({
     data: {
       id: t.id,
-      label: `${t.name}\n${topicSubtitle(t, nested)}`,
+      label: `${t.name}\n${topicSubtitle(t, nested)}${t.hasConfused ? '\n? 이해 안 됨' : ''}`,
       kind: 'topic' as const,
       size: topicDiameter(t.keywordCount),
       colorKey: colorOf(t.id),
       confused: t.hasConfused,
     },
-    classes: ['topic', t.hasRecommended ? 'has-recommended' : ''].filter(Boolean).join(' '),
+    classes: ['topic', t.hasRecommended ? 'has-recommended' : '', t.hasConfused ? 'confused' : '']
+      .filter(Boolean)
+      .join(' '),
   }))
   const keywords = keywordList.map((k) => ({
     data: {
       id: k.id,
-      label: k.label,
+      label: `${k.label}${k.confused ? '\n? 이해 안 됨' : ''}`,
       kind: 'keyword' as const,
       size: keywordDiameter(k.conceptCount),
       colorKey: colorOf(k.id),
       confused: k.confused,
     },
-    classes: ['keyword', isRecommendedKeyword(k) ? 'recommended' : ''].filter(Boolean).join(' '),
+    classes: ['keyword', isRecommendedKeyword(k) ? 'recommended' : '', k.confused ? 'confused' : '']
+      .filter(Boolean)
+      .join(' '),
   }))
 
   const ids = new Set([...topics, ...keywords].map((n) => n.data.id))
@@ -368,11 +372,12 @@ export function arrivalZoom(zoom: number, baseZoom: number): number {
 export function searchResultMeta(r: {
   kind: 'topic' | 'keyword'
   origin: 'extracted' | 'generated'
+  confused?: boolean
   path: readonly GalaxyStep[]
 }): string {
   const kind = r.kind === 'topic' ? '주제' : r.origin === 'generated' ? '키워드 ◆' : '키워드'
   const names = r.path.map((s) => (s.id === UNASSIGNED_TOPIC_ID ? UNASSIGNED_NAME : s.name))
-  return `${kind} · ${['전체', ...names].join(' › ')}`
+  return `${kind}${r.confused ? ' · ? 이해 안 됨' : ''} · ${['전체', ...names].join(' › ')}`
 }
 
 /** 검색창에서 누른 키로 할 일 */
