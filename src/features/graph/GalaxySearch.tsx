@@ -130,7 +130,7 @@ export function GalaxySearch({ onSelect }: Props) {
                 <span className={styles.searchName}>
                   <Highlight text={r.name} query={q} />
                 </span>
-                <span className={styles.searchMeta}>{searchResultMeta(r)}</span>
+                <SearchMeta meta={searchResultMeta(r)} />
               </li>
             ))}
           </ul>
@@ -146,5 +146,16 @@ export function GalaxySearch({ onSelect }: Props) {
         </div>
       )}
     </div>
+  )
+}
+
+/** 검색 결과 둘째 줄. "이해 안 됨"만 빨간 글자 (12/01 결정) */
+function SearchMeta({ meta }: { meta: ReturnType<typeof searchResultMeta> }) {
+  return (
+    <span className={styles.searchMeta}>
+      {meta.kind} ·{' '}
+      {meta.confused && <span className={styles.confusedText}>{meta.confused} · </span>}
+      {meta.path}
+    </span>
   )
 }

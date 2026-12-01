@@ -11,6 +11,7 @@ import {
   type GalaxyElements,
   type Point,
 } from './galaxy'
+import { drawMarks, KEYWORD_FONT_SIZE, KEYWORD_LABEL_MARGIN } from './galaxyMarks'
 import { GALAXY_SEARCH_STEP_MS } from './galaxyNavigate'
 import { GalaxyZoomGate, zoomLimits } from './galaxyZoom'
 import styles from './GraphView.module.css'
@@ -49,9 +50,13 @@ interface Props {
 const MAX_FIT_ZOOM = 1.2
 const FIT_PADDING = 60
 const TOPIC_FONT_SIZE = 13
-const KEYWORD_FONT_SIZE = 12
 /** 안에 추천 지식이 있는 주제의 점 (W3-22d RecommendMark 12) */
 const MARK = 12
+/** 라벨 아래 따로 그리는 줄(marks)의 글자 크기 */
+const MARK_FONT_SIZE = 11
+/** "이해 안 됨" 빨간 바깥 링: 노드 테두리 밖으로 띄우는 간격과 굵기 (W3-23c) */
+const CONFUSED_RING_GAP = 3
+const CONFUSED_RING_WIDTH = 2
 /** − + 버튼 한 번에 바꾸는 배율 */
 export const GALAXY_BUTTON_ZOOM = 1.4
 
@@ -65,6 +70,8 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
   const ink = resolveColor('color-ink', theme)
   const muted = splitAlpha(resolveColor('color-ink-muted', theme))
   const recommended = resolveColor('color-recommended', theme)
+  const danger = resolveColor('color-status-danger', theme)
+  const canvas = resolveColor('color-canvas', theme)
   const font = getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim()
   return [
     // 주제 (W3-22d·e 큰 원): 주제 색 옅은 바탕 + 주제 색 테두리, 이름과 "하위 주제 N · 키워드 N" 두 줄
@@ -118,7 +125,7 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         'font-weight': 500,
         'text-valign': 'bottom',
         'text-halign': 'center',
-        'text-margin-y': 4,
+        'text-margin-y': KEYWORD_LABEL_MARGIN,
         'text-wrap': 'wrap',
       },
     },
@@ -140,11 +147,39 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
         color: recommended,
       },
     },
-    // 이해 안 됨: ◆·주제 색·추천 점을 유지하고 점선 테두리와 라벨 문구로 구분한다 (#49)
+    // 이해 안 됨: 노드의 모양·색(◆·주제 색·추천 점)은 그대로 두고 빨간 바깥 링을 더한다 (12/01 결정, W3-23c).
+    // 빨간 "? 이해 안 됨" 문구는 라벨 아래 따로 그린다 (node.mark)
     {
       selector: 'node.confused',
-      style: { 'border-width': 2, 'border-style': 'dashed', 'border-color': ink },
+      style: {
+        'outline-width': CONFUSED_RING_WIDTH,
+        'outline-color': danger,
+        'outline-offset': CONFUSED_RING_GAP,
+        'outline-opacity': 1,
+      },
     },
+    // 라벨 아래 따로 그리는 줄. 누를 수 없고 배치·줌 판단에도 끼지 않는다
+    {
+      selector: 'node.mark',
+      style: {
+        width: 1,
+        height: 1,
+        'background-opacity': 0,
+        'border-width': 0,
+        events: 'no',
+        label: 'data(label)',
+        'font-family': font || 'sans-serif',
+        'font-size': MARK_FONT_SIZE,
+        'font-weight': 500,
+        'text-valign': 'center',
+        'text-halign': 'center',
+        // 지나가는 선이 글자를 가리지 않게 바탕색을 깐다
+        'text-background-color': canvas,
+        'text-background-opacity': 0.85,
+        'text-background-padding': '1px',
+      },
+    },
+    { selector: 'node.mark-confused', style: { color: danger } },
     {
       selector: 'edge',
       style: {
@@ -325,7 +360,7 @@ export function GalaxyCanvas(props: Props) {
     if (!elements) return
     const sameIds =
       !newLevel &&
-      cy.nodes().length === elements.nodes.length &&
+      cy.nodes(':not(.mark)').length === elements.nodes.length &&
       elements.nodes.every((n) => cy.getElementById(n.data.id).nonempty())
     if (sameIds) {
       cy.batch(() => {
@@ -336,6 +371,7 @@ export function GalaxyCanvas(props: Props) {
         }
         cy.edges().remove()
         cy.add(elements.edges.map((e) => ({ group: 'edges' as const, data: e.data })))
+        drawMarks(cy)
       })
       return
     }
@@ -344,7 +380,8 @@ export function GalaxyCanvas(props: Props) {
     gate.pause()
     // 같은 단계를 다시 받았으면 남은 노드는 그 자리에서 시작한다
     const kept = new Map<string, Point>()
-    if (!newLevel) cy.nodes().forEach((n) => void kept.set(n.id(), { ...n.position() }))
+    if (!newLevel)
+      cy.nodes(':not(.mark)').forEach((n) => void kept.set(n.id(), { ...n.position() }))
     cy.elements().remove()
     cy.add([
       ...elements.nodes.map((n) => ({ group: 'nodes' as const, data: n.data, classes: n.classes })),
@@ -373,6 +410,8 @@ export function GalaxyCanvas(props: Props) {
         idealEdgeLength: 160,
       } as cytoscape.LayoutOptions).run()
     }
+    // 라벨 아래 줄은 배치가 끝난 자리에 둔다 (배치에 끼면 노드처럼 밀려난다)
+    drawMarks(cy)
     // 맞추기 전에 줌 한계를 풀고, 맞춘 배율에 맞춰 다시 정한다 (축소 한계 < 위로 가는 기준)
     cy.minZoom(1e-4)
     cy.maxZoom(1e4)
