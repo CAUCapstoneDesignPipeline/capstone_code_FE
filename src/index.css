@@ -1,43 +1,53 @@
 /*
- * 디자인 토큰. Figma CAPSTONE "01 Foundations"의 변수·텍스트 스타일과 이름을 맞춘다.
+ * 디자인 토큰. Figma CAPSTONE "01 Foundations"의 변수·텍스트 스타일과 이름을 맞춘다. 색은 "10 Oura · Foundations"를 따른다.
  * 값을 바꿀 때는 Figma를 먼저 고치고 여기를 따라 고친다.
  */
 :root {
-  /* Color */
-  --color-canvas: #f7f7f4;
-  --color-ink: #26251e;
-  --color-ink-muted: rgb(38 37 30 / 0.6);
-  --color-surface-card: #f2f1ed;
-  --color-surface-muted: #e6e5e0;
-  --color-surface-emphasis: #ebeae5;
-  --color-surface-selected: #e1e0db;
-  /** 카드·말풍선처럼 바탕 위로 떠 보이는 면 (Figma에는 흰색 값으로만 있다) */
-  --color-surface-raised: #fff;
-  /** 텍스트 링크 전용. 버튼·강조에 쓰지 않는다 */
-  --color-accent-link: #f54e00;
-  --color-border-ghost: rgb(38 37 30 / 0.2);
-  --color-border-subtle: rgb(38 37 30 / 0.1);
-  --color-scrim: rgb(38 37 30 / 0.16);
-  /** 노트에 넣은 추천 지식 (Figma 변수 color/recommended, W3-22c) */
-  --color-recommended: #7f77dd;
-  /** 상태 색 (Figma 변수 color/status-success·status-danger, WD-01). 그래프의 "이해 안 됨" 표시도 danger를 쓴다 */
-  --color-status-success: #2e7d4f;
-  --color-status-danger: #c2372b;
+  /* Color: Oura 라이트 (DESIGN.md, Figma "10 Oura · Foundations") */
+  --color-canvas: #f7f1e8;
+  --color-ink: #1c1b1a;
+  --color-ink-muted: #6e6a63;
+  --color-surface-card: #f1eadf;
+  --color-surface-muted: #e9e1d4;
+  /** 사이드바 hover, 챗봇의 내 말풍선. Oura에 따로 없어 면 보조와 같은 값 */
+  --color-surface-emphasis: #e9e1d4;
+  --color-surface-selected: #e1dcd3;
+  /** 대화상자·결론 카드처럼 바탕 위로 떠 보이는 면 (면 강조) */
+  --color-surface-raised: #fbf7f0;
+  /** 기본 버튼과 결론. 강조색은 note-a·note-b·primary 셋뿐이다 */
+  --color-primary: #6b443d;
+  --color-on-primary: #f7f1e8;
+  /** 근거 A·B 표시 */
+  --color-note-a: #af751b;
+  --color-note-b: #7b886d;
+  /** 링크·추천·성공·주의는 무채색 하나로 쓰고 아이콘과 글자로 구분한다 */
+  --color-accent-link: #4a4741;
+  --color-border-ghost: #cfc8bb;
+  --color-border-subtle: #e1dcd3;
+  --color-scrim: rgb(28 27 26 / 0.28);
+  --color-toast: #39221e;
+  --color-on-toast: #f7f1e8;
+  /** 노트에 넣은 추천 지식 */
+  --color-recommended: #4a4741;
+  /** 상태 색. 그래프의 "이해 안 됨" 표시도 danger를 쓴다 */
+  --color-status-success: #4a4741;
+  --color-status-warning: #4a4741;
+  --color-status-danger: #e33a22;
 
   /*
-   * 그래프 주제 색 (안, 디자인 미정). dataviz 기본 범주 팔레트 8칸을 만든 순서대로 쓴다.
-   * canvas 위에서 색맹 구분 검사는 통과했지만 2~5번은 대비가 3:1 아래라 노드에 항상 이름을 붙이고 범례를 둔다.
+   * 그래프 주제 색. 1·2는 노트 A·B 색, 3~8은 같은 명도(OKLCH L 0.60)·채도(C 0.085)에서 색상만 돌렸다.
+   * 강조색 세 가지 원칙의 예외로 그래프 주제에만 쓴다. canvas 대비 3.4~3.7:1이라 노드에 항상 이름을 붙이고 범례를 둔다.
    */
-  --color-topic-1: #2a78d6;
-  --color-topic-2: #eb6834;
-  --color-topic-3: #1baf7a;
-  --color-topic-4: #eda100;
-  --color-topic-5: #e87ba4;
-  --color-topic-6: #008300;
-  --color-topic-7: #6250d6;
-  --color-topic-8: #e34948;
-  --color-topic-other: #8a897f;
-  --color-topic-none: #c4c3bb;
+  --color-topic-1: #af751b;
+  --color-topic-2: #7b886d;
+  --color-topic-3: #5d82b2;
+  --color-topic-4: #ad6c62;
+  --color-topic-5: #368e9c;
+  --color-topic-6: #9072a6;
+  --color-topic-7: #4a9073;
+  --color-topic-8: #a96b83;
+  --color-topic-other: #6e6a63;
+  --color-topic-none: #a8a5a0;
 
   /* Radius */
   --radius-card: 4px;
@@ -91,35 +101,44 @@
 }
 
 /*
- * 다크 테마 (안, Figma 미정). <html data-theme="dark">일 때 색 토큰만 바꾼다. 테마 고르기는 src/lib/theme.ts.
- * 밝은 테마와 같은 따뜻한 회색 계열을 뒤집고, 주제 색은 어두운 canvas 위 대비가 3:1 이상이 되게 밝혔다.
+ * 다크 테마: Oura 다크 (DESIGN.md dark-*, Figma "23~26 Oura Dark"). <html data-theme="dark">일 때 색 토큰만 바꾼다.
+ * 테마 고르기는 src/lib/theme.ts.
  */
 :root[data-theme='dark'] {
-  --color-canvas: #1c1b18;
-  --color-ink: #ecebe6;
-  --color-ink-muted: rgb(236 235 230 / 0.6);
-  --color-surface-card: #24231f;
-  --color-surface-muted: #302f2a;
-  --color-surface-emphasis: #2b2a26;
-  --color-surface-selected: #3a3934;
-  --color-surface-raised: #282723;
-  --color-accent-link: #ff7a3d;
-  --color-border-ghost: rgb(236 235 230 / 0.2);
-  --color-border-subtle: rgb(236 235 230 / 0.1);
-  --color-scrim: rgb(0 0 0 / 0.5);
-  --color-status-success: #6fcf97;
-  --color-status-danger: #f0796c;
+  --color-canvas: #14100c;
+  --color-ink: #f7f1e8;
+  --color-ink-muted: #a8a5a0;
+  --color-surface-card: #211a14;
+  --color-surface-muted: #2e2820;
+  --color-surface-emphasis: #2e2820;
+  --color-surface-selected: #3a322a;
+  --color-surface-raised: #2a221b;
+  --color-primary: #a86f63;
+  --color-on-primary: #14100c;
+  --color-note-a: #ddaa61;
+  --color-note-b: #849671;
+  --color-accent-link: #cabfb0;
+  --color-border-ghost: #4a4036;
+  --color-border-subtle: #2e2820;
+  --color-scrim: rgb(10 8 6 / 0.6);
+  --color-toast: #2e2820;
+  --color-on-toast: #f7f1e8;
+  --color-recommended: #cabfb0;
+  --color-status-success: #cabfb0;
+  --color-status-warning: #cabfb0;
+  --color-status-danger: #e33a22;
 
-  --color-topic-1: #5b9cf0;
-  --color-topic-2: #f08257;
-  --color-topic-3: #2fc48f;
-  --color-topic-4: #f2b33a;
-  --color-topic-5: #ef94b8;
-  --color-topic-6: #3fae3f;
-  --color-topic-7: #9585f0;
-  --color-topic-8: #f06b6a;
-  --color-topic-other: #9c9b92;
-  --color-topic-none: #5a5952;
+  /* 주제 3~8은 OKLCH L 0.72 · C 0.085. canvas 대비 7.3~8:1 */
+  --color-topic-1: #ddaa61;
+  --color-topic-2: #849671;
+  --color-topic-3: #80a7d9;
+  --color-topic-4: #d59185;
+  --color-topic-5: #5eb3c2;
+  --color-topic-6: #b596cd;
+  --color-topic-7: #6fb697;
+  --color-topic-8: #d08ea7;
+  --color-topic-other: #a8a5a0;
+  --color-topic-none: #6e665c;
 
   color-scheme: dark;
 }

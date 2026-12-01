@@ -131,7 +131,7 @@
  * 인용 블록의 줄마다 입히므로 첫 줄(제목)과 마지막 줄에만 위아래 여백과 모서리를 준다.
  */
 .editor :global(.cm-lp-callout) {
-  --callout-color: var(--color-topic-1);
+  --callout-color: var(--color-accent-link);
   padding: 0 var(--space-16) 0 var(--space-12);
   border-left: 3px solid var(--callout-color);
   background: color-mix(in srgb, var(--callout-color) 9%, transparent);
@@ -143,7 +143,7 @@
 }
 
 .editor :global(.cm-lp-callout-warning) {
-  --callout-color: var(--color-topic-4);
+  --callout-color: var(--color-status-warning);
 }
 
 .editor :global(.cm-lp-callout-title) {

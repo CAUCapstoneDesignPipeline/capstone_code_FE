@@ -13,8 +13,8 @@
   gap: var(--space-8);
   padding: var(--space-12) var(--space-16);
   border-radius: var(--radius-card);
-  background: var(--color-ink);
-  color: var(--color-canvas);
+  background: var(--color-toast);
+  color: var(--color-on-toast);
   font: var(--text-ui-body-sm);
   white-space: nowrap;
   pointer-events: auto;

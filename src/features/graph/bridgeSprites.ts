@@ -5,8 +5,9 @@ import type { TopicColorKey } from '../../lib/topicColors'
 
 export type Rgb = readonly [number, number, number]
 
-const WHITE: Rgb = [255, 255, 255]
-const BLACK: Rgb = [0, 0, 0]
+// 하이라이트와 그늘에 섞는 색. 순백·순흑 대신 Oura 팔레트의 가장 밝은 면(#fbf7f0)과 글자색(#1c1b1a)을 쓴다
+const WHITE: Rgb = [251, 247, 240]
+const BLACK: Rgb = [28, 27, 26]
 
 export function mix(a: Rgb, b: Rgb, t: number): Rgb {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -112,8 +113,8 @@ export interface BridgePalette {
 const palettes = new Map<Theme, BridgePalette>()
 
 const FALLBACK: Record<Theme, { canvas: Rgb; ink: Rgb; raised: Rgb }> = {
-  light: { canvas: [247, 247, 244], ink: [38, 37, 30], raised: [255, 255, 255] },
-  dark: { canvas: [28, 27, 24], ink: [236, 235, 230], raised: [40, 39, 35] },
+  light: { canvas: [247, 241, 232], ink: [28, 27, 26], raised: [251, 247, 240] },
+  dark: { canvas: [20, 16, 12], ink: [247, 241, 232], raised: [42, 34, 27] },
 }
 
 export function bridgePalette(theme: Theme): BridgePalette {
@@ -137,7 +138,7 @@ export function topicRgb(key: TopicColorKey, theme: Theme): Rgb {
   return (
     readToken(`color-${key}`, theme) ??
     readToken('color-topic-other', theme) ??
-    (theme === 'dark' ? [156, 155, 146] : [138, 137, 127])
+    (theme === 'dark' ? [168, 165, 160] : [110, 106, 99])
   )
 }
 

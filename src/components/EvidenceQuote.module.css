@@ -33,6 +33,15 @@
   font: 400 12px/20px var(--font-code);
 }
 
+/* 근거 A·B는 노트 A·B 색으로 표시한다 (Figma Oura) */
+.label[data-label='A'] {
+  color: var(--color-note-a);
+}
+
+.label[data-label='B'] {
+  color: var(--color-note-b);
+}
+
 .body {
   display: flex;
   flex: 1;

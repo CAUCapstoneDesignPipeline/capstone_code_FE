@@ -68,8 +68,8 @@ function drawStars(
   const palette = bridgePalette(theme)
   const random = mulberry32(977 + index * 131)
   const count = Math.min(520, Math.round((w * h) / layer.per))
-  // 어두운 테마는 따뜻한 흰 별, 밝은 테마는 연한 회색 점
-  const base: Rgb = theme === 'dark' ? [255, 248, 236] : mix(palette.ink, palette.canvas, 0.25)
+  // 어두운 테마는 바탕 글자색의 별, 밝은 테마는 연한 회색 점
+  const base: Rgb = theme === 'dark' ? palette.ink : mix(palette.ink, palette.canvas, 0.25)
   const strength = theme === 'dark' ? 0.78 : 0.34
   for (let i = 0; i < count; i++) {
     const x = random() * w
@@ -79,8 +79,9 @@ function drawStars(
     const tint = random()
     let color = base
     if (theme === 'dark') {
-      if (tint < 0.16) color = [196, 216, 255]
-      else if (tint > 0.88) color = [255, 214, 178]
+      // 별 몇 개만 따뜻한 회색(#cabfb0)과 노트 A 금색(#ddaa61) 쪽으로 기울인다
+      if (tint < 0.16) color = [202, 191, 176]
+      else if (tint > 0.88) color = mix(palette.ink, [221, 170, 97], 0.35)
     }
     if (theme === 'dark' && index === 2 && size > 1.45) {
       // 가까운 큰 별에는 옅은 번짐을 둔다
@@ -166,13 +167,13 @@ export function BridgeBackdrop({ theme, still, ref }: BridgeBackdropProps) {
       const light = ctx.createRadialGradient(lx, ly, 0, lx, ly, reach)
       if (theme === 'dark') {
         ctx.globalCompositeOperation = 'lighter'
-        light.addColorStop(0, rgba([255, 236, 214], 0.05))
-        light.addColorStop(0.5, rgba([255, 236, 214], 0.018))
-        light.addColorStop(1, rgba([255, 236, 214], 0))
+        light.addColorStop(0, rgba(palette.ink, 0.05))
+        light.addColorStop(0.5, rgba(palette.ink, 0.018))
+        light.addColorStop(1, rgba(palette.ink, 0))
       } else {
-        light.addColorStop(0, rgba([255, 255, 255], 0.7))
-        light.addColorStop(0.55, rgba([255, 255, 255], 0.22))
-        light.addColorStop(1, rgba([255, 255, 255], 0))
+        light.addColorStop(0, rgba(palette.raised, 0.7))
+        light.addColorStop(0.55, rgba(palette.raised, 0.22))
+        light.addColorStop(1, rgba(palette.raised, 0))
       }
       ctx.fillStyle = light
       ctx.fillRect(0, 0, width, height)
