@@ -20,6 +20,9 @@
   --color-scrim: rgb(38 37 30 / 0.16);
   /** 노트에 넣은 추천 지식 (Figma 변수 color/recommended, W3-22c) */
   --color-recommended: #7f77dd;
+  /** 상태 색 (Figma 변수 color/status-success·status-danger, WD-01). 그래프의 "이해 안 됨" 표시도 danger를 쓴다 */
+  --color-status-success: #2e7d4f;
+  --color-status-danger: #c2372b;
 
   /*
    * 그래프 주제 색 (안, 디자인 미정). dataviz 기본 범주 팔레트 8칸을 만든 순서대로 쓴다.
@@ -104,6 +107,8 @@
   --color-border-ghost: rgb(236 235 230 / 0.2);
   --color-border-subtle: rgb(236 235 230 / 0.1);
   --color-scrim: rgb(0 0 0 / 0.5);
+  --color-status-success: #6fcf97;
+  --color-status-danger: #f0796c;
 
   --color-topic-1: #5b9cf0;
   --color-topic-2: #f08257;

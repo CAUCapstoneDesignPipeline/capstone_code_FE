@@ -1,10 +1,9 @@
 # TODO (FE)
 
-- 기준일: 2026-11-29
-- 확인 범위: BE·AI·docs에서 `git pull --ff-only` 완료 후 코드·계약·Git 이력을 대조했다. GitHub PR 상태 직접 조회와 실제 서버·운영 배포 검증은 하지 않았다.
-- 확인한 source: FE 작업 base `361a61c` (`origin/main`, fetch 완료), BE `d2b259b` (`dev`, pull 완료), AI `c9e8d52` (`develop`, pull 완료), docs `9c6cb86` (`main`, pull 완료).
-- BE는 fetch된 `origin/main` **`5e70c84`**도 `git show`로 읽었다. 최신 폴더 계층·Galaxy·검색·confused 표시·개발자 API는 이 source를 기준으로 한다. 로컬 BE 체크아웃은 `dev`를 유지했으므로 그대로 실행하면 최신 `main` 기능이 없는 점에 주의한다.
-- 현재 작업 브랜치: `feat/49-graph-confused` (최신 FE `origin/main`에서 시작). 이전 `docs/refresh-fe-todo`의 미커밋 TODO 현행화 내용은 보존해 함께 갱신했다. FE main에는 #53의 Galaxy 계약·mock 필드 반영까지 들어왔다.
+- 기준일: 2026-12-01
+- 확인 범위: FE PR·Issue 상태는 GitHub에서 직접 조회했다(`gh`). BE·docs의 Issue(#157·#166·#170)와 PR도 GitHub에서 읽었다. BE #157은 BE PR #171로 `main`에 병합됐고 계약은 docs #33(`66e38b7`)이다. 로컬 `be/` 체크아웃은 오래되어 BE 코드는 GitHub 기준으로 본다. 실제 서버·운영 배포 검증은 하지 않았다.
+- 확인한 source: FE `origin/main` **`89e79a3`** (#60 병합). 11/29 현행화의 BE `origin/main` `5e70c84`, AI `develop` `c9e8d52`, docs `main` `9c6cb86` 대조 결과는 그대로 둔다.
+- 열린 FE PR: #61 → #62 → #63 (12/01 Galaxy 결정, 차례로 쌓음. B5-1). 이 TODO 갱신 PR은 `main`에서 따로 시작했다.
 - 기존 문서에 기록된 파이널 데모 일정은 **2026-12-04(금)**이다 (`../docs/product/overview.md`, `../docs/team/current-decisions.md`). 일정 변경 여부는 별도 확인이 필요하다.
 
 체크된 항목은 로컬 source에 구현이 있다는 뜻이다. mock·단위 테스트·실제 BE/AI·운영 검증을 서로 구분한다. 아래 우선순위는 이번 현행화의 제안이며 새로운 팀 합의를 뜻하지 않는다.
@@ -33,8 +32,10 @@
 - [x] 공통 `EvidenceQuote` — `f4a20fc` (#30), `src/components/EvidenceQuote.tsx`.
 - [x] 분석 요청 debug 버튼 — `915a0fa`, `a4cb3b3` (#40·#42). 현재 Dockerfile은 배포 빌드에서도 표시하도록 설정함. 최종 사용자 기능·위치는 C에서 결정.
 - [x] Galaxy 2D·단계 이동·검색의 FE/mock 구현 — `cac31dd`, `54cceca` (#44·#46 관련). 실제 BE 연결 완료를 뜻하지 않음.
+- [x] 그래프 "이해 안 됨" 표시(#49), 개발자 로그 대시보드(#50), MCP 연결 동의 화면(#54)과 로그인 경로 통합 — #60으로 병합(`89e79a3`). #56·#59는 #60과 중복이라 닫음. OAuth 메타데이터 프록시(#55)는 #58로 병합.
+- [ ] Issue #49·#50이 아직 OPEN이다(#60 본문이 `Closes`로 잇지 않아 자동으로 닫히지 않음). 사람이 확인 후 닫는다.
 
-위 항목은 현재 이력에 반영되어 있어 기존 #26·#28·#29·#30의 병합 순서와 충돌 해결을 다음 작업에서 제거했다. GitHub의 현재 open/closed 상태를 조회한 것은 아니다.
+#26·#28·#29·#30·#32·#45·#53·#57·#58·#60은 GitHub에서 MERGED를 확인했다(2026-12-01).
 
 ## B. 다음 작업
 
@@ -88,8 +89,9 @@
 - [x] `GALAXY_REFRESH_REASONS`·`refreshGalaxy`로 갱신 사유 통합: 추천 완료·모든 피드백 성공·주제 생성/삭제/이름 변경·노트 삭제/주제 이동. 본문 저장만으로 갱신하지 않음.
 - [x] BE #141·#143·#144의 구현과 docs 계약을 원격 main 이력에서 확인. 더 이상 API 신설·계약 작성 대기가 아님. 단, 실제 서비스에 배포됐는지는 확인하지 않음.
 - [ ] 최신 BE 실행 기준을 정하고 실제 Galaxy·검색 연결 검증. 로컬 `be/dev`에는 없으므로 pull 성공만으로 이 경로를 사용할 수 있다고 보고하지 않음.
+- [ ] **운영(https://capsnote.art)의 실제 BE로 Galaxy 단계 이동(최상위 → 하위 주제 → 키워드)과 검색(도착·미분류·같은 이름 경로)을 확인 (#52).** #52는 로그인이 필요해 실제 BE로 확인하지 못했다. 데모(12/04) 전에 한다.
 - [x] FE main #53에서 `src/api/topicGraph.ts`·`src/api/graphSearch.ts` 및 mock을 Galaxy 계약에 맞추고 오래된 주석 정리. 전체 schema 재생성은 B2에 남김. 기존 FE 추가 가정이던 `childTopicCount`, `hasRecommended`, `topicId`, `unassigned`, `/graph/topics/none`, 검색 `origin`·미분류 `path`는 docs 계약에 반영됨.
-- [x] Issue #49: 주제·미분류 `hasConfused`, 키워드·검색 결과 `confused` 표시 구현. 사용자가 선택한 “기존 ◆·주제 색 유지 + ?·이해 안 됨 문구”를 적용하고 점선 테두리 및 키워드 문서 목록 문구를 추가. API 타입·mock 필드는 선행 #53에 포함됨.
+- [x] Issue #49: 주제·미분류 `hasConfused`, 키워드·검색 결과 `confused` 표시 구현. 사용자가 선택한 “기존 ◆·주제 색 유지 + ?·이해 안 됨 문구”를 적용하고 점선 테두리 및 키워드 문서 목록 문구를 추가. API 타입·mock 필드는 선행 #53에 포함됨. 점선 테두리는 12/01 결정으로 빨간 바깥 링으로 바뀐다(B5-1, #61).
 - [x] Issue #49: 모든 피드백 성공 후 이전 Galaxy·검색 조회를 취소하고 무효화. 실패 시 서버 상태 유지. mock에서 confused → known/understood 해제·다중 추천 유지·근거 소실을 검증. 실제 BE/AI 통합·브라우저 시각 검증은 미완료(이번 실행의 브라우저 접근 호스트 불가).
 - [ ] 폴더 사이드바 트리: `Topic.parentId`로 구성, 하위 폴더 생성·이동·펼치기 구현. 생성은 `parentId`, 이동은 `PUT /topics/{id}/parent {parentId}`를 사용하며 자기 자신·자손으로 이동 오류도 처리.
 - [ ] **폴더 정렬 계약 우선 수정**: 현재 `reorderTopics(topicIds)`는 전체 목록을 보내지만 BE는 `{parentId, topicIds}`로 같은 부모의 직계 자식 전체만 받음. 계층 데이터에서 전체 ID를 보내면 `TOPIC_ORDER_CONFLICT`가 날 수 있음. 409의 `details.current`로 트리를 갱신하는 흐름도 확인.
@@ -98,6 +100,23 @@
 - [ ] 노드 키보드 선택 구현. 현재 경로·줌 버튼과 검색의 키보드 이동은 가능하지만 그래프 노드 직접 선택은 불가. 페이지 그래프도 확인.
 - [ ] 줌·검색 이동 실측 후 필요할 때 조정: `GALAXY_LEVEL_ZOOM=1.8`, `GALAXY_LEVEL_QUIET_MS=400`, `GALAXY_WHEEL_FRESH_MS=300`, `GALAXY_SEARCH_STEP_MS=350`, `GALAXY_ARRIVAL_ZOOM=1.4`.
 - [ ] 2D/3D 토글과 라이브러리 검토 — 기본 연동 이후 우선순위·데모 포함 여부 결정.
+
+#### B5-1. 12/01 Galaxy 결정 (Figma `05 Wireframes · 3단 레이아웃` W3-23a·b·c)
+
+결정: 선 = 두 키워드의 개념 사이에 AI가 뽑은 관계(evidence_lost 제외)가 하나 이상. 주제–하위 주제 계층은 선으로 그리지 않고 단계 이동으로 둔다. 아래 PR은 차례로 쌓여 있다(#61 → #62 → #63). 앞 PR이 병합되면 다음 PR의 base를 `main`으로 바꾼다.
+
+- [ ] **#61 이해 안 됨 표시 변경** (BE 의존 없음): 노드 모양·색은 그대로 두고 빨간 바깥 링 + 라벨 아래 빨간 `? 이해 안 됨`(`color-status-danger`, 전역 토큰으로 옮김). 검색 결과·키워드 팝업 문구도 빨강. 리뷰·병합 대기.
+- [ ] **#62 다른 주제 키워드(손님, B안)** (계약 확정: docs #33 · BE #171, BE `main`에 있음): 빈 원 + home 주제 색 테두리 + `DB ↗`, 손님과의 선은 점선, 손님끼리 선 없음. 손님 팝업(관계·근거 문장·노트 열기·`DB에서 보기 →`), 누른 손님의 선 진하게, 상단 요약 `다른 주제 키워드 N`. 리뷰·병합 대기.
+- [ ] **#63 "이해가 안 됨" 지식 노드 ◇** (mock): 빈 마름모 + 빨간 테두리·이름 + `? 이해 안 됨`. 경로 키워드와 실선(주제 안)·점선(손님). understood면 ◆, known·근거 소실이면 BE가 뺀다. ◇를 누르면 그래프 위 팝업에 기존 챗봇(W3-03). 검색은 `키워드 ◇`. 리뷰·병합 대기.
+- [x] **손님 키워드 계약 확정 (BE #157 → BE PR #171, docs #33)**: `KeywordNode.external`·`homePath`, `Edge.relationCount`·`evidence`(최대 3개). 이름·모양이 #62의 가정과 같아 코드 변경 없이 주석·mock만 정리했다. 손님은 관계 수가 많은 순으로 최대 20개. FE 타입은 이전 BE 대비 선택 필드로 둔다.
+- [ ] **운영에서 손님 키워드 확인 (#62 병합 후)**: 손님 빈 원·점선, 팝업의 근거 문장·노트 열기(강조), `DB에서 보기 →`.
+- [ ] **계약 반영 전 가정 (BE #170)** — 계약 PR이 나오면 `src/api/topicGraph.ts`·`src/api/graphSearch.ts`의 필드와 읽기 함수(`keywordUnderstanding`·`keywordRecommendation`)만 고친다. 모두 선택 필드라 지금 BE에서는 전처럼 그린다.
+  - `KeywordNode.understanding`, `GraphSearchResult.understanding` (#63)
+  - `KeywordNode.recommendation` (#63): **BE #170 제안에 없는 값**. ◇의 챗봇에 추천 id·내용이 필요하고 계약에 추천 단건 조회가 없어 사용자 결정으로 가정했다. BE #170에 덧붙일 요청 초안은 #63 설명에 있다(이슈에는 올리지 않음).
+- [ ] BE #170 논의 항목의 결과 반영: ◇의 소속 주제(근거 노트가 두 주제에 걸칠 때), known 처리(제거/숨김).
+- [ ] 다크 테마에서 주제 색 topic-2(`#f08257`)와 `color-status-danger`(`#f0796c`)가 비슷하다. 링을 띄워 구분은 되지만 색은 디자인 확인 (#61).
+- [ ] 챗봇 팝업 크기(380×600)와 손님 팝업 문구 일부는 Figma 값이 아니라 패널·기존 말투에 맞췄다. 디자인 확인 (#62·#63).
+- [ ] 기존 문제: 개발 모드(StrictMode)에서 아직 열리지 않은 노트로 근거 이동(W3-12)하면 강조가 바로 사라진다. 노트를 받은 뒤 처음 그려지는 본문 편집기만 StrictMode가 다시 만들고 `NotePane`의 강조 effect는 다시 돌지 않는다. 운영 빌드에서는 유지된다(`vite preview`로 확인). 추천 카드의 근거 이동도 같은 경로다 (#62에서 발견).
 
 근거: docs `api/openapi.yaml`의 `Topic`·`TopicMove`·`TopicOrder`·`TopicGraph`·`GraphSearch`, BE `origin/main:concept/controller/GraphController.java` 및 주제·그래프 DTO. Galaxy 404 시 페이지 그래프 fallback, 검색 404 시 비활성 안내는 구버전 BE 대응으로 유지할 수 있다. 최신 BE에서의 실제 응답·탐색·검색 도착·미분류·동일 이름 경로는 별도 검증한다.
 
@@ -146,9 +165,8 @@
 - [x] docs `main` `9c6cb86`의 개발자 목록·상세 API 클라이언트, 상태·기간 필터, 현재 페이지 검색·통계·이전/다음·새로 고침 구현. 상세에는 단계·실패 위치·입력 캐시·결과·피드백 이벤트 집계를 표시.
 - [x] 기존 로그인과 OAuth 복귀 연결, BE `FORBIDDEN` 처리. 오류·권한 거부·오프라인 재조회 대기 시 과거 데이터 비노출. 세션 만료 시 개발자 로그를 내리고 다시 로그인 버튼 제공.
 - [x] 기본 mock은 FORBIDDEN, `--developer-demo`·`--developer-empty`에서 합성 목록·상세 제공. AI-off와 독립이며 실사용자 데이터는 없음.
-- [ ] 실제 개발자 계정으로 BE 연동·권한 회수·로그인 복귀를 검증. 로컬 BE `dev`에는 최신 개발자 API가 없으므로 BE `origin/main` 또는 해당 배포를 기준으로 확인.
-- [ ] 브라우저에서 시각·키보드·뒤로 가기 검증. 이번 실행에서는 browser access host unavailable로 시각 검증 미완료.
+- [x] #60에서 임시 DB의 실제 BE로 `/dev/logs` 빈 목록·refresh 재접속·비개발자 권한 거부 화면을 브라우저로 확인. mock으로 목록·실패 상세·필터·페이지 이동도 확인.
+- [ ] 운영 배포에서 실제 개발자 계정으로 BE 연동·권한 회수·로그인 복귀를 검증.
+- [ ] 키보드·뒤로 가기 검증 (#60은 클릭 동작만 확인).
 - 미결: 계정 분석 초기화 버튼은 이번 범위에서 제외. 추천 결론·답 없음 수·전체 통계·노트 제목은 현재 조회 계약이 제공하지 않음. 같은 createdAt의 페이지 경계 누락은 복합 커서 계약 후속 필요(README 참조).
-- 이 작업은 최신 `origin/main` `361a61c`에서 별도 브랜치 `feat/50-developer-logs`로 시작. #49의 미병합 PR #56을 포함하지 않는다.
-
 - #50 검증: 48개 파일·510개 테스트, typecheck·lint·build·변경 텍스트 파일 Prettier·diff 검사 통과. 리뷰의 오프라인 캐시 노출·밀리초 미만 날짜 경계·만료 후 재진입 지적을 회귀 테스트로 보완. 빌드의 기존 500 kB 초과 청크 경고는 남음.

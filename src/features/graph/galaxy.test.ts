@@ -412,8 +412,8 @@ describe('"이해 안 됨" 응답값을 요소 데이터와 표시로 반영', (
   })
 })
 
-describe('이해 안 됨 표시 (Issue #49)', () => {
-  it('◆와 주제 색을 유지하며 키워드에 상태 문구를 더하고 false 응답이면 제거한다', () => {
+describe('이해 안 됨 표시 (Issue #49, 12/01: 빨간 바깥 링 + 빨간 문구)', () => {
+  it('◆와 주제 색을 유지하며 라벨과 따로 빨간 문구 줄을 더하고 false 응답이면 제거한다', () => {
     const graph: TopicGraph = {
       topics: [],
       keywords: [keyword('k', 'net', { origin: 'generated', confused: true })],
@@ -423,12 +423,15 @@ describe('이해 안 됨 표시 (Issue #49)', () => {
     const colors = new Map<string, TopicColorKey>([['net', 'topic-1']])
     const marked = galaxyElements(graph, [net], colors).nodes[0]
     expect(marked.classes).toBe('keyword recommended confused')
-    expect(marked.data.label).toBe('k\n? 이해 안 됨')
+    // 라벨(한 색)에는 넣지 않고 빨간 줄로 따로 그린다
+    expect(marked.data.label).toBe('k')
+    expect(marked.data.marks).toEqual([{ kind: 'confused', text: '? 이해 안 됨' }])
     expect(marked.data.colorKey).toBe('topic-1')
     graph.keywords[0].confused = false
     const cleared = galaxyElements(graph, [net], colors).nodes[0]
     expect(cleared.classes).toBe('keyword recommended')
     expect(cleared.data.label).toBe('k')
+    expect(cleared.data.marks).toEqual([])
   })
 
   it('하위 포함 주제와 미분류에 표시하면서 추천 점도 유지한다', () => {
@@ -440,7 +443,11 @@ describe('이해 안 됨 표시 (Issue #49)', () => {
     }
     const nodes = galaxyElements(graph, ROOT, new Map()).nodes
     expect(nodes[0].classes).toBe('topic has-recommended confused')
-    expect(nodes[0].data.label).toBe('net\n키워드 2\n? 이해 안 됨')
-    expect(nodes[1].data.label).toBe('미분류\n키워드 1\n? 이해 안 됨')
+    expect(nodes[0].data.label).toBe('net\n키워드 2')
+    expect(nodes[1].data.label).toBe('미분류\n키워드 1')
+    expect(nodes.map((n) => n.data.marks)).toEqual([
+      [{ kind: 'confused', text: '? 이해 안 됨' }],
+      [{ kind: 'confused', text: '? 이해 안 됨' }],
+    ])
   })
 })
