@@ -5,7 +5,8 @@
 // - 글이 없는 제목 줄(`## `)에는 `Header 2` 같은 안내 글을 보이고, 거기서 Backspace를 누르면 줄을 지운다.
 // - 줄 안 기호(`**`, `` ` ``, 링크)는 커서가 그 서식에 닿아 있을 때만 드러낸다. 같은 줄의 다른 서식은 그대로 둔다.
 // - 이미지(`![alt](url)`)는 그림으로 보인다. 커서가 닿으면 원문을 드러내고 그림은 그 뒤에 둔다.
-// - 링크는 ⌘/Ctrl+클릭으로 새 탭에서 연다 (그냥 클릭은 편집).
+// - 링크는 ⌘/Ctrl+클릭으로 새 탭에서 연다 (그냥 클릭은 편집). 노트 링크(`capsnote:note/<id>`)는 앱 안에서 그 노트를 연다.
+// - callout(`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`)은 종류별 색 상자로. 커서가 첫 줄에 오면 `[!NOTE]` 원문을 드러낸다.
 // - 줄 안 수식(`$x^2$`)은 KaTeX로 그린다. 커서가 닿으면 원문을 드러낸다. 블록 수식은 mathPreview.ts에 있다.
 // 저장되는 것은 언제나 마크다운 원문이다. 여기서는 보이는 모양만 바꾼다.
 // 표는 여러 줄을 한 덩어리로 바꿔 그려야 해서 tablePreview.ts(StateField)에 따로 있다.
@@ -29,6 +30,7 @@ import {
 import type { SyntaxNode, Tree } from '@lezer/common'
 import { INSERTED_KNOWLEDGE_FIRST_LINE } from '../../lib/insertedKnowledge'
 import { MathWidget, mathSource } from './mathPreview'
+import { noteIdFromHref, openNoteHandler } from './noteLinks'
 
 /** 열어도 되는 링크 주소 */
 const LINK_PROTOCOLS = ['http:', 'https:', 'mailto:']
@@ -49,6 +51,12 @@ export function safeUrl(raw: string, protocols: readonly string[]): string | nul
   } catch {
     return null
   }
+}
+
+/** 열어도 되는 링크 주소. 노트 링크는 `capsnote:note/<id>` 그대로, 그 밖에는 safeUrl */
+export function linkHref(raw: string): string | null {
+  const noteId = noteIdFromHref(raw)
+  return noteId ? `capsnote:note/${noteId}` : safeUrl(raw, LINK_PROTOCOLS)
 }
 
 const MOD_KEY =
@@ -167,6 +175,49 @@ class ImageWidget extends WidgetType {
   }
 }
 
+export type CalloutKind = 'note' | 'tip' | 'warning'
+
+/** callout 첫 줄 `> [!NOTE] 제목`. 종류는 대소문자를 가리지 않는다 */
+const CALLOUT_LINE = /^(\s*>\s*)(\[!(NOTE|TIP|WARNING)\])(.*)$/i
+
+const CALLOUT_LABELS: Record<CalloutKind, string> = { note: '참고', tip: '팁', warning: '주의' }
+
+/** 아이콘 path (16×16, 선) */
+const CALLOUT_ICONS: Record<CalloutKind, string> = {
+  note: 'M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM8 7v4.5M8 4.6v.1',
+  tip: 'M5.5 12h5M6.5 14.5h3M8 1.5a4.5 4.5 0 0 0-2.6 8.2c.4.3.6.8.6 1.3V12h4v-1c0-.5.2-1 .6-1.3A4.5 4.5 0 0 0 8 1.5Z',
+  warning: 'M8 1.8 15 14H1L8 1.8ZM8 6.5v3.8M8 12v.1',
+}
+
+/** callout 첫 줄의 `[!NOTE]` 자리에 보이는 아이콘과 이름 */
+class CalloutLabelWidget extends WidgetType {
+  readonly kind: CalloutKind
+  constructor(kind: CalloutKind) {
+    super()
+    this.kind = kind
+  }
+  eq(other: CalloutLabelWidget) {
+    return other.kind === this.kind
+  }
+  toDOM() {
+    const label = document.createElement('span')
+    label.className = 'cm-lp-callout-label'
+    const svgNs = 'http://www.w3.org/2000/svg'
+    const icon = document.createElementNS(svgNs, 'svg')
+    icon.setAttribute('viewBox', '0 0 16 16')
+    icon.setAttribute('aria-hidden', 'true')
+    icon.classList.add('cm-lp-callout-icon')
+    const path = document.createElementNS(svgNs, 'path')
+    path.setAttribute('d', CALLOUT_ICONS[this.kind])
+    icon.append(path)
+    label.append(icon, CALLOUT_LABELS[this.kind])
+    return label
+  }
+  ignoreEvent() {
+    return false
+  }
+}
+
 /** `## `처럼 기호와 공백만 있고 글이 없는 제목 줄 */
 const EMPTY_HEADING = /^ {0,3}#{1,6}[ \t]+$/
 
@@ -207,9 +258,15 @@ const INLINE_MARKS: Record<string, string> = {
 /** URL 노드가 이 안에 있으면 따로 다룬다. 그 밖의 URL은 GFM 맨 주소(`https://…`)다 */
 const URL_OWNERS = new Set(['Link', 'Image', 'Autolink', 'LinkReference'])
 
-/** 링크 서식. 마우스를 올리면 주소와 여는 법을 보인다 */
+/** 링크 서식. 마우스를 올리면 주소와 여는 법을 보인다. 노트 링크는 주소 대신 "노트 열기"로 */
 function linkMark(url: string | null) {
   if (!url) return mark('cm-lp-link')
+  if (noteIdFromHref(url)) {
+    return Decoration.mark({
+      class: 'cm-lp-link cm-lp-note-link',
+      attributes: { title: `${MOD_KEY}+클릭으로 이 노트 열기` },
+    })
+  }
   return Decoration.mark({
     class: 'cm-lp-link',
     attributes: { title: `${url}\n${MOD_KEY}+클릭으로 열기` },
@@ -241,6 +298,10 @@ export function buildDecorations(
   const decos: Range<Decoration>[] = []
   /** 코드 블록 안의 줄 (빈 줄을 줄이지 않는다) */
   const codeLines = new Set<number>()
+  /** callout 첫 줄의 `[!NOTE]` 범위. 그 안의 `[…]`을 링크로 그리지 않는다 */
+  const calloutMarkers: { from: number; to: number }[] = []
+  const inCalloutMarker = (start: number, end: number) =>
+    calloutMarkers.some((m) => start >= m.from && end <= m.to)
 
   /** 커서·선택이 start~end에 닿아 있는지 (양 끝 포함) */
   const touches = (start: number, end: number) =>
@@ -263,6 +324,13 @@ export function buildDecorations(
     enter(node) {
       const name = node.name
       const parentNode = node.node.parent
+      if (
+        calloutMarkers.length > 0 &&
+        name !== 'Blockquote' &&
+        inCalloutMarker(node.from, node.to)
+      ) {
+        return false
+      }
 
       const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name)
       if (heading) {
@@ -315,9 +383,11 @@ export function buildDecorations(
 
       if (name in INLINE_MARKS) {
         if (node.from < node.to) {
+          const target =
+            name === 'Link' || name === 'Autolink' ? linkTarget(state, node.node) : null
           const deco =
             name === 'Link' || name === 'Autolink'
-              ? linkMark(linkTarget(state, node.node))
+              ? linkMark(target && (linkHref(target) ?? target))
               : mark(INLINE_MARKS[name])
           decos.push(deco.range(node.from, node.to))
         }
@@ -379,6 +449,11 @@ export function buildDecorations(
           // 추천 카드를 넣은 블록(첫 줄이 "**새로 이해한 지식**")은 W3-22c 모양으로 (Issue #43)
           const first = doc.lineAt(node.from)
           const last = doc.lineAt(node.to)
+          const callout = CALLOUT_LINE.exec(first.text)
+          if (callout) {
+            decorateCallout(first.number, last.number, callout)
+            return
+          }
           const knowledge = INSERTED_KNOWLEDGE_FIRST_LINE.test(first.text)
           let row = 0
           for (let pos = node.from; pos <= node.to;) {
@@ -425,6 +500,31 @@ export function buildDecorations(
     } else {
       decos.push(Decoration.replace({ widget }).range(image.from, image.to))
     }
+  }
+
+  /**
+   * callout: 줄마다 종류별 상자 줄 클래스. 첫 줄의 `[!NOTE]`은 커서가 그 줄에 없으면 아이콘과 이름으로 바꾼다.
+   * `> [!NOTE] 제목`처럼 뒤에 글이 있으면 그 글이 상자 제목이다.
+   */
+  function decorateCallout(firstLine: number, lastLine: number, match: RegExpExecArray) {
+    const kind = match[3].toLowerCase() as CalloutKind
+    const first = doc.line(firstLine)
+    const markerFrom = first.from + match[1].length
+    const markerTo = markerFrom + match[2].length
+    calloutMarkers.push({ from: markerFrom, to: markerTo })
+    for (let n = firstLine; n <= lastLine; n++) {
+      const classes = ['cm-lp-callout', `cm-lp-callout-${kind}`]
+      if (n === firstLine) classes.push('cm-lp-callout-title')
+      if (n === lastLine) classes.push('cm-lp-callout-bottom')
+      decos.push(line(classes.join(' ')).range(doc.line(n).from))
+    }
+    if (active.has(firstLine)) {
+      decos.push(mark('cm-lp-callout-marker').range(markerFrom, markerTo))
+      return
+    }
+    // `[!NOTE]` 뒤 공백까지 아이콘·이름으로 바꾼다
+    const end = doc.sliceString(markerTo, markerTo + 1) === ' ' ? markerTo + 1 : markerTo
+    decos.push(Decoration.replace({ widget: new CalloutLabelWidget(kind) }).range(markerFrom, end))
   }
 
   /** 줄 안 수식: 커서가 닿으면 원문, 아니면 그린 수식. `$$…$$`은 큰 수식(디스플레이 스타일)으로 글 사이에 둔다 */
@@ -532,7 +632,7 @@ export function linkAt(state: EditorState, pos: number): string | null {
     for (let n: SyntaxNode | null = tree.resolveInner(pos, side); n; n = n.parent) {
       if (n.name === 'Link' || n.name === 'Autolink') {
         const target = linkTarget(state, n)
-        return target && safeUrl(target, LINK_PROTOCOLS)
+        return target && linkHref(target)
       }
       if (n.name === 'URL' && !(n.parent && URL_OWNERS.has(n.parent.name))) {
         return safeUrl(state.sliceDoc(n.from, n.to), LINK_PROTOCOLS)
@@ -542,7 +642,10 @@ export function linkAt(state: EditorState, pos: number): string | null {
   return null
 }
 
-/** ⌘/Ctrl+클릭한 곳이 링크면 새 탭에서 연다. 링크가 아니면 편집기 기본 동작(커서 추가)에 맡긴다 */
+/**
+ * ⌘/Ctrl+클릭한 곳이 링크면 새 탭에서 연다. 노트 링크는 openNoteHandler로 앱 안에서 연다.
+ * 링크가 아니면 편집기 기본 동작(커서 추가)에 맡긴다
+ */
 const openLinkOnModClick = EditorView.domEventHandlers({
   mousedown(event, view) {
     // Mac의 Ctrl+클릭은 우클릭 메뉴라서 ⌘만 본다
@@ -552,7 +655,9 @@ const openLinkOnModClick = EditorView.domEventHandlers({
     const href = linkAt(view.state, pos)
     if (!href) return false
     event.preventDefault()
-    window.open(href, '_blank', 'noopener,noreferrer')
+    const noteId = noteIdFromHref(href)
+    if (noteId) view.state.facet(openNoteHandler)?.(noteId)
+    else window.open(href, '_blank', 'noopener,noreferrer')
     return true
   },
 })

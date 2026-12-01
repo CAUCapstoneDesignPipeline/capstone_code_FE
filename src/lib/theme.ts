@@ -57,6 +57,19 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l)
 }
 
+/** React 밖(편집기 위젯 등)에서 테마가 바뀔 때 다시 그리려고 쓴다. 해제 함수를 돌려준다 */
+export function subscribeTheme(l: () => void): () => void {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
+
+/** 지금 그리는 테마 */
+export function currentTheme(): Theme {
+  return theme
+}
+
 /** 고른 값(pref)과 실제로 그리는 테마(theme) */
 export function useTheme() {
   const p = useSyncExternalStore(subscribe, () => pref)

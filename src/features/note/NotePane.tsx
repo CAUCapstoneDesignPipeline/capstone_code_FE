@@ -29,6 +29,8 @@ interface Props {
   onCreateTopic: () => void
   /** 연 노트가 없어졌을 때 (다른 곳에서 삭제됨, 이 화면에서 삭제함) */
   onNoteGone: () => void
+  /** 본문의 노트 링크(`capsnote:note/<id>`)를 ⌘/Ctrl+클릭했을 때 그 노트를 연다 */
+  onOpenNote?: (noteId: string) => void
 }
 
 export function NotePane({ noteId, ...props }: Props) {
@@ -62,6 +64,7 @@ function LoadedNote({
   evidenceRequest,
   registerLeaveGuard,
   onNoteGone,
+  onOpenNote,
 }: { noteId: string } & Omit<Props, 'noteId'>) {
   const note = useNote(noteId)
   // 편집기 상단 막대가 분석 상태를 보여 준다. 분석이 꺼져 있으면 부르지 않고 결과도 넘기지 않는다 (AI-off).
@@ -106,6 +109,7 @@ function LoadedNote({
         note={note.data}
         registerLeaveGuard={registerLeaveGuard}
         onDeleted={onNoteGone}
+        onOpenNote={onOpenNote}
         analysis={analysisEnabled ? analysis.data : undefined}
       />
     )
