@@ -1,7 +1,7 @@
 # TODO (FE)
 
 - 기준일: 2026-12-01
-- 확인 범위: FE PR·Issue 상태는 GitHub에서 직접 조회했다(`gh`). BE·docs의 열린 Issue(#157·#166·#170)도 GitHub에서 읽었다. 로컬 `be/` 체크아웃은 오래되어 BE 코드는 GitHub 기준으로 본다. 실제 서버·운영 배포 검증은 하지 않았다.
+- 확인 범위: FE PR·Issue 상태는 GitHub에서 직접 조회했다(`gh`). BE·docs의 Issue(#157·#166·#170)와 PR도 GitHub에서 읽었다. BE #157은 BE PR #171로 `main`에 병합됐고 계약은 docs #33(`66e38b7`)이다. 로컬 `be/` 체크아웃은 오래되어 BE 코드는 GitHub 기준으로 본다. 실제 서버·운영 배포 검증은 하지 않았다.
 - 확인한 source: FE `origin/main` **`89e79a3`** (#60 병합). 11/29 현행화의 BE `origin/main` `5e70c84`, AI `develop` `c9e8d52`, docs `main` `9c6cb86` 대조 결과는 그대로 둔다.
 - 열린 FE PR: #61 → #62 → #63 (12/01 Galaxy 결정, 차례로 쌓음. B5-1). 이 TODO 갱신 PR은 `main`에서 따로 시작했다.
 - 기존 문서에 기록된 파이널 데모 일정은 **2026-12-04(금)**이다 (`../docs/product/overview.md`, `../docs/team/current-decisions.md`). 일정 변경 여부는 별도 확인이 필요하다.
@@ -106,14 +106,14 @@
 결정: 선 = 두 키워드의 개념 사이에 AI가 뽑은 관계(evidence_lost 제외)가 하나 이상. 주제–하위 주제 계층은 선으로 그리지 않고 단계 이동으로 둔다. 아래 PR은 차례로 쌓여 있다(#61 → #62 → #63). 앞 PR이 병합되면 다음 PR의 base를 `main`으로 바꾼다.
 
 - [ ] **#61 이해 안 됨 표시 변경** (BE 의존 없음): 노드 모양·색은 그대로 두고 빨간 바깥 링 + 라벨 아래 빨간 `? 이해 안 됨`(`color-status-danger`, 전역 토큰으로 옮김). 검색 결과·키워드 팝업 문구도 빨강. 리뷰·병합 대기.
-- [ ] **#62 다른 주제 키워드(손님, B안)** (mock): 빈 원 + home 주제 색 테두리 + `DB ↗`, 손님과의 선은 점선, 손님끼리 선 없음. 손님 팝업(관계·근거 문장·노트 열기·`DB에서 보기 →`), 누른 손님의 선 진하게, 상단 요약 `다른 주제 키워드 N`. 리뷰·병합 대기.
+- [ ] **#62 다른 주제 키워드(손님, B안)** (계약 확정: docs #33 · BE #171, BE `main`에 있음): 빈 원 + home 주제 색 테두리 + `DB ↗`, 손님과의 선은 점선, 손님끼리 선 없음. 손님 팝업(관계·근거 문장·노트 열기·`DB에서 보기 →`), 누른 손님의 선 진하게, 상단 요약 `다른 주제 키워드 N`. 리뷰·병합 대기.
 - [ ] **#63 "이해가 안 됨" 지식 노드 ◇** (mock): 빈 마름모 + 빨간 테두리·이름 + `? 이해 안 됨`. 경로 키워드와 실선(주제 안)·점선(손님). understood면 ◆, known·근거 소실이면 BE가 뺀다. ◇를 누르면 그래프 위 팝업에 기존 챗봇(W3-03). 검색은 `키워드 ◇`. 리뷰·병합 대기.
-- [ ] **계약 반영 전 가정 (BE #157 "FE 요청 1", BE #170)** — 계약 PR이 나오면 `src/api/topicGraph.ts`·`src/api/graphSearch.ts`의 필드와 읽기 함수(`isGuestKeyword`·`keywordHomePath`·`edgeRelations`·`keywordUnderstanding`·`keywordRecommendation`)만 고친다. 모두 선택 필드라 지금 BE에서는 전처럼 그린다.
-  - `KeywordNode.external`, `KeywordNode.homePath` (#62)
-  - `Edge.relationCount`, `Edge.evidence` (최대 3개) (#62)
+- [x] **손님 키워드 계약 확정 (BE #157 → BE PR #171, docs #33)**: `KeywordNode.external`·`homePath`, `Edge.relationCount`·`evidence`(최대 3개). 이름·모양이 #62의 가정과 같아 코드 변경 없이 주석·mock만 정리했다. 손님은 관계 수가 많은 순으로 최대 20개. FE 타입은 이전 BE 대비 선택 필드로 둔다.
+- [ ] **운영에서 손님 키워드 확인 (#62 병합 후)**: 손님 빈 원·점선, 팝업의 근거 문장·노트 열기(강조), `DB에서 보기 →`.
+- [ ] **계약 반영 전 가정 (BE #170)** — 계약 PR이 나오면 `src/api/topicGraph.ts`·`src/api/graphSearch.ts`의 필드와 읽기 함수(`keywordUnderstanding`·`keywordRecommendation`)만 고친다. 모두 선택 필드라 지금 BE에서는 전처럼 그린다.
   - `KeywordNode.understanding`, `GraphSearchResult.understanding` (#63)
   - `KeywordNode.recommendation` (#63): **BE #170 제안에 없는 값**. ◇의 챗봇에 추천 id·내용이 필요하고 계약에 추천 단건 조회가 없어 사용자 결정으로 가정했다. BE #170에 덧붙일 요청 초안은 #63 설명에 있다(이슈에는 올리지 않음).
-- [ ] BE #157·#170 논의 항목의 결과 반영: 손님 상한 N, `as_hypothesis` 관계 포함 여부, 미분류 단계에 손님 규칙 적용 여부, ◇의 소속 주제(근거 노트가 두 주제에 걸칠 때), known 처리(제거/숨김).
+- [ ] BE #170 논의 항목의 결과 반영: ◇의 소속 주제(근거 노트가 두 주제에 걸칠 때), known 처리(제거/숨김).
 - [ ] 다크 테마에서 주제 색 topic-2(`#f08257`)와 `color-status-danger`(`#f0796c`)가 비슷하다. 링을 띄워 구분은 되지만 색은 디자인 확인 (#61).
 - [ ] 챗봇 팝업 크기(380×600)와 손님 팝업 문구 일부는 Figma 값이 아니라 패널·기존 말투에 맞췄다. 디자인 확인 (#62·#63).
 - [ ] 기존 문제: 개발 모드(StrictMode)에서 아직 열리지 않은 노트로 근거 이동(W3-12)하면 강조가 바로 사라진다. 노트를 받은 뒤 처음 그려지는 본문 편집기만 StrictMode가 다시 만들고 `NotePane`의 강조 effect는 다시 돌지 않는다. 운영 빌드에서는 유지된다(`vite preview`로 확인). 추천 카드의 근거 이동도 같은 경로다 (#62에서 발견).
