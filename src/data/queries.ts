@@ -299,25 +299,44 @@ export function useTopicGraph(topicId: string | null, enabled: boolean) {
 export const RECOMMEND_POLL_MS = 2000
 
 /**
- * 노트의 가장 최근 추천 작업 (Figma W3-07~09). 이 화면에서 요청한 작업만 안다 (작업 id로만 조회할 수 있다).
+ * 노트의 가장 최근 추천 작업의 현재 상태. 이 화면이 요청해 캐시에 넣어 둔 작업이 있으면 그 작업을 다시 조회한다.
+ * 없으면(새로 고침·다른 기기·탭) 노트의 최근 분석 작업을 찾아 그 id로 추천 작업을 조회한다.
+ * BE는 추천 작업과 분석 작업에 같은 id를 쓴다. 분석한 적이 없거나 작업을 못 찾으면 null이다.
+ * 복원은 보조 동작이라 실패해도 알리지 않고 null로 둔다 (10/30: 실패 비노출).
+ */
+export async function loadRecommendationJob(
+  qc: QueryClient,
+  noteId: string,
+  signal?: AbortSignal,
+): Promise<RecommendationJob | null> {
+  const cached = qc.getQueryData<RecommendationJob | null>(keys.recommendationJob(noteId))
+  try {
+    if (cached) {
+      const next = await getRecommendationJob(cached.id, signal)
+      onRecommendationJobPolled(qc, cached, next)
+      return next
+    }
+    const latest = await getNoteAnalysis(noteId, signal)
+    if (!latest) return null
+    const restored = await getRecommendationJob(latest.id, signal)
+    // 복원하는 사이 이 화면이 새 작업을 요청해 캐시에 넣었다면 그 작업이 최신이다
+    return qc.getQueryData<RecommendationJob | null>(keys.recommendationJob(noteId)) ?? restored
+  } catch (e) {
+    // 이 화면이 요청한 작업을 다시 조회하다 실패하면 그대로 알린다. 보관 기간이 지나 못 찾는 것만 null이다.
+    if (cached && !isApiError(e, 'NOT_FOUND')) throw e
+    return null
+  }
+}
+
+/**
+ * 노트의 가장 최근 추천 작업 (Figma W3-07~09). 새로 고쳐도 BE에 남은 최근 작업을 다시 불러온다 (loadRecommendationJob).
  * 요청한 적이 없으면 null. pending이면 polling하고 completed면 멈춘다. 작업을 못 찾으면(보관 기간이 지남) null로 본다.
  */
 export function useRecommendations(noteId: string | null) {
   const qc = useQueryClient()
   return useQuery({
     queryKey: keys.recommendationJob(noteId ?? ''),
-    queryFn: async ({ signal }): Promise<RecommendationJob | null> => {
-      const job = qc.getQueryData<RecommendationJob | null>(keys.recommendationJob(noteId!))
-      if (!job) return null
-      try {
-        const next = await getRecommendationJob(job.id, signal)
-        onRecommendationJobPolled(qc, job, next)
-        return next
-      } catch (e) {
-        if (isApiError(e, 'NOT_FOUND')) return null
-        throw e
-      }
-    },
+    queryFn: ({ signal }) => loadRecommendationJob(qc, noteId!, signal),
     enabled: noteId !== null,
     staleTime: Infinity,
     refetchInterval: (query) =>
@@ -325,7 +344,7 @@ export function useRecommendations(noteId: string | null) {
   })
 }
 
-/** 노트별로 추천 패널에 쌓인 카드 (11/04 회의). 새로 고치면 사라진다 */
+/** 노트별로 추천 패널에 쌓인 카드 (11/04 회의). 카드는 메모리에만 있고, 새로 고치면 최근 작업의 추천으로 다시 채운다 */
 export interface RecommendationDeck {
   /** 쌓인 카드 전체. 기본은 BE 순서, 단 보고 있는 카드와 그 앞은 고정 (mergeRecommendations) */
   cards: Recommendation[]
