@@ -1,0 +1,224 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api'
+import type { BridgeGraph } from '../../api/bridges'
+import type { TopicColorKey } from '../../lib/topicColors'
+import type { BridgeCanvasProps } from './BridgeCanvas'
+import { BRIDGE_GRAPH_EXAMPLE as graph } from './bridgeFixture'
+import { bridgeLinkId } from './bridges'
+import {
+  BRIDGE_EMPTY_TEXT,
+  BRIDGE_OFF_TEXT,
+  BridgeItem,
+  BridgeScreen,
+  type BridgeScreenState,
+} from './BridgeView'
+
+// 캔버스의 그림은 캔버스 갈래가 맡는다. 여기서는 BridgeView가 넘기는 props만 본다
+const canvasProps: BridgeCanvasProps[] = []
+vi.mock('./BridgeCanvas', () => ({
+  BridgeCanvas: (props: BridgeCanvasProps) => {
+    canvasProps.push(props)
+    return null
+  },
+}))
+beforeEach(() => {
+  canvasProps.length = 0
+})
+
+const OS = 'd209413c-3628-5cd4-b731-b8d6d3e4f152'
+const DB = '93f556b9-1326-5255-b357-c943b16731c2'
+const NET = 'bfdce372-6158-5ad5-91e9-a3e3b712f87a'
+const colorKeys = new Map<string, TopicColorKey>()
+
+function render(
+  state: BridgeScreenState,
+  extra: Partial<Parameters<typeof BridgeScreen>[0]> = {},
+): string {
+  return renderToStaticMarkup(
+    <BridgeScreen state={state} seenAt={null} onOpenEvidence={() => {}} {...extra} />,
+  )
+}
+const ready = (g: BridgeGraph = graph): BridgeScreenState => ({
+  kind: 'ready',
+  graph: g,
+  colorKeys,
+})
+/** 패널(aside)만 */
+const panelOf = (html: string) => html.slice(html.indexOf('<aside'), html.indexOf('</aside>'))
+
+describe('전체 그래프 v2 화면: 예시 데이터', () => {
+  it('상단 요약, 범례, 확대 막대, 캔버스를 그린다', () => {
+    const html = render(ready(), { seenAt: '2026-11-01T00:00:00Z' })
+    expect(html).toContain('전체 그래프 v2')
+    expect(html).toContain('과목을 넘는 연결 11 · 이해함 11 · 이해 안 됨 2 · 이미 알던 연결 4')
+    expect(html).toContain('실선 이해함')
+    expect(html).toContain('점선 이해 안 됨')
+    expect(html).toContain('굵기 = 연결 수')
+    expect(html).toContain('aria-label="확대"')
+    expect(html).toContain('aria-label="축소"')
+    expect(html).toContain('처음으로')
+    expect(html).toContain('이해 안 됨만 보기')
+    expect(canvasProps).toHaveLength(1)
+    expect(canvasProps[0]!.selection).toBeNull()
+    expect(canvasProps[0]!.seenAt).toBe('2026-11-01T00:00:00Z')
+    expect(canvasProps[0]!.model.nodes.map((n) => n.name)).toContain('운영체제')
+  })
+
+  it('화면 낭독기용 목록에 주제 쌍, 연결 수, 이해 안 됨 수가 있다', () => {
+    const html = render(ready())
+    const sr = html.slice(html.indexOf('aria-label="주제 사이 연결 목록"'))
+    expect(sr).toContain('운영체제 – 데이터베이스: 연결 4, 이해 안 됨 1')
+    expect(sr).toContain('운영체제 안의 연결 1')
+    expect(sr).toContain('아직 연결 없음: 소프트웨어공학')
+  })
+
+  it('아무것도 고르지 않으면 패널은 전체 요약이다', () => {
+    const panel = panelOf(render(ready()))
+    expect(panel).toContain('전체 요약')
+    expect(panel).toContain('가장 많이 이어진 주제')
+    // 가장 많이 이어진 쌍이 맨 위다
+    expect(panel.indexOf('운영체제 – 데이터베이스')).toBeGreaterThan(-1)
+    expect(panel).toContain('최근 연결')
+    expect(panel).toContain('aria-expanded="false"')
+  })
+
+  it('선을 고르면 그 주제 쌍의 연결 목록, 이해 안 됨은 글자로도 보인다', () => {
+    const html = render(ready(), { initialSelection: { kind: 'link', id: bridgeLinkId(OS, DB) } })
+    const panel = panelOf(html)
+    expect(panel).toContain('운영체제 – 데이터베이스')
+    expect(panel).toContain('연결 4')
+    expect(panel).toContain('이해 안 됨 1')
+    expect(panel.match(/data-bridge-item/g)).toHaveLength(4)
+    expect(panel).not.toContain('TLS')
+    expect(canvasProps[0]!.selection).toEqual({ kind: 'link', id: bridgeLinkId(OS, DB) })
+  })
+
+  it('주제를 고르면 그 주제의 연결 전부 (주제 안 연결 포함)', () => {
+    const panel = panelOf(render(ready(), { initialSelection: { kind: 'topic', id: OS } }))
+    expect(panel).toContain('운영체제')
+    // 운영체제: 데이터베이스 4 + 네트워크 1 + 주제 안 1
+    expect(panel.match(/data-bridge-item/g)).toHaveLength(6)
+    expect(panel).toContain('운영체제 안의 연결')
+    expect(panel).toContain('네트워크 – 운영체제')
+  })
+
+  it('이해 안 됨만 보기: 캔버스에 거른 모델을, 패널에 이해 안 됨만 준다', () => {
+    const html = render(ready(), {
+      initialConfusedOnly: true,
+      initialSelection: { kind: 'link', id: bridgeLinkId(OS, DB) },
+    })
+    expect(html).toContain('aria-pressed="true"')
+    const model = canvasProps[0]!.model
+    expect(model.links.every((l) => l.confusedCount > 0)).toBe(true)
+    expect(model.links.some((l) => l.id === bridgeLinkId(OS, NET))).toBe(false)
+    const panel = panelOf(html)
+    expect(panel.match(/data-bridge-item/g)).toHaveLength(1)
+    expect(panel).toContain('이해 안 됨')
+  })
+
+  it('이해 안 됨만 보기에서 빠진 선을 고른 채면 전체 요약으로 돌아간다', () => {
+    const html = render(ready(), {
+      initialConfusedOnly: true,
+      initialSelection: { kind: 'link', id: bridgeLinkId(OS, NET) },
+    })
+    expect(panelOf(html)).toContain('전체 요약')
+    expect(canvasProps[0]!.selection).toBeNull()
+  })
+})
+
+describe('펼친 연결', () => {
+  it('결론, 근거 A·B(노트 제목과 원문), 외부 지식과 출처, 관련 키워드, 답한 날짜', () => {
+    const bridge = graph.bridges.find((b) => b.externalKnowledge)!
+    const names = new Map(graph.topics.map((t) => [t.id, t.name]))
+    const html = renderToStaticMarkup(
+      <ul>
+        <BridgeItem
+          bridge={bridge}
+          names={names}
+          showTopics={false}
+          open
+          onToggle={() => {}}
+          onOpenEvidence={() => {}}
+        />
+      </ul>,
+    )
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).toContain('결론')
+    expect(html).toContain(bridge.a.evidence.noteTitle)
+    expect(html).toContain(bridge.b.evidence.noteTitle)
+    expect(html).toContain('열고 근거 문장 보기')
+    expect(html).toContain(bridge.externalKnowledge!.summary)
+    expect(html).toContain('외부 지식 출처')
+    for (const k of bridge.relatedKeywords) expect(html).toContain(k)
+    expect(html).toMatch(/2026년 11월 \d+일 답함/)
+  })
+
+  it('이해 안 됨 연결은 글자로 표시한다', () => {
+    const bridge = graph.bridges.find((b) => b.status === 'confused')!
+    const html = renderToStaticMarkup(
+      <ul>
+        <BridgeItem
+          bridge={bridge}
+          names={new Map()}
+          showTopics
+          open={false}
+          onToggle={() => {}}
+          onOpenEvidence={() => {}}
+        />
+      </ul>,
+    )
+    expect(html).toContain('이해 안 됨')
+    expect(html).not.toContain(bridge.a.evidence.quote)
+  })
+})
+
+describe('빈 상태와 오류', () => {
+  it('답한 추천이 없으면 주제 노드만 그리고 안내한다 (패널 없음)', () => {
+    const empty: BridgeGraph = {
+      ...graph,
+      bridges: [],
+      summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+    }
+    const html = render(ready(empty))
+    expect(html).toContain(BRIDGE_EMPTY_TEXT)
+    expect(html).not.toContain('<aside')
+    expect(canvasProps[0]!.model.links).toHaveLength(0)
+  })
+
+  it('주제가 1개뿐이면 그 주제의 연결 목록을 보인다', () => {
+    const os = graph.topics.find((t) => t.id === OS)!
+    const single: BridgeGraph = {
+      topics: [os],
+      unassigned: { noteCount: 0, crossCount: 0, internalCount: 0, confusedCount: 0 },
+      bridges: graph.bridges.filter((b) => b.a.topic.id === OS && b.b.topic.id === OS),
+      summary: { understood: 1, confused: 0, known: 0, evidenceLost: 0 },
+    }
+    const html = render(ready(single))
+    const panel = panelOf(html)
+    expect(panel).toContain('운영체제')
+    expect(panel).not.toContain('전체 요약')
+    expect(panel.match(/data-bridge-item/g)).toHaveLength(1)
+    expect(canvasProps[0]!.model.nodes).toHaveLength(1)
+  })
+
+  it('AI 기능이 꺼져 있으면 v1과 같은 꺼짐 안내', () => {
+    const html = render({ kind: 'off' })
+    expect(html).toContain(BRIDGE_OFF_TEXT)
+    expect(canvasProps).toHaveLength(0)
+  })
+
+  it('조회 실패면 오류 문구와 다시 시도', () => {
+    const html = render({
+      kind: 'error',
+      error: new ApiError('INTERNAL', '서버 오류', 500),
+      onRetry: () => {},
+    })
+    expect(html).toContain('그래프를 불러오지 못했습니다. 서버 오류')
+    expect(html).toContain('다시 시도')
+  })
+
+  it('불러오는 중', () => {
+    expect(render({ kind: 'loading' })).toContain('불러오는 중…')
+  })
+})

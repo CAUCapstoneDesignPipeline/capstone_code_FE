@@ -24,6 +24,7 @@ import {
   DeveloperStats,
   DeveloperTopBar,
 } from './DeveloperViews'
+import { DeveloperFeaturesCard } from './DeveloperFeatureSettings'
 import styles from './DeveloperDashboard.module.css'
 
 const readJobId = () => new URLSearchParams(window.location.search).get('job') || null
@@ -124,6 +125,7 @@ function DeveloperLogsContent() {
             </>
           ) : (
             <>
+              <DeveloperFeaturesCard userId={user.id} />
               {!list.error && <DeveloperStats jobs={jobs} loading={loading} />}
               <div className={styles.filters}>
                 <label className={styles.filter}>

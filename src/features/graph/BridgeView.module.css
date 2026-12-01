@@ -1,0 +1,377 @@
+/* 전체 그래프 v2 (설계서 4.2). 상단 막대·빈 상태·범례·확대 막대는 v1(GraphView.module.css)의 모양을 따른다 */
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.topBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--layout-topbar-height);
+  min-width: 0;
+  padding: 0 calc(var(--space-16) + var(--panel-expand-space, 0px)) 0
+    calc(var(--space-16) + var(--sidebar-expand-space, 0px));
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.title {
+  flex: none;
+  margin: 0;
+  font: var(--text-ui-body-sm-strong);
+}
+
+.caption {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.topBar .caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 0 0 var(--space-4);
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label);
+}
+
+/* 불러오는 중·꺼짐·오류 */
+.message {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-32);
+  text-align: center;
+}
+
+.messageBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* 캔버스 | 패널. 좁으면 패널을 아래 시트로 내린다 */
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.compact .body {
+  flex-direction: column;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 캔버스가 아직 아무것도 그리지 않아도 남은 공간을 채운다 */
+.canvasBox {
+  position: absolute;
+  inset: 0;
+}
+
+.canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-32);
+  text-align: center;
+  pointer-events: none;
+}
+
+.toolbar {
+  position: absolute;
+  top: var(--space-16);
+  left: var(--space-16);
+  display: flex;
+  gap: var(--space-8);
+}
+
+.toggle {
+  padding: 6px var(--space-12);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toggle[aria-pressed='true'] {
+  border-color: var(--color-status-danger);
+  color: var(--color-status-danger);
+}
+
+.toggle:focus-visible,
+.zoomButton:focus-visible,
+.pair:focus-visible,
+.bridgeHead:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+/* 범례: 오른쪽 아래 (위는 선 호버 말풍선 자리) */
+.legend {
+  position: absolute;
+  right: var(--space-16);
+  bottom: var(--space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+}
+
+.legendList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font: var(--text-ui-caption);
+}
+
+.legendNote {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.line {
+  flex: none;
+  width: 20px;
+  border-top: 2px solid var(--color-ink);
+}
+
+.dashed {
+  border-top-style: dashed;
+}
+
+.zoomBar {
+  position: absolute;
+  bottom: var(--space-16);
+  left: var(--space-16);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px var(--space-12);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+}
+
+.zoomButton {
+  padding: 0 var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 오른쪽 패널: 추천 패널과 같은 폭 */
+.panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: var(--layout-panel-width, 320px);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-16);
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-canvas);
+}
+
+.compact .panel {
+  width: auto;
+  max-height: 45%;
+  border-top: 1px solid var(--color-border-subtle);
+  border-left: 0;
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.panelTitle {
+  margin: 0;
+  font: var(--text-ui-body-sm-strong);
+}
+
+.panelLabel {
+  margin: var(--space-8) 0 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+}
+
+.pairList,
+.bridgeList,
+.chips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pair,
+.bridgeHead {
+  display: flex;
+  width: 100%;
+  padding: var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pair {
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pair:hover,
+.bridgeHead:hover {
+  background: var(--color-surface-emphasis);
+}
+
+.pairName {
+  font: var(--text-ui-label);
+  font-weight: 500;
+}
+
+.bridge {
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.bridgeHead {
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+
+.bridgeHead[aria-expanded='true'] {
+  background: var(--color-surface-selected);
+}
+
+/* 이해함은 채운 점, 이해 안 됨은 빈 점 (글자로도 적는다) */
+.marker {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border: 1.5px solid var(--color-ink);
+  border-radius: 50%;
+  background: var(--color-ink);
+}
+
+.markerConfused {
+  border-color: var(--color-status-danger);
+  border-style: dashed;
+  background: none;
+}
+
+.bridgeSummary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.bridgeConclusion {
+  display: -webkit-box;
+  overflow: hidden;
+  font: var(--text-ui-label);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.confusedTag,
+.confusedText {
+  color: var(--color-status-danger);
+}
+
+.confusedTag {
+  font: var(--text-ui-caption);
+  font-weight: 500;
+}
+
+.bridgeBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8) var(--space-12);
+}
+
+.conclusionText {
+  margin: 0;
+  font: var(--text-ui-body-sm);
+}
+
+.evidenceList {
+  display: flex;
+  flex-direction: column;
+}
+
+.chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.chip {
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-pill);
+  font: var(--text-ui-caption);
+}
