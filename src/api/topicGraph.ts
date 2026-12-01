@@ -45,14 +45,14 @@ export interface TopicGraphKeyword {
   /** 키워드가 나온 문서(제목 순, 다른 주제의 노트 포함). 키워드를 누르면 보인다 */
   documents: TopicGraphDocument[]
   /**
-   * 계약 반영 전 가정 (BE #157 "FE 요청 1", TODO.md B5): 다른 주제 키워드(손님)인지.
-   * true면 home이 지금 주제의 하위 트리 밖이고, 이 단계 키워드와 관계(relation)가 있어 함께 내려온다.
-   * 없으면(지금 BE) false로 본다. 읽을 때는 isGuestKeyword를 쓴다
+   * 다른 주제 키워드(손님)인지 (docs #33 · BE #157/#171). true면 home이 지금 주제의 하위 트리 밖이고,
+   * 이 단계에 바로 속한 키워드와 관계(relation)가 있어 함께 내려온다. 관계 수가 많은 순으로 최대 20개.
+   * 계약에서는 필수지만 이전 BE와도 동작하도록 선택으로 두고, 없으면 false로 본다. 읽을 때는 isGuestKeyword
    */
   external?: boolean
   /**
-   * 계약 반영 전 가정 (BE #157): 손님 키워드의 home 주제 경로 (최상위부터 home까지, GraphSearch.path와 같은 모양).
-   * 미분류면 [{ id: 'none', name: '미분류' }]. 읽을 때는 keywordHomePath를 쓴다
+   * 바로 속한 주제까지의 경로 (최상위부터, GraphSearch.path와 같은 모양, docs #33). 모든 키워드에 오지만 FE는 손님에만 쓴다.
+   * 미분류면 [{ id: 'none', name: '미분류' }]. 읽을 때는 keywordHomePath
    */
   homePath?: GraphSearchPathStep[]
   /**
@@ -68,7 +68,7 @@ export interface TopicGraphKeyword {
 }
 
 /**
- * 계약 반영 전 가정 (BE #157): 선의 근거 문장 하나. 추천 근거(RecommendationEvidence)와 같은 모양이라
+ * 선의 근거 문장 하나 (docs #33 `EdgeEvidence`). 추천 근거(RecommendationEvidence)와 같은 모양이라
  * 노트를 열고 그 문장을 강조하는 데(W3-12) 그대로 쓴다
  */
 export interface TopicGraphEdgeEvidence {
@@ -85,9 +85,9 @@ export interface TopicGraphEdgeEvidence {
 export interface TopicGraphEdge {
   sourceId: string
   targetId: string
-  /** 계약 반영 전 가정 (BE #157): 두 키워드 사이 관계(relation, evidence_lost 제외) 수. 읽을 때는 edgeRelations */
+  /** 이 선으로 합쳐진 관계 수 (docs #33). 계약에서는 필수, 이전 BE 대비 선택. 읽을 때는 edgeRelations */
   relationCount?: number
-  /** 계약 반영 전 가정 (BE #157): 관계의 근거 문장 (최대 3개). 읽을 때는 edgeRelations */
+  /** 관계의 근거 문장 (노트 제목·위치 순, 최대 3개, 사라진 근거 제외, docs #33). 읽을 때는 edgeRelations */
   evidence?: TopicGraphEdgeEvidence[]
 }
 
@@ -124,9 +124,9 @@ export function getTopicGraph(topicId: string | null, signal?: AbortSignal): Pro
   return request('GET', path, { signal })
 }
 
-// ---- 계약 반영 전 가정 필드 읽기 (BE #157). 계약이 확정되면 여기만 고친다 ----
+// ---- 다른 주제 키워드·선 근거 필드 읽기 (docs #33 · BE #157). 필드가 없는 이전 BE 응답도 여기서 맞춘다 ----
 
-/** 다른 주제 키워드(손님)인지. 지금 BE처럼 필드가 없으면 false */
+/** 다른 주제 키워드(손님)인지. 필드가 없는 이전 BE 응답이면 false */
 export function isGuestKeyword(k: TopicGraphKeyword): boolean {
   return k.external === true
 }
