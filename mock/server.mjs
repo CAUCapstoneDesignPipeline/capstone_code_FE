@@ -188,6 +188,10 @@ export function createStore(analysisOptions) {
   return {
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
+    /** Galaxy 데모의 지식 노드 (fakeRecommend answeredKnowledge·register) */
+    answeredKnowledge: () => recommendations.answeredKnowledge(),
+    /** @param {any} card @param {string | null} [action] */
+    registerRecommendation: (card, action) => recommendations.register(card, action),
 
     listTopics() {
       const list = [...topics.values()].sort(

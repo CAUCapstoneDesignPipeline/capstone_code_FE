@@ -855,6 +855,92 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect(root.keywords).toEqual([])
     })
 
+    describe('"이해 안 됨" 지식 노드 (BE #170 가정, W3-23c)', () => {
+      type Knowledge = Level['keywords'][number] & {
+        understanding?: string | null
+        recommendation?: { id: string; conclusion: string }
+      }
+      const knowledgeAt = async () => {
+        const root = await level()
+        const net = await level(named(root, '네트워크').id)
+        const node = (net.keywords as Knowledge[]).find((k) => k.understanding != null)
+        return { root, net, node }
+      }
+
+      it('confused 지식은 home 주제에 generated + understanding confused로, 경로 키워드와 선으로 이어진다', async () => {
+        const { net, node } = await knowledgeAt()
+        expect(node).toMatchObject({
+          label: '트랜잭션 재실행 조건',
+          origin: 'generated',
+          understanding: 'confused',
+        })
+        // 챗봇을 열 추천 (계약 반영 전 가정)
+        expect(node!.recommendation?.conclusion).toContain('멱등')
+        const ends = (id: string) =>
+          net.edges
+            .filter((e) => e.sourceId === id || e.targetId === id)
+            .map((e) => (e.sourceId === id ? e.targetId : e.sourceId))
+        const labels = new Map(net.keywords.map((k) => [k.id, k]))
+        expect(
+          ends(node!.id)
+            .map((id) => [labels.get(id)?.label, labels.get(id)?.external ?? false])
+            .sort(),
+        ).toEqual([
+          ['재시도', false],
+          ['트랜잭션', true],
+        ])
+        // 챗봇이 이 추천으로 답한다
+        const res = await fetch(`${base}/recommendations/${node!.recommendation!.id}/chat`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages: [{ role: 'user', content: '쉽게 설명해 주세요' }] }),
+        })
+        expect(res.status).toBe(200)
+        expect(await res.text()).toContain('event:')
+      })
+
+      it('understood로 답하면 같은 노드가 understood(◆), known이면 노드가 없어진다', async () => {
+        const first = (await knowledgeAt()).node!
+        const id = first.recommendation!.id
+        expect(
+          (await call('POST', `/recommendations/${id}/feedback`, { action: 'understood' })).status,
+        ).toBe(204)
+        const after = await knowledgeAt()
+        expect(after.node).toMatchObject({ id: first.id, understanding: 'understood' })
+        expect(named(after.root, '네트워크').hasRecommended).toBe(true)
+      })
+
+      it('검색에도 understanding이 온다 (◇)', async () => {
+        const results = (await call('GET', `/graph/search?q=${encodeURIComponent('재실행')}`)).data
+          .results as {
+          name: string
+          origin: string
+          understanding?: string
+          path: { name: string }[]
+        }[]
+        expect(results).toEqual([
+          expect.objectContaining({
+            name: '트랜잭션 재실행 조건',
+            origin: 'generated',
+            understanding: 'confused',
+            path: [expect.objectContaining({ name: '네트워크' })],
+          }),
+        ])
+      })
+
+      it('known으로 답하면 지식 노드와 그 선이 없어진다', async () => {
+        const first = (await knowledgeAt()).node!
+        await call('POST', `/recommendations/${first.recommendation!.id}/feedback`, {
+          action: 'known',
+        })
+        const after = await knowledgeAt()
+        expect(after.node).toBeUndefined()
+        expect(
+          after.net.edges.some((e) => e.sourceId === first.id || e.targetId === first.id),
+        ).toBe(false)
+      })
+    })
+
     it('키워드의 문서는 열 수 있는 노트다', async () => {
       const root = await level()
       const net = await level(named(root, '네트워크').id)
@@ -916,27 +1002,23 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
           await new Promise((r) => setTimeout(r, 10))
         }
         expect(cards).toHaveLength(1)
+        // DB 주제의 hasConfused는 데모 추천(트랜잭션, W3-23c)으로 처음부터 true라 키워드와 검색만 본다
         const marked = async () => {
           const root = await level()
-          const db = named(root, 'DB')
-          const inside = await level(db.id)
+          const inside = await level(named(root, 'DB').id)
           const results = (await call('GET', '/graph/search?q=wal')).data.results
-          return [
-            db.hasConfused,
-            inside.keywords.find((k) => k.label === 'WAL')?.confused,
-            results[0].confused,
-          ]
+          return [inside.keywords.find((k) => k.label === 'WAL')?.confused, results[0].confused]
         }
-        expect(await marked()).toEqual([false, false, false])
+        expect(await marked()).toEqual([false, false])
         expect(
           (await call('POST', `/recommendations/${cards[0].id}/feedback`, { action: 'confused' }))
             .status,
         ).toBe(204)
-        expect(await marked()).toEqual([true, true, true])
+        expect(await marked()).toEqual([true, true])
         expect(
           (await call('POST', `/recommendations/${cards[0].id}/feedback`, { action })).status,
         ).toBe(204)
-        expect(await marked()).toEqual([false, false, false])
+        expect(await marked()).toEqual([false, false])
       },
     )
 
@@ -1036,13 +1118,20 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
     it('"이해 안 됨": 키워드 confused, 주제·미분류 hasConfused는 하위까지 본다. 주제 안 단계의 unassigned는 null', async () => {
       const root = await level()
       expect(named(root, '네트워크').hasConfused).toBe(true)
-      expect(named(root, 'DB').hasConfused).toBe(false)
+      // 데모 추천(재시도 + 트랜잭션, "이해가 안 됨", W3-23c)의 경로 키워드 트랜잭션이 DB에 있다
+      expect(named(root, 'DB').hasConfused).toBe(true)
+      expect(named(root, '알고리즘').hasConfused).toBe(false)
       expect(root.unassigned?.hasConfused).toBe(true)
       const net = await level(named(root, '네트워크').id)
       expect(net.unassigned).toBeNull()
       expect(named(net, '전송 계층').hasConfused).toBe(true)
       expect(named(net, '신뢰성').hasConfused).toBe(false)
-      expect(net.keywords.every((k) => k.confused === false)).toBe(true)
+      expect(
+        net.keywords
+          .filter((k) => k.confused)
+          .map((k) => k.label)
+          .sort(),
+      ).toEqual(['재시도', '트랜잭션'])
       const transport = await level(named(net, '전송 계층').id)
       expect(transport.keywords.map((k) => [k.label, k.confused])).toEqual([
         ['TCP', false],

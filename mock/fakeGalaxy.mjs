@@ -232,11 +232,30 @@ const CROSS_RELATIONS = [
 ]
 
 /**
+ * "이해가 안 됨"으로 답한 데모 추천 (W3-23c, 12/01 결정 4). 시작할 때 추천 대기열에 confused로 등록한다.
+ * 그래프에는 ◇ 지식 노드 '트랜잭션 재실행 조건'(home 네트워크)으로 나오고 경로 키워드 재시도·트랜잭션(DB, 손님)과 이어진다.
+ * 근거 문장은 NOTES 본문에 그대로 있다
+ */
+const DEMO_CONFUSED = {
+  label: '트랜잭션 재실행 조건',
+  a: ['retry-policy', '트랜잭션을 다시 실행해도 결과가 같으려면 쓰기가 멱등해야 한다.'],
+  b: ['db-tx', '데드락으로 중단된 트랜잭션은 처음부터 다시 실행한다.'],
+  conclusion:
+    '데드락으로 중단된 트랜잭션을 안전하게 다시 실행하려면, 그 안의 쓰기가 멱등해야 한다.',
+  relatedKeywords: ['재시도', '트랜잭션'],
+}
+
+/** 지식 노드 이름 (계약 반영 전 가정: BE가 지식에 붙이는 짧은 이름). 데모 추천이 아니면 결론 앞부분 @param {string} text */
+const shortLabel = (text) => (text.length > 14 ? `${text.slice(0, 14)}…` : text)
+
+/**
  * 데모 데이터를 저장소에 넣고 Galaxy 응답을 만드는 함수를 준다.
  * @param {{
  *   createTopic: (input: unknown) => { id: string },
  *   createNote: (input: unknown) => { id: string, title: string, version?: number },
  *   isKeywordConfused: (label: string) => boolean | undefined,
+ *   answeredKnowledge?: () => { card: any, understanding: 'confused' | 'understood' }[],
+ *   registerRecommendation?: (card: any, action?: string | null) => void,
  * }} store
  */
 export function seedGalaxyDemo(store) {
@@ -256,6 +275,40 @@ export function seedGalaxyDemo(store) {
       body: n.body,
     })
   }
+  /** @type {Map<string, string>} 추천 id → 데모 지식 이름 */
+  const knowledgeLabels = new Map()
+
+  // "이해가 안 됨"으로 답한 데모 추천을 대기열에 등록한다 (챗봇·답이 다른 카드처럼 동작한다)
+  if (store.registerRecommendation) {
+    /** @param {[string, string]} side */
+    const evidence = ([noteKey, quote]) => {
+      const note = /** @type {{ id: string, title: string, version: number, body: string }} */ (
+        notes.get(noteKey)
+      )
+      const start = note.body.indexOf(quote)
+      return {
+        noteId: note.id,
+        noteTitle: note.title,
+        noteVersion: note.version,
+        startOffset: start,
+        endOffset: start + quote.length,
+        quote,
+      }
+    }
+    const card = {
+      id: randomUUID(),
+      revision: 1,
+      freshness: 'current',
+      evidenceA: evidence(/** @type {[string, string]} */ (DEMO_CONFUSED.a)),
+      evidenceB: evidence(/** @type {[string, string]} */ (DEMO_CONFUSED.b)),
+      externalKnowledge: null,
+      conclusion: DEMO_CONFUSED.conclusion,
+      relatedKeywords: DEMO_CONFUSED.relatedKeywords,
+    }
+    knowledgeLabels.set(card.id, DEMO_CONFUSED.label)
+    store.registerRecommendation(card, 'confused')
+  }
+
   /** @param {DemoTopic} t */
   const assign = (t) => {
     if (!ids.has(t.key)) ids.set(t.key, randomUUID())
@@ -280,17 +333,63 @@ export function seedGalaxyDemo(store) {
   const isConfused = (key) =>
     store.isKeywordConfused(KEYWORDS[key].label) ?? KEYWORDS[key].confused === true
 
+  /** @param {DemoTopic} t @returns {string[]} 그 주제와 모든 하위 주제의 key */
+  const allTopicKeys = (t) => [t.key, ...t.children.flatMap(allTopicKeys)]
+
+  /** @param {string} label 데모 키워드 key (대표 표기가 같은 첫 키워드). 없으면 undefined */
+  const keywordKeyOf = (label) =>
+    Object.keys(KEYWORDS).find((k) => fold(KEYWORDS[k].label) === fold(label))
+
+  /**
+   * "이해가 안 됨"·"이해함"으로 답한 추천의 지식 노드 (계약 반영 전 가정 BE #170: origin generated + understanding).
+   * home은 경로 키워드 중 첫 키워드의 주제, 없으면 미분류(null). "알고 있던 내용"·근거 소실이면 없다
+   * @returns {{ key: string, home: string | null, paths: string[], understanding: 'confused' | 'understood', card: any }[]}
+   */
+  const knowledge = () =>
+    (store.answeredKnowledge?.() ?? []).map(({ card, understanding }) => {
+      const key = `knowledge:${card.id}`
+      if (!ids.has(key)) ids.set(key, randomUUID())
+      const paths = /** @type {string[]} */ (card.relatedKeywords.map(keywordKeyOf).filter(Boolean))
+      const home = paths.map((p) => keywordHome.get(p)).find(Boolean) ?? null
+      return { key, home, paths, understanding, card }
+    })
+
+  /** @param {ReturnType<typeof knowledge>[number]} k 지식 노드 응답 @param {string | null} topicId */
+  const knowledgeView = (k, topicId) => {
+    /** @param {{ noteId: string, noteTitle: string }} e */
+    const doc = (e) => ({ noteId: e.noteId, title: e.noteTitle })
+    const docs = [doc(k.card.evidenceA), doc(k.card.evidenceB)].filter(
+      (d, i, all) => all.findIndex((x) => x.noteId === d.noteId) === i,
+    )
+    return {
+      id: ids.get(k.key),
+      label: knowledgeLabels.get(k.card.id) ?? shortLabel(k.card.conclusion),
+      conceptCount: 1,
+      origin: 'generated',
+      topicId,
+      confused: false,
+      documents: docs,
+      understanding: k.understanding,
+      // 계약 반영 전 가정 (BE #170 FE 요청): 챗봇(W3-03)을 열 추천
+      recommendation: k.card,
+    }
+  }
+
   /** @param {DemoTopic} t */
   const topicView = (t) => {
     const keys = allKeywords(t)
+    const topicKeys = new Set(allTopicKeys(t))
+    const inside = knowledge().filter((k) => k.home !== null && topicKeys.has(k.home))
     return {
       id: ids.get(t.key),
       name: t.name,
-      keywordCount: keys.length,
+      keywordCount: keys.length + inside.length,
       hasChildren: t.children.length > 0,
       childTopicCount: t.children.length,
-      hasRecommended: keys.some((k) => KEYWORDS[k].origin === 'generated'),
-      hasConfused: keys.some(isConfused),
+      hasRecommended:
+        keys.some((k) => KEYWORDS[k].origin === 'generated') ||
+        inside.some((k) => k.understanding === 'understood'),
+      hasConfused: keys.some(isConfused) || inside.some((k) => k.understanding === 'confused'),
     }
   }
 
@@ -377,20 +476,53 @@ export function seedGalaxyDemo(store) {
   }
 
   /**
+   * 이 단계에 home이 있는 지식 노드와 그 경로 키워드로 가는 선. 경로 키워드가 이 단계에 있으면 그 키워드와,
+   * 이 주제 하위 트리 밖이면 손님으로 더해 잇는다(이미 손님이면 다시 넣지 않는다). 하위 주제 안 키워드는 잇지 않는다
+   * @param {string | null} homeKey 주제 key (미분류는 null) @param {string[]} levelKeys @param {Set<string>} subtree
+   * @param {string[]} existingGuests
+   */
+  const knowledgeOf = (homeKey, levelKeys, subtree, existingGuests) => {
+    const here = new Set(levelKeys)
+    /** @type {any[]} */
+    const nodes = []
+    /** @type {string[]} */
+    const guests = []
+    /** @type {{ sourceId: string | undefined, targetId: string | undefined }[]} */
+    const edges = []
+    for (const k of knowledge()) {
+      if (k.home !== homeKey) continue
+      nodes.push(knowledgeView(k, homeKey === null ? null : (ids.get(homeKey) ?? null)))
+      for (const p of k.paths) {
+        if (!here.has(p) && subtree.has(p)) continue
+        if (!here.has(p) && !existingGuests.includes(p) && !guests.includes(p)) guests.push(p)
+        edges.push({ sourceId: ids.get(k.key), targetId: ids.get(p) })
+      }
+    }
+    return { nodes, guests, edges }
+  }
+
+  /**
    * 한 단계의 그래프. topicId가 null이면 최상위(미분류 요약 포함), 'none'이면 미분류 노트의 키워드. 없는 주제면 null (404)
    * @param {string | null} topicId
    */
   function get(topicId) {
     if (topicId === UNASSIGNED_ID) {
       const cross = guestsOf(UNASSIGNED_KEYWORDS, new Set(UNASSIGNED_KEYWORDS))
+      const known = knowledgeOf(
+        null,
+        UNASSIGNED_KEYWORDS,
+        new Set(UNASSIGNED_KEYWORDS),
+        cross.guests,
+      )
       return {
         topics: [],
         // 미분류 노트의 키워드는 바로 속한 주제가 없다 (topicId null)
         keywords: [
           ...UNASSIGNED_KEYWORDS.map((key) => keywordView(key, null)),
-          ...cross.guests.map(guestView),
+          ...known.nodes,
+          ...[...cross.guests, ...known.guests].map(guestView),
         ],
-        edges: [...edgesAmong(UNASSIGNED_KEYWORDS), ...cross.edges],
+        edges: [...edgesAmong(UNASSIGNED_KEYWORDS), ...cross.edges, ...known.edges],
         unassigned: null,
       }
     }
@@ -399,23 +531,34 @@ export function seedGalaxyDemo(store) {
     const children = topic ? topic.children : TOPICS
     const keywordKeys = topic ? topic.keywords : []
     // 최상위에는 키워드가 없으므로 손님도 없다
-    const cross = topic
-      ? guestsOf(keywordKeys, new Set(allKeywords(topic)))
-      : { guests: [], edges: [] }
+    const subtree = topic ? new Set(allKeywords(topic)) : new Set()
+    const cross = topic ? guestsOf(keywordKeys, subtree) : { guests: [], edges: [] }
+    const known = topic
+      ? knowledgeOf(topic.key, keywordKeys, subtree, cross.guests)
+      : { nodes: [], guests: [], edges: [] }
     return {
       topics: children.map(topicView),
       keywords: [
         ...keywordKeys.map((key) => keywordView(key, topicId)),
-        ...cross.guests.map(guestView),
+        ...known.nodes,
+        ...[...cross.guests, ...known.guests].map(guestView),
       ],
-      edges: [...edgesAmong([...children.map((t) => t.key), ...keywordKeys]), ...cross.edges],
+      edges: [
+        ...edgesAmong([...children.map((t) => t.key), ...keywordKeys]),
+        ...cross.edges,
+        ...known.edges,
+      ],
       // 최상위에만 미분류 요약, 주제 안 단계는 null
       unassigned: topic
         ? null
         : {
             keywordCount: UNASSIGNED_KEYWORDS.length,
-            hasRecommended: UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].origin === 'generated'),
-            hasConfused: UNASSIGNED_KEYWORDS.some(isConfused),
+            hasRecommended:
+              UNASSIGNED_KEYWORDS.some((k) => KEYWORDS[k].origin === 'generated') ||
+              knowledge().some((k) => k.home === null && k.understanding === 'understood'),
+            hasConfused:
+              UNASSIGNED_KEYWORDS.some(isConfused) ||
+              knowledge().some((k) => k.home === null && k.understanding === 'confused'),
           },
     }
   }
@@ -481,7 +624,24 @@ export function seedGalaxyDemo(store) {
         path: k.parents,
       }))
       .sort(byMatch)
-    return { results: [...topics, ...keywords].slice(0, limit) }
+    // 이해 안 된·이해한 지식 노드 (계약 반영 전 가정 BE #170: understanding). 경로는 home 주제까지
+    const knowledgeResults = knowledge()
+      .map((k) => ({ k, view: knowledgeView(k, null) }))
+      .filter(({ view }) => fold(view.label).includes(needle))
+      .map(({ k, view }) => ({
+        kind: 'keyword',
+        id: view.id,
+        name: view.label,
+        origin: 'generated',
+        confused: false,
+        understanding: k.understanding,
+        path:
+          k.home === null
+            ? [{ id: UNASSIGNED_ID, name: '미분류' }]
+            : (topicPaths.get(k.home) ?? []),
+      }))
+    const allKeywords = [...keywords, ...knowledgeResults].sort(byMatch)
+    return { results: [...topics, ...allKeywords].slice(0, limit) }
   }
 
   return { get, search }

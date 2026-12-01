@@ -150,6 +150,17 @@ function galaxyStyle(theme: Theme): cytoscape.StylesheetJson {
       selector: 'node.keyword.guest',
       style: { 'background-color': canvas, 'border-width': 2 },
     },
+    // "이해가 안 됨"으로 답한 지식 (◇, W3-23c): 빈 마름모 + 빨간 테두리, 이름도 빨강. 손님·◆보다 뒤에 둔다
+    {
+      selector: 'node.keyword.knowledge-confused',
+      style: {
+        shape: 'diamond',
+        'background-color': canvas,
+        'border-width': 2,
+        'border-color': danger,
+        color: danger,
+      },
+    },
     // 이해 안 됨: 노드의 모양·색(◆·주제 색·추천 점)은 그대로 두고 빨간 바깥 링을 더한다 (12/01 결정, W3-23c).
     // 빨간 "? 이해 안 됨" 문구는 라벨 아래 따로 그린다 (node.mark)
     {

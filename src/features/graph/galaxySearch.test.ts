@@ -169,3 +169,19 @@ it('검색 결과에 ◆와 이해 안 됨을 함께 표시하고 false 응답�
     path: '전체 › 네트워크',
   })
 })
+
+it('이해 안 된 지식(◇, BE #170 가정)은 "키워드 ◇ · ? 이해 안 됨", understood면 ◆', () => {
+  const result = { kind: 'keyword' as const, origin: 'generated' as const, path: [net] }
+  expect(searchResultMeta({ ...result, understanding: 'confused' })).toEqual({
+    kind: '키워드 ◇',
+    confused: '? 이해 안 됨',
+    path: '전체 › 네트워크',
+  })
+  expect(searchResultMeta({ ...result, understanding: 'understood' }).kind).toBe('키워드 ◆')
+  // extracted 키워드의 understanding은 보지 않는다
+  expect(searchResultMeta({ ...result, origin: 'extracted', understanding: 'confused' })).toEqual({
+    kind: '키워드',
+    confused: null,
+    path: '전체 › 네트워크',
+  })
+})
