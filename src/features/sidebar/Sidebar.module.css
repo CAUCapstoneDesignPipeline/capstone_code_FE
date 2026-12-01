@@ -129,8 +129,13 @@
   text-align: left;
 }
 
+/* 주제 계층 (W3-22·W3-23 사이드바): 하위 주제와 그 노트는 한 단계(16px)씩 들여 쓴다. --depth는 TopicNode가 정한다 */
+.item {
+  padding-left: calc(var(--space-4) + var(--depth, 0) * var(--space-16));
+}
+
 .note {
-  padding-left: var(--space-24);
+  padding-left: calc(var(--space-24) + var(--depth, 0) * var(--space-16));
 }
 
 .note[draggable='true'] {
@@ -171,7 +176,8 @@
 
 .notesStatus {
   margin: 0;
-  padding: var(--space-4) var(--space-8) var(--space-4) var(--space-24);
+  padding: var(--space-4) var(--space-8) var(--space-4)
+    calc(var(--space-24) + var(--depth, 0) * var(--space-16));
   color: var(--color-ink-muted);
   font: var(--text-ui-label);
 }
@@ -229,6 +235,11 @@
 
 .renameForm {
   padding: var(--space-2) 0;
+}
+
+/* 하위 주제 입력칸: 부모보다 한 단계 들여 쓴다 */
+.childForm {
+  padding: var(--space-2) 0 var(--space-2) calc((var(--depth, 0) + 1) * var(--space-16));
 }
 
 /* 검색 결과 없음 (W1-15) */

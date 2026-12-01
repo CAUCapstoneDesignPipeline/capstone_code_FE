@@ -16,6 +16,7 @@ import {
 
 const topic = (id: string, name = id): Topic => ({
   id,
+  parentId: null,
   name,
   sortOrder: 0,
   noteCount: 0,

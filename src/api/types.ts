@@ -8,6 +8,7 @@ export type TopicList = Schemas['TopicList']
 export type TopicCreate = Schemas['TopicCreate']
 export type TopicUpdate = Schemas['TopicUpdate']
 export type TopicOrder = Schemas['TopicOrder']
+export type TopicMove = Schemas['TopicMove']
 
 export type Note = Schemas['Note']
 export type NoteSummary = Schemas['NoteSummary']

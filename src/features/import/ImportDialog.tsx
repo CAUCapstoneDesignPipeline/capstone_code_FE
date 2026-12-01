@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import { Button, IconButton } from '../../components/Button'
 import { Icon, type IconName } from '../../components/Icon'
 import { TopicSelect } from '../../components/TopicSelect'
+import { topicPathName } from '../../lib/topicTree'
 import { useTopics } from '../../data/queries'
 import styles from './ImportDialog.module.css'
 import {
@@ -85,8 +86,8 @@ function PickStep({ defaultTopicId, onStart, onClose }: Props) {
   const [dragging, setDragging] = useState(false)
   // 지원하지 않는 파일은 목록에 남기되 개수에서 뺀다 (W3-04)
   const importable = files.filter((f) => f.reason === null)
-  const topicName =
-    topicId === null ? '미분류' : (topics.data?.topics.find((t) => t.id === topicId)?.name ?? '')
+  // 같은 이름의 하위 주제가 있어도 알 수 있게 "상위 › 하위" 경로로 보인다 (FE #66)
+  const topicName = topicId === null ? '미분류' : topicPathName(topics.data?.topics ?? [], topicId)
 
   async function add(list: FileList | File[]) {
     const read = await Promise.all([...list].map(readFile))
