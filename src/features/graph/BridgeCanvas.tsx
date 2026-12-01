@@ -17,7 +17,6 @@ import {
   drawScene,
   easeInOutCubic,
   easeOutCubic,
-  type LabelPlace,
   type SceneLink,
   type SceneNode,
 } from './bridgeDraw'
@@ -586,6 +585,7 @@ class BridgeEngine {
         moved = true
       }
     }
+    for (const l of this.links) l.width = linkWidth(l.link.count, layout.compact)
     this.sim.nodes(this.nodes.map((n) => n.body))
     // 처음 그리기 전이거나 움직임을 줄였으면 새 자리로 바로 옮긴다. 그 밖에는 스프링이 데려간다
     if (moved && (!this.entered || !this.motion)) {
@@ -601,7 +601,7 @@ class BridgeEngine {
     this.placeLabels()
   }
 
-  /** 주제 이름의 자리와 줄임. 배치(bridgeLayout)가 노드 아래에 이름 자리를 비워 두므로 이름은 늘 노드 아래에 둔다 */
+  /** 주제 이름의 자리(bridgeLayout이 정한 원의 바깥쪽)와 줄임. 배치가 비워 둔 폭을 넘는 이름은 줄인다 */
   private placeLabels() {
     const layout = this.layout
     if (!layout) return
@@ -610,19 +610,25 @@ class BridgeEngine {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.font = `500 ${layout.compact ? 12 : 13}px ${this.palette.font}`
     const row = this.nodes.filter((n) => !n.node.connected && layout.isolatedLabel !== null)
-    const rowStep =
-      row.length > 1 ? Math.abs(row[1].body.ax - row[0].body.ax) - 10 : Number.POSITIVE_INFINITY
-    for (const n of this.nodes) {
-      const inRow = row.includes(n)
-      const limit = Math.min(layout.compact ? 104 : 136, inRow ? Math.max(40, rowStep) : Infinity)
-      const place: LabelPlace = {
-        text: fitText(ctx, n.node.name, limit),
-        dx: 0,
-        dy: 1,
-        align: 'center',
-        baseline: 'top',
+    // 아래 줄에서 같은 줄의 이웃과 겹치지 않는 폭
+    let rowStep = Number.POSITIVE_INFINITY
+    for (const a of row) {
+      for (const b of row) {
+        if (a !== b && a.body.ay === b.body.ay) {
+          rowStep = Math.min(rowStep, Math.abs(a.body.ax - b.body.ax) - 8)
+        }
       }
-      n.label = place
+    }
+    for (const n of this.nodes) {
+      const place = layout.labels.get(n.node.id)
+      const limit = Math.min(layout.labelWidth, row.includes(n) ? Math.max(40, rowStep) : Infinity)
+      n.label = {
+        text: fitText(ctx, n.node.name, limit),
+        dx: place?.dx ?? 0,
+        dy: place?.dy ?? 1,
+        align: place?.align ?? 'center',
+        baseline: place?.baseline ?? 'top',
+      }
     }
     ctx.restore()
   }

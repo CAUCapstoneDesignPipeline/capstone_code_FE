@@ -92,6 +92,8 @@ export interface Scene {
 }
 
 const TAU = Math.PI * 2
+/** 노드 가장자리와 이름 사이 (px). bridgeLayout이 비워 두는 간격과 같다 */
+const LABEL_GAP = 8
 
 export const easeOutCubic = (t: number) => 1 - (1 - t) ** 3
 export const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
@@ -210,6 +212,8 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
   // 선이 많으면 가운데에서 번짐이 쌓여 하얗게 뜬다. 수에 맞춰 번짐을 줄인다
   const crowd = crowdScale(scene)
   const glow = (dark ? 0.2 : 0.13) * crowd
+  // 좁은 화면에서는 선이 가늘다. 번짐도 같이 좁혀야 선이 하나씩 구분된다
+  const spread = scene.layout.compact ? 0.5 : 1
   // 선이 빽빽하면 선 자체도 조금 가라앉혀 겹친 곳이 덩어리지지 않게 한다
   const thin = 0.72 + 0.28 * crowd
 
@@ -224,10 +228,10 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
     ctx.strokeStyle = p.gradient
     trace(ctx, p.link.points, p.t0, p.tip)
     ctx.globalAlpha = Math.min(1, a * glow * 0.6)
-    ctx.lineWidth = p.width + 11 + p.hot * 5
+    ctx.lineWidth = p.width + (11 + p.hot * 5) * spread
     ctx.stroke()
     ctx.globalAlpha = Math.min(1, a * glow)
-    ctx.lineWidth = p.width + 4.5 + p.hot * 2
+    ctx.lineWidth = p.width + (4.5 + p.hot * 2) * spread
     ctx.stroke()
   }
 
@@ -315,7 +319,7 @@ function drawSparks(scene: Scene, passes: LinkPass[]) {
   for (const p of passes) {
     const { link } = p
     const span = p.t1 - p.t0
-    const dotSize = (link.width + 6.5) * 2.6
+    const dotSize = scene.layout.compact ? (link.width + 4) * 2.3 : (link.width + 6.5) * 2.6
 
     // 들어올 때 선의 끝을 이끄는 빛
     if (link.drawn < 1) {
@@ -394,7 +398,8 @@ function drawNodes(scene: Scene) {
     const inner = n.node.internalCount
     if (inner > 0) {
       const br = layout.compact ? 7.5 : 8.5
-      const bx = n.x + r * Math.SQRT1_2
+      // 이름이 오른쪽에 놓인 노드는 배지를 왼쪽 위로 옮겨 이름과 겹치지 않게 한다
+      const bx = n.x + r * Math.SQRT1_2 * (n.label.dx > 0.3 ? -1 : 1)
       const by = n.y - r * Math.SQRT1_2
       ctx.globalAlpha = alpha * (n.emph < 0 ? 1 + n.emph * 0.5 : 1)
       ctx.fillStyle = rgba(palette.raised)
@@ -473,7 +478,7 @@ function drawLabels(scene: Scene) {
     const muted = !n.node.connected
     const dim = n.emph < 0 ? 1 + n.emph * 0.58 : 1
     const base = muted ? 0.56 : 0.9 + Math.max(0, n.emph) * 0.1
-    const reach = n.r * appearScale(n.appear) * view.k + 7 + n.selected * 3
+    const reach = n.r * appearScale(n.appear) * view.k + LABEL_GAP + n.selected * 3
     const x = n.x * view.k + view.x + n.label.dx * reach
     const y = n.y * view.k + view.y + n.label.dy * reach
     ctx.textAlign = n.label.align
