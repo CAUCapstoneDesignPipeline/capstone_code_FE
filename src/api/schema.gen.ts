@@ -322,11 +322,11 @@ export interface paths {
         };
         get?: never;
         /**
-         * 주제 순서 변경 (한 요청)
-         * @description 사용자의 모든 주제 id를 원하는 순서대로 보낸다. 서버는 한 트랜잭션에서 0부터 sortOrder를 다시 매긴다.
-         *     보낸 id 집합이 서버의 주제 집합과 다르면(그 사이 다른 곳에서 주제를 추가·삭제함) 바꾸지 않고
-         *     409 TOPIC_ORDER_CONFLICT와 현재 목록(details.current)을 돌려준다. 앱은 목록을 새로 그리고 다시 시도하게 한다.
-         *     위·아래 이동도 이 요청으로 한다.
+         * 주제 순서 변경 (한 부모 안, 한 요청)
+         * @description parentId(생략·null이면 최상위)의 바로 아래 주제 id를 빠짐없이 원하는 순서대로 보낸다. 서버는 한 트랜잭션에서 그 부모 안의 sortOrder를 0부터 다시 매긴다.
+         *     보낸 id 집합이 서버의 그 부모 아래 주제 집합과 다르면(그 사이 다른 곳에서 주제를 추가·삭제·이동함) 바꾸지 않고
+         *     409 TOPIC_ORDER_CONFLICT와 현재 목록(details.current)을 돌려준다. parentId가 없거나 다른 사용자의 주제여도 같은 409다.
+         *     앱은 목록을 새로 그리고 다시 시도하게 한다. 위·아래 이동도 이 요청으로 한다. 다른 부모로 옮기기는 PUT /topics/{topicId}/parent.
          */
         put: operations["reorderTopics"];
         post?: never;
@@ -345,13 +345,16 @@ export interface paths {
         };
         /**
          * 주제 목록
-         * @description sortOrder 오름차순, 같으면 이름순. 주제마다 노트 수, 전체에 미분류 노트 수를 함께 준다.
+         * @description 모든 깊이의 주제를 한 배열로 준다. 앱은 parentId로 트리를 만들고, 같은 부모 안에서는 sortOrder 오름차순(같으면 이름순)으로 보인다.
+         *     noteCount는 그 주제에 바로 속한 노트 수다(하위 주제의 노트는 세지 않는다). 전체에 미분류 노트 수를 함께 준다.
          */
         get: operations["listTopics"];
         put?: never;
         /**
          * 주제 생성
-         * @description 이름 중복은 대소문자를 구분해 비교한다 ("DB"와 "db"는 다른 주제, erd.md E2).
+         * @description parentId를 주면 그 주제의 하위 주제로 만든다. 깊이 제한은 없다. 생략하거나 null이면 최상위 주제다.
+         *     이름 중복은 같은 부모 안에서만, 대소문자를 구분해 비교한다 ("DB"와 "db"는 다른 주제, erd.md E2).
+         *     parentId가 없거나 다른 사용자의 주제면 404.
          */
         post: operations["createTopic"];
         delete?: never;
@@ -374,19 +377,112 @@ export interface paths {
         post?: never;
         /**
          * 주제 삭제
-         * @description 소속 노트는 지우지 않고 미분류로 옮긴다.
-         *     미분류에 같은 제목의 노트가 이미 있으면 삭제하지 않고 409 NOTE_TITLE_TAKEN을 돌려준다.
-         *     error.details.titles에 겹치는 제목 목록이 들어 있다. 사용자가 제목을 바꾼 뒤 다시 시도한다.
-         *     BE는 DB 유일 제약에 걸리기 전에 겹치는 제목을 먼저 검사한다 (BE의 V1__initial_schema.sql 주석).
+         * @description 주제만 지운다. 바로 아래 하위 주제와 소속 노트는 지우지 않고 지운 주제의 부모로 한 단계 올린다.
+         *     최상위 주제를 지우면 하위 주제는 최상위가 되고 노트는 미분류로 간다. 올라간 하위 주제는 그 부모의 마지막 순서로 붙는다.
+         *     올라갈 곳에 같은 제목의 노트가 있으면 409 NOTE_TITLE_TAKEN(details.titles), 같은 이름의 주제가 있으면
+         *     409 TOPIC_NAME_TAKEN(details.names)을 돌려주고 아무것도 바꾸지 않는다. 사용자가 이름을 바꾼 뒤 다시 시도한다.
          */
         delete: operations["deleteTopic"];
         options?: never;
         head?: never;
         /**
          * 주제 이름 변경
-         * @description 이름만 바꾼다. 순서 변경은 PUT /topics/order. 두 곳에서 동시에 바꾸면 나중 요청이 이긴다(단일 사용자라 드묾).
+         * @description 이름만 바꾼다. 같은 부모 안에서 이름이 겹치면 409. 순서 변경은 PUT /topics/order, 부모 변경은 PUT /topics/{topicId}/parent.
+         *     두 곳에서 동시에 바꾸면 나중 요청이 이긴다(단일 사용자라 드묾).
          */
         patch: operations["updateTopic"];
+        trace?: never;
+    };
+    "/topics/{topicId}/parent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: components["parameters"]["TopicId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 주제 이동 (부모 변경)
+         * @description 주제를 parentId 아래로 옮긴다. null이면 최상위로 옮긴다. 하위 주제와 노트는 함께 따라간다.
+         *     새 부모의 마지막 순서로 들어가고, 원래 부모 안의 순서는 0부터 다시 매긴다. 같은 부모로 보내면 아무것도 바꾸지 않는다.
+         *     자기 자신이나 자기 하위 주제를 부모로 지정하면 400(reason=cycle), 새 부모 아래에 같은 이름이 있으면 409.
+         */
+        put: operations["moveTopic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 주제 그래프 최상위 단계 (Galaxy)
+         * @description Galaxy 그래프의 처음 화면. 최상위 주제 노드와 미분류 요약(unassigned)을 주며 keywords는 빈 배열이다.
+         *     선은 키워드 사이 관계를 주제 노드로 합친 것이다. 키워드 배치 규칙은 TopicGraph 스키마 설명을 따른다.
+         */
+        get: operations["getTopicGraphTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/topics/{topicId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 주제 UUID. none이면 미분류 키워드 단계 */
+                topicId: string | "none";
+            };
+            cookie?: never;
+        };
+        /**
+         * 주제 그래프 한 단계 (Galaxy)
+         * @description topicId 주제의 바로 아래 하위 주제와 그 주제에 바로 속한 키워드를 준다. 하위 주제 안 키워드는 넣지 않는다.
+         *     none이면 미분류에 속한 키워드만 주고 topics는 빈 배열이다. unassigned는 최상위 응답에만 있다.
+         *     다른 사용자의 주제나 없는 주제는 404, UUID도 none도 아니면 400.
+         */
+        get: operations["getTopicGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Galaxy 그래프 검색 (주제·키워드)
+         * @description 주제 이름과 키워드 대표 표기에서 q를 부분 일치(NFC·대소문자 무시)로 찾는다. 노트와 개념 설명 본문은 찾지 않는다.
+         *     주제 결과가 먼저, 그다음 키워드다. 같은 종류 안에서는 정확히 일치, 앞부분 일치, 이름 순이다.
+         *     결과의 path를 따라 GET /graph/topics/{topicId}를 차례로 부르면 그 노드가 있는 단계에 닿는다.
+         */
+        get: operations["searchGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/notes": {
@@ -762,7 +858,7 @@ export interface paths {
          *     - understood ("이해함"): 시스템 그래프(BE·AI 그래프)에 반영한다(검토 이벤트 accept + learning=new_understanding). 페이지 본문은 바꾸지 않는다.
          *       TBD: 페이지(문서)에 반영할 위치와 방식은 나중에 결정한다(11/4: 사용자가 허용할 때만).
          *     - known ("알고 있던 내용"): 버린다(검토 이벤트 reject + reason=already_known). 같은 후보 지문은 다시 추천하지 않는다.
-         *     - confused ("이해가 안 됨"): 그래프에 반영하지 않는다. FE는 챗봇 화면(POST /recommendations/{recommendationId}/chat)으로 넘어간다.
+         *     - confused ("이해가 안 됨"): 지식은 그래프에 넣지 않고, 그 추천의 경로 키워드(relatedKeywords)를 주제 그래프·검색에서 "이해 안 됨"으로 표시한다(TopicGraph의 confused 설명 참고). FE는 챗봇 화면(POST /recommendations/{recommendationId}/chat)으로 넘어간다.
          *     매핑과 revision·멱등 키 관리는 BE가 맡는다. FE는 보내지 않는다.
          *     다시 보낼 때 (BE 결정 11/11, 팀 회의 확인 전): 같은 action 재전송은 204. confused 뒤 understood·known은 204.
          *     understood·known 뒤 다른 action은 409 REVIEW_CONFLICT. freshness가 stale·evidence_lost인 추천에는 어떤 action이든 409 RECOMMENDATION_STALE이며 답을 기록하지 않는다.
@@ -796,6 +892,79 @@ export interface paths {
          *     FE가 연결을 끊으면 AI 호출도 멈춘다. 한 응답은 최대 3분이다. 카드와 대화가 AI 입력 한도(60,000자)를 넘으면 자르지 않고 413이다.
          */
         post: operations["chatAboutRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/developer/analysis-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 분석 작업 목록 (개발자)
+         * @description 모든 사용자의 분석 작업(analysis_job)을 createdAt 최신순으로 준다. 같은 시각이면 id 역순이다.
+         *     더 오래된 작업은 to에 마지막 행의 createdAt을 넣어 이어 본다. 별도 커서는 없다.
+         *     응답은 Cache-Control: no-store다.
+         */
+        get: operations["listDeveloperAnalysisJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/developer/analysis-jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 분석 작업 id (DeveloperAnalysisJobSummary.id) */
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 분석 작업 상세 (개발자)
+         * @description 작업 한 건의 단계 기록, 입력 노트별 캐시 사용 여부, 결과 수와 피드백 집계를 준다.
+         *     실패한 작업은 failureCode와, completed가 false인 마지막 단계로 어디서 멈췄는지 본다.
+         *     jobId가 정규 UUID가 아니면 400, 없는 작업이면 404다. 응답은 Cache-Control: no-store다.
+         */
+        get: operations["getDeveloperAnalysisJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/developer/users/{userId}/analysis-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 초기화할 계정 id (DeveloperAnalysisJobSummary.user.id) */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 계정의 분석 결과 초기화 (개발자)
+         * @description userId 계정의 분석 작업과 거기서 나온 키워드·관계, 추천 결과, 피드백, 검토 이력을 모두 지운다. 진행 중인 작업도 지운다.
+         *     노트와 주제는 그대로다. 같은 노트를 다시 분석하면 키워드와 추천이 처음처럼 나오고, "이해함"·"알고 있던 내용"으로 답했던 추천도 다시 나온다.
+         *     자동으로 다시 분석하지는 않는다. 되돌릴 수 없다. 요청 본문은 없다.
+         *     userId가 정규 UUID가 아니면 400, 없는 계정이면 404다. 응답은 Cache-Control: no-store다.
+         */
+        post: operations["resetDeveloperUserAnalysis"];
         delete?: never;
         options?: never;
         head?: never;
@@ -993,8 +1162,15 @@ export interface components {
         Topic: {
             /** Format: uuid */
             id: string;
+            /**
+             * Format: uuid
+             * @description 부모 주제. null이면 최상위
+             */
+            parentId: string | null;
             name: string;
+            /** @description 같은 부모 안의 순서. 부모마다 0부터 */
             sortOrder: number;
+            /** @description 이 주제에 바로 속한 노트 수 */
             noteCount: number;
             /** Format: date-time */
             createdAt: string;
@@ -1005,12 +1181,188 @@ export interface components {
         };
         TopicCreate: {
             name: string;
+            /**
+             * Format: uuid
+             * @description 부모 주제. 생략하거나 null이면 최상위
+             */
+            parentId?: string | null;
+        };
+        TopicMove: {
+            /**
+             * Format: uuid
+             * @description 새 부모 주제. null이면 최상위
+             */
+            parentId: string | null;
         };
         TopicUpdate: {
             name: string;
         };
+        /**
+         * @description Galaxy 그래프 한 단계.
+         *     - 키워드는 페이지 그래프와 같은 기준으로 합친다. 정규화한 이름(대소문자 무시)이 같거나 병합된 개념이면 같은 키워드다.
+         *     - 키워드가 바로 속한 주제는 그 키워드가 나온 노트가 가장 많은 주제 하나다. 미분류도 한 곳으로 센다. 같으면 주제 UUID 문자열이 작은 쪽, 미분류는 주제에 밀린다. 검색(GET /graph/search)도 같은 규칙을 쓴다.
+         *     - 선은 근거를 잃지 않은 개념 사이 관계를 이 단계에 보이는 노드로 옮겨 합친 무방향 선이다. 하위 주제 안 키워드는 그 하위 주제 노드로 대신하고, 이 단계 밖 키워드와의 관계는 그리지 않는다. 같은 쌍은 하나다.
+         *     - "이해 안 됨"(confused)은 추천 카드에 "이해가 안 됨"으로 답한 추천의 경로 키워드(카드의 relatedKeywords)다. 한 추천에 대한 가장 최근 답이 confused일 때만 세고, 뒤이어 understood·known으로 답하면 풀린다. freshness가 evidence_lost인 추천은 세지 않는다. 다른 사용자의 답은 영향이 없다.
+         *       경로 키워드가 이미 있는 키워드와 같은 개념이거나 정규화한 이름이 같을 때 그 키워드에 표시한다. 새 키워드 노드는 만들지 않는다.
+         * @example {
+         *       "topics": [
+         *         {
+         *           "id": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44",
+         *           "name": "전송 계층",
+         *           "keywordCount": 4,
+         *           "hasChildren": true,
+         *           "childTopicCount": 1,
+         *           "hasRecommended": false,
+         *           "hasConfused": true
+         *         }
+         *       ],
+         *       "keywords": [
+         *         {
+         *           "id": "9d1c3f0e-2a4b-3c5d-8e6f-7a8b9c0d1e2f",
+         *           "label": "멱등성",
+         *           "conceptCount": 2,
+         *           "origin": "extracted",
+         *           "topicId": "0c9e1a44-5b20-4e61-8f2a-2d7f9b3a1111",
+         *           "confused": false,
+         *           "documents": [
+         *             {
+         *               "noteId": "7f3b2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+         *               "title": "HTTP"
+         *             }
+         *           ]
+         *         }
+         *       ],
+         *       "edges": [
+         *         {
+         *           "sourceId": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44",
+         *           "targetId": "9d1c3f0e-2a4b-3c5d-8e6f-7a8b9c0d1e2f"
+         *         }
+         *       ],
+         *       "unassigned": null
+         *     }
+         */
+        TopicGraph: {
+            /** @description 이 단계의 하위 주제. 같은 부모 안의 sortOrder 순 */
+            topics: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** @description 이 주제와 모든 하위 주제에 속한 키워드 수 (노드 크기) */
+                keywordCount: number;
+                hasChildren: boolean;
+                /** @description 바로 아래 하위 주제 수 */
+                childTopicCount: number;
+                /** @description 이 주제나 하위 주제에 origin=generated 키워드가 있는지 */
+                hasRecommended: boolean;
+                /** @description 이 주제나 하위 주제에 confused=true 키워드가 있는지 */
+                hasConfused: boolean;
+            }[];
+            /** @description 이 단계에 바로 속한 키워드. 대표 표기 순. 최상위에서는 빈 배열 */
+            keywords: {
+                /** @description 같은 사용자의 같은 키워드면 요청마다 같은 값 */
+                id: string;
+                label: string;
+                /** @description 이 키워드로 합쳐진 개념(설명) 수 (노드 크기) */
+                conceptCount: number;
+                /**
+                 * @description generated는 이해함으로 들어온 지식이다(BE
+                 * @enum {string}
+                 */
+                origin: "extracted" | "generated";
+                /**
+                 * Format: uuid
+                 * @description 바로 속한 주제. 미분류면 null
+                 */
+                topicId: string | null;
+                /** @description "이해 안 됨" 키워드인지 (규칙은 위 설명) */
+                confused: boolean;
+                /** @description 이 키워드가 나온 노트(제목 순). 다른 주제의 노트도 포함 */
+                documents: {
+                    /** Format: uuid */
+                    noteId: string;
+                    title: string;
+                }[];
+            }[];
+            edges: {
+                /** @description 주제 UUID 또는 키워드 id */
+                sourceId: string;
+                /** @description 주제 UUID 또는 키워드 id */
+                targetId: string;
+            }[];
+            /** @description 최상위 응답에만 있는 미분류 노드 요약. 주제 안 단계와 none 단계에서는 null. keywordCount가 0이면 앱은 미분류 노드를 그리지 않는다 */
+            unassigned: null | {
+                keywordCount: number;
+                hasRecommended: boolean;
+                /** @description 미분류에 confused=true 키워드가 있는지 */
+                hasConfused: boolean;
+            };
+        };
+        /**
+         * @example {
+         *       "results": [
+         *         {
+         *           "kind": "topic",
+         *           "id": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44",
+         *           "name": "전송 계층",
+         *           "origin": "extracted",
+         *           "confused": false,
+         *           "path": [
+         *             {
+         *               "id": "0c9e1a44-5b20-4e61-8f2a-2d7f9b3a1111",
+         *               "name": "네트워크"
+         *             }
+         *           ]
+         *         },
+         *         {
+         *           "kind": "keyword",
+         *           "id": "9d1c3f0e-2a4b-3c5d-8e6f-7a8b9c0d1e2f",
+         *           "name": "멱등성",
+         *           "origin": "extracted",
+         *           "confused": true,
+         *           "path": [
+         *             {
+         *               "id": "0c9e1a44-5b20-4e61-8f2a-2d7f9b3a1111",
+         *               "name": "네트워크"
+         *             }
+         *           ]
+         *         }
+         *       ]
+         *     }
+         */
+        GraphSearch: {
+            /** @description 최대 limit개. 주제가 먼저, 그다음 키워드 */
+            results: {
+                /** @enum {string} */
+                kind: "topic" | "keyword";
+                /** @description 주제 UUID 또는 TopicGraph의 키워드 id */
+                id: string;
+                /** @description 주제 이름 또는 키워드 대표 표기 */
+                name: string;
+                /**
+                 * @description 주제는 항상 extracted
+                 * @enum {string}
+                 */
+                origin: "extracted" | "generated";
+                /** @description 키워드는 TopicGraph 키워드의 confused와 같다. 주제는 항상 false */
+                confused: boolean;
+                /**
+                 * @description 최상위 주제부터 그 노드가 속한 주제까지. 주제 결과는 자기 자신을 뺀 부모들(최상위 주제면 빈 배열).
+                 *     키워드는 바로 속한 주제까지 포함하고, 미분류 키워드는 [{ id: none, name: 미분류 }]다.
+                 */
+                path: {
+                    /** @description 주제 UUID 또는 none */
+                    id: string;
+                    name: string;
+                }[];
+            }[];
+        };
         TopicOrder: {
-            /** @description 사용자의 모든 주제 id, 원하는 순서대로. 빠지거나 더한 id가 있으면 409 */
+            /**
+             * Format: uuid
+             * @description 순서를 바꿀 부모. 생략하거나 null이면 최상위
+             */
+            parentId?: string | null;
+            /** @description parentId 바로 아래 주제 id 전부, 원하는 순서대로. 빠지거나 더한 id가 있으면 409 */
             topicIds: string[];
         };
         AuthProvider: {
@@ -1152,12 +1504,13 @@ export interface components {
                  * @description AI_UNAVAILABLE는 승인된 AI-off 공개 계약의 코드다.
                  * @enum {string}
                  */
-                code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "NOT_FOUND" | "TOPIC_NAME_TAKEN" | "TOPIC_ORDER_CONFLICT" | "NOTE_TITLE_TAKEN" | "NOTE_CONFLICT" | "CANDIDATE_CLOSED" | "REVIEW_CONFLICT" | "RECOMMENDATION_STALE" | "UPLOAD_LIMIT_EXCEEDED" | "CHAT_INPUT_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" | "CONVERSION_UNAVAILABLE" | "CONVERSION_CONFLICT" | "AI_UNAVAILABLE" | "INTERNAL";
+                code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "TOPIC_NAME_TAKEN" | "TOPIC_ORDER_CONFLICT" | "NOTE_TITLE_TAKEN" | "NOTE_CONFLICT" | "CANDIDATE_CLOSED" | "REVIEW_CONFLICT" | "RECOMMENDATION_STALE" | "UPLOAD_LIMIT_EXCEEDED" | "CHAT_INPUT_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" | "CONVERSION_UNAVAILABLE" | "CONVERSION_CONFLICT" | "AI_UNAVAILABLE" | "INTERNAL";
                 /** @description 사용자에게 그대로 보여줄 한국어 문장. 문구는 기능명세서 7.1 */
                 message: string;
                 /**
                  * @description VALIDATION_FAILED - fields: [{field, reason}]
                  *     NOTE_TITLE_TAKEN  - titles: [겹치는 제목]
+                 *     TOPIC_NAME_TAKEN (주제 삭제) - names: [상위에서 겹치는 하위 주제 이름]
                  *     NOTE_CONFLICT     - current: Note
                  *     TOPIC_ORDER_CONFLICT - current: TopicList
                  *     AI_UNAVAILABLE (approved AI-off) - reason: NOT_DEPLOYED. 내부 오류나 비밀값은 포함하지 않음.
@@ -1165,6 +1518,7 @@ export interface components {
                 details?: {
                     fields?: components["schemas"]["FieldError"][];
                     titles?: string[];
+                    names?: string[];
                     /** @description NOTE_CONFLICT면 Note, TOPIC_ORDER_CONFLICT면 TopicList */
                     current?: components["schemas"]["Note"] | components["schemas"]["TopicList"];
                 } & {
@@ -1483,7 +1837,7 @@ export interface components {
             evidenceA: components["schemas"]["RecommendationEvidence"];
             /** @description 다른 페이지의 근거 */
             evidenceB: components["schemas"]["RecommendationEvidence"];
-            /** @description 외부 지식을 쓰지 않은 결과는 null. 현재 AI 파이프라인은 외부 지식을 만들지 않아 항상 null이다 (BE 결정 11/11, 팀 회의 확인 전) */
+            /** @description 외부 지식이 없는 결과는 null. BE가 분석 뒤 화면에 보일 카드에 대해 AI 외부 지식(내부 /external-knowledge)을 따로 받아 첫 출처로 채운다. 찾지 못했거나, 아직 받는 중이거나, 운영에서 기능이 꺼져 있으면 null이다 */
             externalKnowledge: components["schemas"]["ExternalKnowledge"] | null;
             /** @description LLM이 만든 결론 */
             conclusion: string;
@@ -1698,6 +2052,109 @@ export interface components {
             /** Format: date-time */
             reviewedAt: string;
         };
+        DeveloperAnalysisJobList: {
+            jobs: components["schemas"]["DeveloperAnalysisJobSummary"][];
+        };
+        /** @description DB 테이블 analysis_job 한 행. 사용자는 노트 소유자다. 노트 제목·본문과 error_message는 주지 않는다. */
+        DeveloperAnalysisJobSummary: {
+            /** Format: uuid */
+            id: string;
+            user: {
+                /** Format: uuid */
+                id: string;
+                email: string | null;
+            };
+            /** Format: uuid */
+            noteId: string;
+            noteVersion: number;
+            /** @enum {string} */
+            status: "pending" | "running" | "succeeded" | "failed";
+            /**
+             * @description 상세 수명주기. 수명주기 도입 전 작업은 null
+             * @enum {string|null}
+             */
+            lifecycleState: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded" | null;
+            /** @description BE가 정한 실패 코드 (예 TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · STALE_INPUT · CANCELLED · INTERNAL). 실패가 아니면 null */
+            failureCode: string | null;
+            /** @description 작업을 선점(실행)한 횟수 */
+            attempt: number;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 처음 실행을 시작한 시각
+             */
+            startedAt: string | null;
+            /** Format: date-time */
+            finishedAt: string | null;
+            /** @description finishedAt − startedAt(밀리초). 둘 중 하나라도 없으면 null */
+            durationMs: number | null;
+        };
+        /** @description DeveloperAnalysisJobSummary에 실행 설정·단계·입력·결과 집계를 더한 상세 */
+        DeveloperAnalysisJob: components["schemas"]["DeveloperAnalysisJobSummary"] & {
+            /** @description 분석 정책·모델 버전 표기 (analysis_job.extractor) */
+            extractor: string;
+            /**
+             * Format: date-time
+             * @description 이 시각이 지나면 TIMEOUT으로 끝난다
+             */
+            deadline: string | null;
+            /** @description AI 호출 단계(analysis_stage), createdAt 순 */
+            stages: components["schemas"]["DeveloperAnalysisStage"][];
+            /** @description 작업에 넣은 노트(analysis_snapshot), noteId 순 */
+            inputs: components["schemas"]["DeveloperAnalysisInput"][];
+            results: components["schemas"]["DeveloperAnalysisResults"];
+        };
+        /** @description AI 호출 한 단계. 요청·응답 원문은 주지 않는다 */
+        DeveloperAnalysisStage: {
+            /** @description 단계 식별자 (예 facts:<해시>, derive:<설정 지문>) */
+            stageKey: string;
+            /** @description 내부 AI operation (예 FACTS · DERIVE) */
+            operation: string;
+            /** @description 이 단계의 호출 시도 횟수 */
+            attempts: number;
+            /** @description 성공한 호출의 소요 시간. 끝나지 않았으면 0 */
+            durationMs: number;
+            /** @description false면 호출이 끝나지 않았다(진행 중이거나 이 단계에서 실패) */
+            completed: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        DeveloperAnalysisInput: {
+            /** Format: uuid */
+            noteId: string;
+            /**
+             * @description 사실 추출에 이전 작업의 결과(캐시)를 썼으면 true, 이 작업에서 AI를 불렀으면 false.
+             *     캐시를 쓰면 단계 기록이 남지 않으므로 저장된 사실로 판단한다. 판단할 기록이 없으면 null(사실 추출을 쓰지 않는 분석, 사실이 없는 캐시 사용, 그 단계 전에 멈춘 작업)
+             */
+            factsCacheHit: boolean | null;
+        };
+        /** @description 이 작업이 낸 분석 결과의 집계. 결론·근거 문장은 주지 않는다 */
+        DeveloperAnalysisResults: {
+            /** @description 결과(analysis_result) 수 */
+            total: number;
+            /** @description 추천 카드 조건(결론 · sound · 가설 아님 · 거절 안 됨)을 만족한 결과 수 */
+            recommendable: number;
+            /** @description 이 작업의 결과에 남은 추천 피드백 기록 수. 같은 카드에 여러 번 누르면 모두 센다 */
+            feedback: {
+                understood: number;
+                known: number;
+                confused: number;
+            };
+        };
+        /** @description 초기화로 지운 행 수 */
+        DeveloperAnalysisReset: {
+            /** Format: uuid */
+            userId: string;
+            /** @description 분석 작업 수 */
+            jobs: number;
+            /** @description 분석 결과(추천 포함) 수 */
+            results: number;
+            /** @description 그래프 항목(키워드·관계·근거) 수 */
+            graphItems: number;
+            /** @description 추천 피드백 기록 수 */
+            feedback: number;
+        };
     };
     responses: {
         /** @description 토큰이 없거나 만료·위조됨, 또는 refresh 토큰이 없거나 만료·폐기됨. 앱은 refresh를 한 번 시도하고 실패하면 로그인 화면 (문구 안) */
@@ -1891,6 +2348,65 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description 자기 자신이나 자기 하위 주제를 부모로 지정함 */
+        TopicMoveCycle: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "VALIDATION_FAILED",
+                 *         "message": "자기 자신이나 하위 주제 아래로 옮길 수 없습니다.",
+                 *         "details": {
+                 *           "fields": [
+                 *             {
+                 *               "field": "parentId",
+                 *               "reason": "cycle"
+                 *             }
+                 *           ]
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description 하위 주제·노트를 올릴 곳에 같은 이름·제목이 있어 삭제하지 않음. 아무것도 바뀌지 않았다 */
+        TopicDeleteConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description q가 비었거나 limit이 1~50 밖 */
+        GraphSearchValidationFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "VALIDATION_FAILED",
+                 *         "message": "검색어를 입력하세요.",
+                 *         "details": {
+                 *           "fields": [
+                 *             {
+                 *               "field": "q",
+                 *               "reason": "empty"
+                 *             }
+                 *           ]
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description 같은 이름의 주제가 이미 있음 (문구 안) */
         TopicNameTaken: {
             headers: {
@@ -1931,28 +2447,6 @@ export interface components {
                  *         "details": {
                  *           "titles": [
                  *             "재시도 정책"
-                 *           ]
-                 *         }
-                 *       }
-                 *     }
-                 */
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description 주제를 지우면 미분류와 제목이 겹침. 삭제하지 않는다 */
-        NoteTitleTakenOnTopicDelete: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                /**
-                 * @example {
-                 *       "error": {
-                 *         "code": "NOTE_TITLE_TAKEN",
-                 *         "message": "미분류에 같은 제목의 노트가 있어 주제를 삭제할 수 없습니다.",
-                 *         "details": {
-                 *           "titles": [
-                 *             "인덱스"
                  *           ]
                  *         }
                  *       }
@@ -2068,6 +2562,40 @@ export interface components {
                  *             }
                  *           ]
                  *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description 개발자 계정이 아님. 입력 값이 잘못돼도 이 응답이 먼저다 */
+        DeveloperForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "FORBIDDEN",
+                 *         "message": "개발자 계정만 사용할 수 있습니다."
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description 없는 분석 작업 */
+        AnalysisJobNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "NOT_FOUND",
+                 *         "message": "분석 작업을 찾을 수 없습니다."
                  *       }
                  *     }
                  */
@@ -2768,14 +3296,15 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "name": "네트워크"
+                 *       "name": "전송 계층",
+                 *       "parentId": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44"
                  *     }
                  */
                 "application/json": components["schemas"]["TopicCreate"];
             };
         };
         responses: {
-            /** @description 생성됨. sortOrder는 기존 최댓값 + 1 */
+            /** @description 생성됨. sortOrder는 같은 부모 안의 최댓값 + 1 */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -2786,6 +3315,7 @@ export interface operations {
             };
             400: components["responses"]["TopicValidationFailed"];
             401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["TopicNotFound"];
             409: components["responses"]["TopicNameTaken"];
             500: components["responses"]["Internal"];
         };
@@ -2810,7 +3340,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["TopicNotFound"];
-            409: components["responses"]["NoteTitleTakenOnTopicDelete"];
+            409: components["responses"]["TopicDeleteConflict"];
             500: components["responses"]["Internal"];
         };
     };
@@ -2842,6 +3372,118 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["TopicNotFound"];
             409: components["responses"]["TopicNameTaken"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    moveTopic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: components["parameters"]["TopicId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "parentId": null
+                 *     }
+                 */
+                "application/json": components["schemas"]["TopicMove"];
+            };
+        };
+        responses: {
+            /** @description 옮겨짐 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            400: components["responses"]["TopicMoveCycle"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["TopicNotFound"];
+            409: components["responses"]["TopicNameTaken"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getTopicGraphTop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicGraph"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getTopicGraph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 주제 UUID. none이면 미분류 키워드 단계 */
+                topicId: string | "none";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicGraph"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["TopicNotFound"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    searchGraph: {
+        parameters: {
+            query: {
+                /** @description 앞뒤 공백을 뺀 뒤 비면 400 */
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphSearch"];
+                };
+            };
+            400: components["responses"]["GraphSearchValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
             500: components["responses"]["Internal"];
         };
     };
@@ -3338,6 +3980,7 @@ export interface operations {
                      *       "id": "3f6c2a10-7d4e-4b8a-9c21-5e0f1a2b3c4d",
                      *       "noteId": "8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70",
                      *       "status": "pending",
+                     *       "outcome": null,
                      *       "recommendations": [],
                      *       "createdAt": "2026-10-31T05:12:00Z",
                      *       "completedAt": null
@@ -3507,7 +4150,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
-            /** @description AI_UNAVAILABLE. details.reason: NOT_DEPLOYED · CHAT_DISABLED · BUSY · TIMEOUT · UNAVAILABLE */
+            /** @description AI_UNAVAILABLE. details.reason: NOT_DEPLOYED · MISCONFIGURED · CHAT_DISABLED · BUSY · TIMEOUT · UNAVAILABLE */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3527,6 +4170,134 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listDeveloperAnalysisJobs: {
+        parameters: {
+            query?: {
+                /** @description analysis_job.status로 거른다 */
+                status?: "pending" | "running" | "succeeded" | "failed";
+                /** @description createdAt 하한(포함), RFC 3339 */
+                from?: string;
+                /** @description createdAt 상한(제외), RFC 3339. from과 함께 주면 from보다 뒤여야 한다 */
+                to?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperAnalysisJobList"];
+                };
+            };
+            /** @description status·from·to·limit 값이 잘못됨. details.fields[].field는 잘못된 쿼리 이름 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "VALIDATION_FAILED",
+                     *         "message": "요청 값이 올바르지 않습니다.",
+                     *         "details": {
+                     *           "fields": [
+                     *             {
+                     *               "field": "limit",
+                     *               "reason": "invalid"
+                     *             }
+                     *           ]
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["DeveloperForbidden"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getDeveloperAnalysisJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 분석 작업 id (DeveloperAnalysisJobSummary.id) */
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperAnalysisJob"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["DeveloperForbidden"];
+            404: components["responses"]["AnalysisJobNotFound"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    resetDeveloperUserAnalysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 초기화할 계정 id (DeveloperAnalysisJobSummary.user.id) */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 지운 행 수 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperAnalysisReset"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["DeveloperForbidden"];
+            /** @description 없는 계정 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "NOT_FOUND",
+                     *         "message": "없는 사용자입니다."
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
         };
     };
 }

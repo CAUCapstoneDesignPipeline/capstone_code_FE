@@ -1,8 +1,9 @@
 // @ts-check
 // Galaxy 그래프(주제 단위 키워드 그래프, FE #44 · BE #143)의 가짜 데이터. `npm run mock -- --galaxy-demo`일 때만 쓴다.
 // 응답 모양은 docs `api/openapi.yaml`의 `TopicGraph`·`GraphSearch`를 따른다 (src/api/topicGraph.ts, src/api/graphSearch.ts).
-// 가짜 서버에는 주제 계층(BE #141)이 없다. 그래서 최상위 주제와 노트만 저장소(사이드바)에 만들고,
-// 하위 주제·키워드·연결은 여기 고정 데이터로만 가진다. 하위 주제의 노트는 저장소에서는 최상위 주제에 들어간다.
+// 주제 계층(하위 주제 포함)과 노트는 저장소(사이드바)에도 만든다(BE #141). 키워드·연결은 여기 고정 데이터로만 가진다.
+// Galaxy 응답의 주제 계층은 시작할 때의 모양 그대로다(사이드바에서 옮기거나 지워도 Galaxy에는 반영하지 않는다).
+// 하위 주제의 노트는 저장소에서는 최상위 주제에 들어간다.
 import { randomUUID } from 'node:crypto'
 
 /**
@@ -218,7 +219,7 @@ const EDGES = [
 /**
  * 데모 데이터를 저장소에 넣고 Galaxy 응답을 만드는 함수를 준다.
  * @param {{
- *   createTopic: (input: unknown) => { id: string },
+ *   createTopic: (input: { name: string, parentId?: string | null }) => { id: string },
  *   createNote: (input: unknown) => { id: string, title: string },
  *   isKeywordConfused: (label: string) => boolean | undefined,
  * }} store
@@ -229,18 +230,18 @@ export function seedGalaxyDemo(store) {
   /** @type {Map<string, { id: string, title: string }>} 노트 key → 저장소 노트 */
   const notes = new Map()
 
-  for (const t of TOPICS) ids.set(t.key, store.createTopic({ name: t.name }).id)
+  /** 주제와 하위 주제를 저장소에 만든다 (사이드바 트리와 Galaxy가 같은 id) @param {DemoTopic} t @param {string | null} parentId */
+  const create = (t, parentId) => {
+    const id = store.createTopic({ name: t.name, parentId }).id
+    ids.set(t.key, id)
+    t.children.forEach((c) => create(c, id))
+  }
+  TOPICS.forEach((t) => create(t, null))
   for (const [key, n] of Object.entries(NOTES)) {
     const topicId = n.topic === null ? null : ids.get(n.topic)
     const created = store.createNote({ title: n.title, topicId, body: n.body })
     notes.set(key, { id: created.id, title: created.title })
   }
-  /** @param {DemoTopic} t */
-  const assign = (t) => {
-    if (!ids.has(t.key)) ids.set(t.key, randomUUID())
-    t.children.forEach(assign)
-  }
-  TOPICS.forEach(assign)
   for (const key of Object.keys(KEYWORDS)) ids.set(key, randomUUID())
 
   /** @type {Map<string, DemoTopic>} */

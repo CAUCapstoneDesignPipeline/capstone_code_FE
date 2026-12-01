@@ -31,7 +31,7 @@ import { seedGalaxyDemo } from './fakeGalaxy.mjs'
 import { createRecommendationQueue } from './fakeRecommend.mjs'
 
 /**
- * @typedef {{ id: string, name: string, sortOrder: number, createdAt: string }} Topic
+ * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, createdAt: string }} Topic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number, createdAt: string, updatedAt: string }} Note
  * stream이 있으면 본문 대신 SSE 이벤트를 차례로 보낸다 (추천 챗봇).
  * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[] }} Reply
@@ -166,11 +166,35 @@ export function createStore(analysisOptions) {
     }
   }
 
-  /** @param {string} name @param {string} [exceptId] */
-  function assertTopicNameFree(name, exceptId) {
-    if ([...topics.values()].some((t) => t.name === name && t.id !== exceptId)) {
+  /** 그 부모 바로 아래 주제 (sortOrder 순, 같으면 이름순) @param {string | null} parentId */
+  const childrenOf = (parentId) =>
+    [...topics.values()]
+      .filter((t) => t.parentId === parentId)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko'))
+
+  /** 그 부모의 마지막 다음 순서 @param {string | null} parentId */
+  const nextOrder = (parentId) => {
+    const orders = childrenOf(parentId).map((t) => t.sortOrder)
+    return orders.length ? Math.max(...orders) + 1 : 0
+  }
+
+  /** 같은 부모 안의 순서를 0부터 다시 매긴다 @param {string | null} parentId */
+  const renumber = (parentId) => childrenOf(parentId).forEach((t, i) => void (t.sortOrder = i))
+
+  /** 이름 중복은 같은 부모 안에서만 본다 @param {string | null} parentId @param {string} name @param {string} [exceptId] */
+  function assertTopicNameFree(parentId, name, exceptId) {
+    if (childrenOf(parentId).some((t) => t.name === name && t.id !== exceptId)) {
       throw new HttpError(409, 'TOPIC_NAME_TAKEN', '같은 이름의 주제가 있습니다.')
     }
+  }
+
+  /** 부모 주제 id. null·생략이면 최상위, 없는 주제면 404 @param {unknown} value */
+  function checkParentId(value) {
+    if (value === null || value === undefined) return null
+    if (typeof value !== 'string')
+      throw invalid('parentId', 'invalid', 'parentId가 올바르지 않습니다.')
+    topicOr404(value)
+    return value
   }
 
   /** @param {unknown} value */
@@ -189,23 +213,32 @@ export function createStore(analysisOptions) {
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
 
+    /** 모든 깊이의 주제를 한 배열로. 앱이 parentId로 트리를 만든다 (docs Topic, BE #141) */
     listTopics() {
-      const list = [...topics.values()].sort(
-        (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko'),
-      )
+      /** @type {Topic[]} */
+      const list = []
+      /** @param {string | null} parentId */
+      const walk = (parentId) =>
+        childrenOf(parentId).forEach((t) => {
+          list.push(t)
+          walk(t.id)
+        })
+      walk(null)
       return { topics: list.map(topicView), unassignedNoteCount: notesIn(null).length }
     },
 
     /** @param {unknown} input */
     createTopic(input) {
-      const name = checkName(asObject(input).name, 'name', '주제 이름', NAME_MAX)
-      assertTopicNameFree(name)
-      const orders = [...topics.values()].map((t) => t.sortOrder)
+      const body = asObject(input)
+      const name = checkName(body.name, 'name', '주제 이름', NAME_MAX)
+      const parentId = checkParentId(body.parentId)
+      assertTopicNameFree(parentId, name)
       /** @type {Topic} */
       const topic = {
         id: randomUUID(),
+        parentId,
         name,
-        sortOrder: orders.length ? Math.max(...orders) + 1 : 0,
+        sortOrder: nextOrder(parentId),
         createdAt: now(),
       }
       topics.set(topic.id, topic)
@@ -216,14 +249,47 @@ export function createStore(analysisOptions) {
     updateTopic(id, input) {
       const name = checkName(asObject(input).name, 'name', '주제 이름', NAME_MAX)
       const topic = topicOr404(id)
-      assertTopicNameFree(name, id)
+      assertTopicNameFree(topic.parentId, name, id)
       topic.name = name
       return topicView(topic)
     },
 
-    /** 모든 주제 id를 원하는 순서대로 받는다. 집합이 다르면 409 TOPIC_ORDER_CONFLICT @param {unknown} input */
+    /**
+     * 다른 주제 아래로(null이면 최상위로) 옮긴다. 하위 주제·노트는 따라간다. 새 부모의 마지막 순서로 들어간다.
+     * 자기 자신·하위 주제 아래면 400 (reason cycle), 새 부모에 같은 이름이 있으면 409
+     * @param {string} id @param {unknown} input
+     */
+    moveTopic(id, input) {
+      const topic = topicOr404(id)
+      const body = asObject(input)
+      if (!('parentId' in body)) throw invalid('parentId', 'required', 'parentId가 필요합니다.')
+      const parentId = checkParentId(body.parentId)
+      for (let at = parentId; at !== null; at = topicOr404(at).parentId) {
+        if (at === id)
+          throw invalid('parentId', 'cycle', '자기 자신이나 하위 주제 아래로 옮길 수 없습니다.')
+      }
+      if (parentId === topic.parentId) return topicView(topic)
+      assertTopicNameFree(parentId, topic.name, id)
+      const from = topic.parentId
+      topic.sortOrder = nextOrder(parentId)
+      topic.parentId = parentId
+      renumber(from)
+      renumber(parentId)
+      return topicView(topic)
+    },
+
+    /**
+     * 한 부모(parentId, 생략·null이면 최상위) 바로 아래 주제 id 전부를 원하는 순서대로 받는다.
+     * 집합이 다르거나 부모가 없으면 409 TOPIC_ORDER_CONFLICT (details.current) @param {unknown} input
+     */
     reorderTopics(input) {
-      const ids = asObject(input).topicIds
+      const body = asObject(input)
+      const ids = body.topicIds
+      const raw = body.parentId ?? null
+      if (raw !== null && typeof raw !== 'string')
+        throw invalid('parentId', 'invalid', 'parentId가 올바르지 않습니다.')
+      /** @type {string | null} */
+      const parentId = raw
       if (
         !Array.isArray(ids) ||
         ids.some((id) => typeof id !== 'string') ||
@@ -231,7 +297,9 @@ export function createStore(analysisOptions) {
       ) {
         throw invalid('topicIds', 'invalid', '주제 순서가 올바르지 않습니다.')
       }
-      if (ids.length !== topics.size || ids.some((id) => !topics.has(id))) {
+      const parentGone = parentId !== null && !topics.has(parentId)
+      const siblings = new Set(childrenOf(parentId).map((t) => t.id))
+      if (parentGone || ids.length !== siblings.size || ids.some((id) => !siblings.has(id))) {
         throw new HttpError(
           409,
           'TOPIC_ORDER_CONFLICT',
@@ -245,23 +313,52 @@ export function createStore(analysisOptions) {
       return this.listTopics()
     },
 
-    /** @param {string} id */
+    /**
+     * 주제만 지운다. 바로 아래 하위 주제와 노트는 지운 주제의 부모로 한 단계 올린다 (최상위면 하위 주제는 최상위, 노트는 미분류).
+     * 올라갈 곳에 같은 제목·이름이 있으면 아무것도 바꾸지 않고 409 (NOTE_TITLE_TAKEN details.titles · TOPIC_NAME_TAKEN details.names)
+     * @param {string} id
+     */
     deleteTopic(id) {
-      topicOr404(id)
-      const unassigned = new Set(notesIn(null).map((n) => n.title))
+      const topic = topicOr404(id)
+      const up = topic.parentId
+      const where = up === null ? '미분류' : '상위 주제'
+      const titles = new Set(notesIn(up).map((n) => n.title))
       const clashes = notesIn(id)
         .map((n) => n.title)
-        .filter((title) => unassigned.has(title))
+        .filter((title) => titles.has(title))
       if (clashes.length) {
         throw new HttpError(
           409,
           'NOTE_TITLE_TAKEN',
-          '미분류에 같은 제목의 노트가 있어 주제를 삭제할 수 없습니다.',
+          `${where}에 같은 제목의 노트가 있어 주제를 삭제할 수 없습니다.`,
           { titles: clashes },
         )
       }
-      for (const n of notesIn(id)) n.topicId = null
+      const names = new Set(
+        childrenOf(up)
+          .filter((t) => t.id !== id)
+          .map((t) => t.name),
+      )
+      const nameClashes = childrenOf(id)
+        .map((t) => t.name)
+        .filter((name) => names.has(name))
+      if (nameClashes.length) {
+        throw new HttpError(
+          409,
+          'TOPIC_NAME_TAKEN',
+          '상위에 같은 이름의 주제가 있어 주제를 삭제할 수 없습니다.',
+          { names: nameClashes },
+        )
+      }
+      for (const n of notesIn(id)) n.topicId = up
       topics.delete(id)
+      // 올라간 하위 주제는 부모의 마지막 순서로 붙는다
+      let order = nextOrder(up)
+      for (const child of childrenOf(id)) {
+        child.parentId = up
+        child.sortOrder = order++
+      }
+      renumber(up)
     },
 
     /** @param {URLSearchParams} params */
@@ -702,6 +799,8 @@ function route(store, auth, req, parts, params, body, aiOff, galaxy = null, deve
 
   if (resource === 'topics' && id === 'order' && !sub && method === 'PUT')
     return { status: 200, body: store.reorderTopics(body) }
+  if (resource === 'topics' && id && sub === 'parent' && method === 'PUT')
+    return { status: 200, body: store.moveTopic(id, body) }
   if (resource === 'topics' && !sub) {
     if (!id && method === 'GET') return { status: 200, body: store.listTopics() }
     if (!id && method === 'POST') return { status: 201, body: store.createTopic(body) }

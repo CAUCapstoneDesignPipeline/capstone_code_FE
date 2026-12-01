@@ -25,6 +25,7 @@ import {
   listTopics,
   moveNote,
   onSessionChange,
+  moveTopic,
   orderConflictCurrent,
   reorderTopics,
   requestRecommendationJob,
@@ -47,6 +48,7 @@ import { analysisDebugLog } from '../lib/debug'
 import { createRecommendTrigger, type RecommendTrigger } from './recommendTrigger'
 import type { RecommendationAnswer } from '../lib/recommendations'
 import { nextUntitledTitle } from '../lib/names'
+import { childrenOf, swappedSiblingIds, topicChildren } from '../lib/topicTree'
 
 /**
  * 쿼리 키. 목록('notes')과 한 건('note')을 나눠 두어, 목록을 새로 고쳐도 편집 중인 노트는 다시 불러오지 않는다.
@@ -246,12 +248,9 @@ export const GALAXY_REFRESH_REASONS = {
   topicCreated: '주제 생성',
   /** 주제 이름 바꾸기. afterTopicRenamed */
   topicRenamed: '주제 이름 변경',
-  /** 주제 지우기 (그 노트는 미분류로). afterTopicDeleted */
+  /** 주제 지우기 (그 하위 주제·노트는 한 단계 위로). afterTopicDeleted */
   topicDeleted: '주제 삭제',
-  /**
-   * 주제를 다른 주제 아래로 옮기기 (계약 PUT /topics/{topicId}/parent, BE #141). FE에는 아직 이 호출과 화면이 없어 자리만 둔다 (TODO.md B5)
-   * TODO: 주제 이동 mutation을 만들면 그 onSuccess에서 refreshGalaxy(qc, 'topicMoved')
-   */
+  /** 주제를 다른 주제 아래로 옮기기 (PUT /topics/{topicId}/parent, BE #141). afterTopicMoved */
   topicMoved: '주제 이동',
   /** 노트 지우기. afterNoteDeleted */
   noteDeleted: '노트 삭제',
@@ -662,35 +661,44 @@ export function afterTopicRenamed(qc: QueryClient) {
 
 export interface SwapTopicInput {
   topic: Topic
-  /** 자리를 바꿀 바로 위(up) 또는 아래(down) 주제 */
-  neighbor: Topic
   direction: 'up' | 'down'
 }
 
 /**
- * 주제를 위·아래 이웃과 자리를 바꾼다. 바뀐 전체 순서를 PUT /topics/order 한 요청으로 보낸다.
- * 화면은 먼저 바꿔 두고, 끝나면 서버 목록으로 맞춘다.
- * 그 사이 다른 곳에서 주제가 추가·삭제됐으면 TOPIC_ORDER_CONFLICT의 현재 목록으로 바로 바꾼다.
+ * 주제를 같은 부모 안의 바로 위·아래 주제와 자리를 바꾼다. 그 부모 바로 아래 주제 id 전부를
+ * PUT /topics/order {parentId, topicIds} 한 요청으로 보낸다 (BE #141: 부모마다 순서가 따로다).
+ * 화면은 먼저 바꿔 두고(sortOrder를 다시 매김), 끝나면 서버 목록으로 맞춘다.
+ * 그 사이 다른 곳에서 주제가 추가·삭제·이동됐으면 TOPIC_ORDER_CONFLICT의 현재 목록으로 바로 바꾼다.
  */
 export function useSwapTopicOrder() {
   const qc = useQueryClient()
+  /** 바꾼 뒤의 같은 부모 주제 id (캐시 기준). 바꿀 수 없으면 null */
+  const swapped = ({ topic, direction }: SwapTopicInput) => {
+    const topics = qc.getQueryData<TopicList>(keys.topics)?.topics ?? []
+    return swappedSiblingIds(childrenOf(topicChildren(topics), topic.parentId), topic.id, direction)
+  }
   return useMutation({
-    mutationFn: ({ topic, neighbor }: SwapTopicInput) => {
-      const ids = (qc.getQueryData<TopicList>(keys.topics)?.topics ?? []).map((t) => t.id)
-      // onMutate가 이미 자리를 바꿔 두었다. 캐시가 비었으면 두 주제만이라도 바꿔 보낸다 (서버가 409로 알려준다).
-      return reorderTopics(ids.length ? ids : [neighbor.id, topic.id])
+    mutationFn: (input: SwapTopicInput) => {
+      // onMutate가 이미 자리를 바꿔 두었으므로 지금 캐시의 순서를 그대로 보낸다
+      const topics = qc.getQueryData<TopicList>(keys.topics)?.topics ?? []
+      const ids = childrenOf(topicChildren(topics), input.topic.parentId).map((t) => t.id)
+      return reorderTopics(input.topic.parentId, ids.length ? ids : [input.topic.id])
     },
-    onMutate: async ({ topic, neighbor }) => {
+    onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: keys.topics })
-      qc.setQueryData<TopicList>(keys.topics, (data) => {
-        if (!data) return data
-        const list = [...data.topics]
-        const i = list.findIndex((t) => t.id === topic.id)
-        const j = list.findIndex((t) => t.id === neighbor.id)
-        if (i < 0 || j < 0) return data
-        ;[list[i], list[j]] = [list[j], list[i]]
-        return { ...data, topics: list }
-      })
+      const ids = swapped(input)
+      if (!ids) return
+      const order = new Map(ids.map((id, i) => [id, i]))
+      qc.setQueryData<TopicList>(keys.topics, (data) =>
+        data
+          ? {
+              ...data,
+              topics: data.topics.map((t) =>
+                order.has(t.id) ? { ...t, sortOrder: order.get(t.id)! } : t,
+              ),
+            }
+          : data,
+      )
     },
     onSuccess: (list) => qc.setQueryData(keys.topics, list),
     onError: (e) => {
@@ -701,26 +709,53 @@ export function useSwapTopicOrder() {
   })
 }
 
-/** 소속 노트는 서버에서 미분류로 옮겨진다. 캐시에 있는 노트도 미분류로 바꿔 둔다. */
+/** 하위 주제와 소속 노트는 서버에서 지운 주제의 부모(최상위면 미분류)로 올라간다. 캐시의 노트도 그렇게 바꿔 둔다. */
 export function useDeleteTopic() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (topicId: string) => deleteTopic(topicId),
-    onSuccess: (_, topicId) => afterTopicDeleted(qc, topicId),
+    mutationFn: (topic: Pick<Topic, 'id' | 'parentId'>) => deleteTopic(topic.id),
+    onSuccess: (_, topic) => afterTopicDeleted(qc, topic),
   })
 }
 
-/** 주제를 지운 뒤. 그 주제의 노트는 미분류가 된다 */
-export function afterTopicDeleted(qc: QueryClient, topicId: string) {
+/** 주제를 지운 뒤. 그 주제의 노트는 지운 주제의 부모(최상위였으면 미분류)로 올라간다 */
+export function afterTopicDeleted(qc: QueryClient, topic: Pick<Topic, 'id' | 'parentId'>) {
+  const topicId = topic.id
   qc.setQueriesData<Note>({ queryKey: keys.notes }, (note) =>
-    note?.topicId === topicId ? { ...note, topicId: null } : note,
+    note?.topicId === topicId ? { ...note, topicId: topic.parentId } : note,
   )
   qc.removeQueries({ queryKey: keys.notesIn(topicId) })
+  void qc.invalidateQueries({ queryKey: keys.notesIn(topic.parentId) })
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.topics })
-  // 근거 노트의 주제가 미분류로 바뀐다
+  // 근거 노트의 주제가 바뀐다
   void qc.invalidateQueries({ queryKey: keys.graph })
   void refreshGalaxy(qc, 'topicDeleted')
+}
+
+export interface MoveTopicInput {
+  topicId: string
+  /** null이면 최상위로 */
+  parentId: string | null
+}
+
+/**
+ * 주제를 다른 주제 아래로(null이면 최상위로) 옮긴다 (PUT /topics/{topicId}/parent, BE #141).
+ * 하위 주제·노트는 따라가므로 노트의 topicId는 그대로다. 자기·하위 주제 아래면 VALIDATION_FAILED(cycle),
+ * 새 부모에 같은 이름이 있으면 TOPIC_NAME_TAKEN
+ */
+export function useMoveTopic() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ topicId, parentId }: MoveTopicInput) => moveTopic(topicId, parentId),
+    onSuccess: () => afterTopicMoved(qc),
+  })
+}
+
+/** 주제를 옮긴 뒤 (사이드바 트리, Galaxy의 단계·색) */
+export function afterTopicMoved(qc: QueryClient) {
+  void refreshGalaxy(qc, 'topicMoved')
+  return qc.invalidateQueries({ queryKey: keys.topics })
 }
 
 export interface MoveNoteInput {

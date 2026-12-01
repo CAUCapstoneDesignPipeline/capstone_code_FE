@@ -4,6 +4,7 @@ import { assignTopicSlots, nodeColorKey, topicColorKeys } from './topicColors'
 
 const topic = (id: string, createdAt: string, sortOrder = 0): Topic => ({
   id,
+  parentId: null,
   name: id,
   sortOrder,
   createdAt,

@@ -1,5 +1,6 @@
-import type { KeyboardEvent } from 'react'
+import { useMemo, type KeyboardEvent } from 'react'
 import type { Topic } from '../api'
+import { flattenTopics, topicChildren } from '../lib/topicTree'
 import { usePopover } from '../lib/usePopover'
 import menuStyles from './ContextMenu.module.css'
 import { Icon } from './Icon'
@@ -20,11 +21,13 @@ interface Props {
 
 /**
  * Figma DropdownTrigger + Dropdown: 주제 이름과 아이콘을 누르면 주제 목록이 열린다. 맨 아래는 미분류.
+ * 하위 주제는 부모 바로 아래에 한 단계씩 들여 써 보인다 (BE #141 주제 계층).
  * 고르면 onChange만 부른다 (옮기기·가져오기 같은 동작은 쓰는 쪽이 정한다).
  */
 export function TopicSelect({ topics, value, onChange, header, triggerLabel, disabled }: Props) {
   const { open, setOpen, rootRef, triggerRef } = usePopover<HTMLDivElement, HTMLButtonElement>()
   const currentName = value === null ? '미분류' : (topics?.find((t) => t.id === value)?.name ?? '')
+  const ordered = useMemo(() => (topics ? flattenTopics(topicChildren(topics)) : []), [topics])
 
   function choose(topicId: string | null, name: string) {
     setOpen(false)
@@ -37,7 +40,7 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
     if (open && e.key === 'Escape') e.preventDefault()
   }
 
-  function option(topicId: string | null, name: string) {
+  function option(topicId: string | null, name: string, depth = 0) {
     const selected = topicId === value
     return (
       <li key={topicId ?? 'none'} role="none">
@@ -46,6 +49,11 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
           role="option"
           aria-selected={selected}
           className={styles.option}
+          style={
+            depth > 0
+              ? { paddingLeft: `calc(var(--space-8) + ${depth} * var(--space-16))` }
+              : undefined
+          }
           onClick={() => choose(topicId, name)}
         >
           <Icon name={topicId === null ? 'unassigned' : 'topic'} />
@@ -76,7 +84,7 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
         <div className={styles.dropdown}>
           <p className={styles.dropdownHeader}>{header}</p>
           <ul role="listbox" aria-label={header} className={styles.optionList}>
-            {topics.map((t) => option(t.id, t.name))}
+            {ordered.map(({ topic: t, depth }) => option(t.id, t.name, depth))}
             <li role="separator" className={styles.dropdownDivider} />
             {option(null, '미분류')}
           </ul>
