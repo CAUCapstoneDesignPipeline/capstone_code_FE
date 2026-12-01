@@ -13,13 +13,16 @@ import {
   deleteNote,
   deleteTopic,
   getNote,
+  getBridgeGraph,
   getCapabilities,
+  getFeatures,
   getGraph,
   getNoteAnalysis,
   requestNoteAnalysis,
   getRecommendationJob,
   getTopicGraph,
   isApiError,
+  listDeveloperFeatures,
   searchGraph,
   listNotes,
   listTopics,
@@ -30,9 +33,12 @@ import {
   reorderTopics,
   requestRecommendationJob,
   sendRecommendationFeedback,
+  setDeveloperFeature,
   updateTopic,
   type AnalysisJob,
   type Capabilities,
+  type DeveloperFeature,
+  type FeatureKey,
   type Note,
   type NoteCreate,
   type NoteSummary,
@@ -90,6 +96,12 @@ export const keys = {
   /** 아직 전송 중인 답의 추천 id (추천 id → 전송 중인 요청 수) */
   recommendationSending: ['recommendationSending'] as const,
   capabilities: ['capabilities'] as const,
+  /** 기능 플래그 (GET /features). 모든 사용자에게 같은 값이다 */
+  features: ['features'] as const,
+  /** 전체 그래프 v2의 연결 (GET /graph/bridges) */
+  bridges: ['bridges'] as const,
+  /** 개발자 대시보드의 기능 플래그 목록 (사용자별) */
+  developerFeatures: (userId: string) => ['developer', userId, 'features'] as const,
 }
 
 /**
@@ -292,6 +304,62 @@ export function useTopicGraph(topicId: string | null, enabled: boolean) {
     queryKey: keys.topicGraph(topicId),
     queryFn: ({ signal }) => getTopicGraph(topicId, signal),
     enabled,
+  })
+}
+
+/**
+ * 기능 플래그 (GET /features — src/api/features.ts). 앱을 시작할 때와 창에 다시 초점이 올 때 읽는다 (staleTime 60초).
+ * 받는 중이거나 실패하면 data가 undefined다. 그때는 꺼진 것으로 본다.
+ */
+export function useFeatures() {
+  return useQuery({
+    queryKey: keys.features,
+    queryFn: ({ signal }) => getFeatures(signal),
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  })
+}
+
+/**
+ * 전체 그래프 v2의 연결 (GET /graph/bridges — src/api/bridges.ts). enabled는 graphEnabled(AI 기능)와 기능 플래그가 모두 켜진 때다.
+ * 기능 플래그가 꺼져 있으면 404 NOT_FOUND다 (다시 시도하지 않는다).
+ */
+export function useBridgeGraph(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.bridges,
+    queryFn: ({ signal }) => getBridgeGraph(signal),
+    enabled,
+    retry: false,
+  })
+}
+
+/** 개발자 대시보드의 기능 플래그 목록. 항상 새로 받는다 */
+export function useDeveloperFeatures(userId: string) {
+  return useQuery({
+    queryKey: keys.developerFeatures(userId),
+    queryFn: ({ signal }) => listDeveloperFeatures(signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+}
+
+/**
+ * 기능 플래그를 켜거나 끈다. 낙관적 갱신은 하지 않는다: 성공한 뒤에만 목록과 이 화면의 기능 플래그(useFeatures)를 서버 값으로 바꾼다.
+ * 실패하면 아무것도 바꾸지 않으므로 스위치는 원래 값으로 남는다.
+ */
+export function useSetDeveloperFeature(userId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ key, enabled }: { key: FeatureKey; enabled: boolean }) =>
+      setDeveloperFeature(key, enabled),
+    onSuccess: (feature: DeveloperFeature) => {
+      qc.setQueryData<{ features: DeveloperFeature[] }>(keys.developerFeatures(userId), (prev) =>
+        prev ? { features: prev.features.map((f) => (f.key === feature.key ? feature : f)) } : prev,
+      )
+      void qc.invalidateQueries({ queryKey: keys.features })
+    },
   })
 }
 
