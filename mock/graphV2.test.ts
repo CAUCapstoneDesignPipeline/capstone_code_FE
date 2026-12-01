@@ -1,0 +1,326 @@
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { GraphV2Variant } from './fakeBridges.mjs'
+import { createMockServer } from './server.mjs'
+
+// 계약 BridgeGraph·DeveloperFeature 중 여기서 보는 것 (src/api/bridges.ts, src/api/features.ts).
+// src는 다른 tsconfig(bundler 해석)라 mock 쪽 타입 검사에 끌어오지 않는다.
+type TopicRef = { id: string; name: string }
+type Side = {
+  topic: TopicRef
+  evidence: {
+    noteId: string
+    noteTitle: string
+    noteVersion: number
+    startOffset: number
+    endOffset: number
+    quote: string
+  }
+}
+type Counts = {
+  noteCount: number
+  crossCount: number
+  internalCount: number
+  confusedCount: number
+}
+type Bridge = {
+  id: string
+  revision: number
+  status: 'understood' | 'confused'
+  answeredAt: string
+  conclusion: string
+  relatedKeywords: string[]
+  a: Side
+  b: Side
+  externalKnowledge: { summary: string; sourceUrl: string } | null
+  crossTopic: boolean
+}
+type BridgeGraph = {
+  topics: (Counts & TopicRef)[]
+  unassigned: Counts
+  bridges: Bridge[]
+  summary: { understood: number; confused: number; known: number; evidenceLost: number }
+}
+type DeveloperFeature = {
+  key: string
+  enabled: boolean
+  updatedBy: { id: string; email: string | null } | null
+  updatedAt: string
+}
+type Point = { x: number; y: number }
+
+/** 앱 코드(예시 응답, 화면 모델, 좌표)는 실행 때만 불러온다 (타입 검사는 src 쪽 테스트가 한다) */
+async function app() {
+  const dir = '../src/features/graph/'
+  const [fixture, model, geometry] = await Promise.all([
+    import(/* @vite-ignore */ `${dir}bridgeFixture.ts`),
+    import(/* @vite-ignore */ `${dir}bridges.ts`),
+    import(/* @vite-ignore */ `${dir}bridgeGeometry.ts`),
+  ])
+  return {
+    example: fixture.BRIDGE_GRAPH_EXAMPLE as BridgeGraph,
+    buildBridgeModel: model.buildBridgeModel as (
+      graph: BridgeGraph,
+      colors: Map<string, string>,
+    ) => { nodes: { id: string; connected: boolean }[]; links: { count: number }[] },
+    bridgeLayout: geometry.bridgeLayout as (
+      nodes: { id: string; connected: boolean }[],
+      size: { width: number; height: number },
+    ) => { anchors: Map<string, Point> },
+  }
+}
+
+let server: ReturnType<typeof createMockServer> | undefined
+let base = ''
+let token = ''
+
+async function start(
+  graphV2?: GraphV2Variant,
+  analysis: { off?: boolean; galaxyDemo?: boolean } = {},
+) {
+  server = createMockServer({ graphV2, analysis: { debounceMs: 10_000, runMs: 20, ...analysis } })
+  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  token = (
+    (await (await fetch(`${base}/auth/dev/token`, { method: 'POST' })).json()) as {
+      accessToken: string
+    }
+  ).accessToken
+}
+
+afterEach(async () => {
+  if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
+  server = undefined
+})
+
+async function call<T = unknown>(method: string, path: string, body?: unknown) {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const res = await fetch(base + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  return {
+    status: res.status,
+    data: (text ? JSON.parse(text) : undefined) as T,
+    cache: res.headers.get('cache-control'),
+  }
+}
+
+const errorCode = (r: { data: unknown }) => (r.data as { error?: { code: string } }).error?.code
+
+const enable = (enabled = true) =>
+  call<DeveloperFeature>('PUT', '/developer/features/graph_v2', { enabled })
+
+async function bridges() {
+  const r = await call<BridgeGraph>('GET', '/graph/bridges')
+  expect(r.status).toBe(200)
+  return r.data
+}
+
+type SidebarTopic = { id: string; parentId: string | null; name: string }
+const sidebar = async () =>
+  (await call<{ topics: SidebarTopic[] }>('GET', '/topics')).data.topics.filter(
+    (t) => t.parentId === null,
+  )
+
+describe('--graph-v2-demo가 없으면', () => {
+  it('/features는 꺼져 있고 /graph/bridges는 404, 개발자 플래그 API는 지금처럼 403', async () => {
+    await start()
+    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: false })
+    const r = await call('GET', '/graph/bridges')
+    expect(r.status).toBe(404)
+    expect(errorCode(r)).toBe('NOT_FOUND')
+    expect((await call('GET', '/developer/features')).status).toBe(403)
+  })
+})
+
+describe('기능 플래그 (--graph-v2-demo)', () => {
+  it('처음에는 꺼져 있어 /graph/bridges가 404다', async () => {
+    await start('default')
+    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: false })
+    const r = await call('GET', '/graph/bridges')
+    expect(r.status).toBe(404)
+    expect(errorCode(r)).toBe('NOT_FOUND')
+    const list = await call<{ features: DeveloperFeature[] }>('GET', '/developer/features')
+    expect(list.status).toBe(200)
+    expect(list.cache).toBe('no-store')
+    expect(list.data.features).toEqual([
+      { key: 'graph_v2', enabled: false, updatedBy: null, updatedAt: expect.any(String) },
+    ])
+  })
+
+  it('PUT으로 켜고 끈다. 바꾼 계정이 남는다', async () => {
+    await start('default')
+    const on = await enable()
+    expect(on.status).toBe(200)
+    expect(on.data).toMatchObject({
+      key: 'graph_v2',
+      enabled: true,
+      updatedBy: { id: expect.any(String), email: 'dev@capstone.local' },
+    })
+    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: true })
+    const r = await call('GET', '/graph/bridges')
+    expect(r.status).toBe(200)
+    expect(r.cache).toBe('no-store')
+
+    expect((await enable(false)).data.enabled).toBe(false)
+    expect((await call('GET', '/graph/bridges')).status).toBe(404)
+    const list = await call<{ features: DeveloperFeature[] }>('GET', '/developer/features')
+    expect(list.data.features[0].enabled).toBe(false)
+  })
+
+  it('없는 key는 404, 본문이 틀리면 400', async () => {
+    await start('default')
+    const missing = await call('PUT', '/developer/features/other', { enabled: true })
+    expect(missing.status).toBe(404)
+    expect(errorCode(missing)).toBe('NOT_FOUND')
+    for (const body of [{ enabled: 'yes' }, {}, [true]]) {
+      const bad = await call('PUT', '/developer/features/graph_v2', body)
+      expect(bad.status).toBe(400)
+      expect(errorCode(bad)).toBe('VALIDATION_FAILED')
+    }
+    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: false })
+  })
+
+  it('AI-off면 켜도 /graph/bridges는 404다 (그래프 경로가 없다)', async () => {
+    await start('default', { off: true })
+    await enable()
+    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: true })
+    expect((await call('GET', '/graph/bridges')).status).toBe(404)
+  })
+})
+
+describe('연결 데이터 (--graph-v2-demo)', () => {
+  it('기본은 예시 응답(bridgeFixture.ts)과 같은 내용이다 (id·noteVersion 제외)', async () => {
+    await start('default')
+    await enable()
+    const graph = await bridges()
+    const { example } = await app()
+    expect(graph.topics.map(({ id: _id, ...rest }) => rest)).toEqual(
+      example.topics.map(({ id: _id, ...rest }) => rest),
+    )
+    expect(graph.unassigned).toEqual(example.unassigned)
+    expect(graph.summary).toEqual(example.summary)
+    const shape = (g: BridgeGraph) =>
+      g.bridges.map((b) => ({
+        id: b.id,
+        revision: b.revision,
+        status: b.status,
+        answeredAt: b.answeredAt,
+        conclusion: b.conclusion,
+        relatedKeywords: b.relatedKeywords,
+        externalKnowledge: b.externalKnowledge,
+        crossTopic: b.crossTopic,
+        sides: [b.a, b.b].map((s) => [s.topic.name, s.evidence.noteTitle, s.evidence.quote]),
+      }))
+    expect(shape(graph)).toEqual(shape(example))
+  })
+
+  it('주제 id는 사이드바와 같고 순서도 같다. 근거는 실제 노트의 문장이다', async () => {
+    await start('default')
+    await enable()
+    const graph = await bridges()
+    const roots = await sidebar()
+    expect(graph.topics.map((t) => t.id)).toEqual(roots.map((t) => t.id))
+    for (const b of graph.bridges) {
+      for (const side of [b.a, b.b]) {
+        const note = await call<{ topicId: string | null; body: string; version: number }>(
+          'GET',
+          `/notes/${side.evidence.noteId}`,
+        )
+        expect(note.status).toBe(200)
+        expect(note.data.version).toBe(side.evidence.noteVersion)
+        expect(note.data.body.slice(side.evidence.startOffset, side.evidence.endOffset)).toBe(
+          side.evidence.quote,
+        )
+        expect(side.topic.id).toBe(note.data.topicId ?? 'none')
+      }
+    }
+  })
+
+  it('노트를 옮기면 연결의 주제가 따라 바뀌고, 지우면 연결이 빠져 evidenceLost로 센다', async () => {
+    await start('default')
+    await enable()
+    const before = await bridges()
+    const target = before.bridges.find((b) => b.crossTopic && b.a.topic.name === '보안')!
+    const otherTopic = target.b.topic
+    // 보안 쪽 노트를 상대 주제로 옮기면 주제 안 연결이 된다
+    expect(
+      (await call('PUT', `/notes/${target.a.evidence.noteId}/topic`, { topicId: otherTopic.id }))
+        .status,
+    ).toBe(200)
+    const moved = (await bridges()).bridges.find((b) => b.id === target.id)!
+    expect(moved.a.topic).toEqual(otherTopic)
+    expect(moved.crossTopic).toBe(false)
+
+    expect((await call('DELETE', `/notes/${target.b.evidence.noteId}`)).status).toBe(204)
+    const after = await bridges()
+    expect(after.bridges.some((b) => b.id === target.id)).toBe(false)
+    expect(after.summary.evidenceLost).toBe(before.summary.evidenceLost + 1)
+  })
+
+  it('empty: 연결 0개', async () => {
+    await start('empty')
+    await enable()
+    const graph = await bridges()
+    expect(graph.bridges).toEqual([])
+    expect(graph.topics).toHaveLength(8)
+    expect(graph.summary).toEqual({ understood: 0, confused: 0, known: 0, evidenceLost: 0 })
+    expect(graph.topics.every((t) => t.crossCount + t.internalCount === 0)).toBe(true)
+  })
+
+  it('one: 연결 1개', async () => {
+    await start('one')
+    await enable()
+    const graph = await bridges()
+    expect(graph.bridges).toHaveLength(1)
+    expect(graph.bridges[0].crossTopic).toBe(true)
+    const { buildBridgeModel } = await app()
+    expect(buildBridgeModel(graph, new Map()).links).toHaveLength(1)
+  })
+
+  it('single: 주제 1개, 주제 안 연결만', async () => {
+    await start('single')
+    await enable()
+    const graph = await bridges()
+    expect(graph.topics).toHaveLength(1)
+    expect(graph.bridges.length).toBeGreaterThan(1)
+    expect(graph.bridges.every((b) => !b.crossTopic)).toBe(true)
+    expect(graph.topics[0].internalCount).toBe(graph.bridges.length)
+    const { buildBridgeModel } = await app()
+    expect(buildBridgeModel(graph, new Map()).links).toEqual([])
+  })
+
+  it('many: 주제 12개, 연결 40개 이상. 모든 주제가 이어져 있고 원 위 노드가 겹치지 않는다', async () => {
+    await start('many')
+    await enable()
+    const graph = await bridges()
+    expect(graph.topics).toHaveLength(12)
+    expect(graph.bridges.length).toBeGreaterThanOrEqual(40)
+    expect(graph.bridges.some((b) => !b.crossTopic)).toBe(true)
+    expect(graph.bridges.some((b) => b.status === 'confused')).toBe(true)
+    expect(graph.unassigned.crossCount).toBeGreaterThan(0)
+    const { buildBridgeModel, bridgeLayout } = await app()
+    const model = buildBridgeModel(graph, new Map())
+    expect(model.nodes.filter((n) => n.connected)).toHaveLength(13) // 12개 주제 + 미분류
+    expect(model.links.some((l) => l.count >= 3)).toBe(true)
+    const layout = bridgeLayout(model.nodes, { width: 1000, height: 700 })
+    const points = [...layout.anchors.values()]
+    for (let i = 0; i < points.length; i++)
+      for (let j = i + 1; j < points.length; j++)
+        expect(Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y)).toBeGreaterThan(68)
+  })
+
+  it('--galaxy-demo와 함께 켜도 시작하고, 같은 이름의 주제를 두 번 만들지 않는다', async () => {
+    await start('default', { galaxyDemo: true })
+    await enable()
+    const roots = await sidebar()
+    expect(new Set(roots.map((t) => t.name)).size).toBe(roots.length)
+    const graph = await bridges()
+    expect(graph.topics.map((t) => t.id)).toEqual(roots.map((t) => t.id))
+    expect(graph.bridges).toHaveLength((await app()).example.bridges.length)
+  })
+})
