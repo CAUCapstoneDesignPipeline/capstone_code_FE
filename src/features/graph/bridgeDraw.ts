@@ -2,13 +2,7 @@
 // 순서: 선의 번짐 → 선 → 빛 점 → 노드 후광 → 노드 → (화면 좌표로) 선의 숫자, 주제 이름.
 import type { BridgeLink, BridgeNode } from './bridges'
 import type { BridgeLayout } from './bridgeGeometry'
-import {
-  HALO_SPREAD,
-  rgba,
-  type BridgePalette,
-  type NodeSprite,
-  type Rgb,
-} from './bridgeSprites'
+import { HALO_SPREAD, rgba, type BridgePalette, type NodeSprite, type Rgb } from './bridgeSprites'
 
 /** 곡선 하나를 나누는 구간 수. 점은 CURVE_SEGMENTS + 1개다 */
 export const CURVE_SEGMENTS = 40
@@ -31,6 +25,8 @@ export interface SceneNode {
   r: number
   sprite: NodeSprite
   dot: HTMLCanvasElement
+  /** 선의 끝을 이끄는 빛, 새 선을 훑는 빛 */
+  spark: HTMLCanvasElement
   /** 선에 쓰는 색 */
   stroke: Rgb
   /** 나타난 정도 0 … 1 */
@@ -48,6 +44,8 @@ export interface SceneLink {
   link: BridgeLink
   a: SceneNode
   b: SceneNode
+  /** a의 색에서 b의 색으로 가는 색 띠 (blendStops) */
+  colors: readonly string[]
   /** 곡선 위의 점 (x0, y0, x1, y1, …) */
   points: Float32Array
   /** 곡선의 길이 (px) */
@@ -152,6 +150,11 @@ function rimT(points: Float32Array, node: SceneNode, fromEnd: boolean): number {
   return fromEnd ? 0 : 1
 }
 
+/** 선이 많을수록 작아지는 값 (1 → 0). 번짐과 빛이 쌓여 하얗게 뜨지 않게 세기를 나눈다 */
+function crowdScale(scene: Scene): number {
+  return 1 / Math.sqrt(Math.max(1, scene.links.length / 9))
+}
+
 interface LinkPass {
   link: SceneLink
   t0: number
@@ -176,11 +179,11 @@ function linkPasses(scene: Scene): LinkPass[] {
     const t1 = rimT(link.points, link.b, true)
     if (t1 <= t0) continue
     const flash = link.flash >= 0 ? Math.sin(Math.PI * link.flash) : 0
-    const hot = Math.min(1.6, link.hover + link.selected * 0.7 + flash * 1.1)
+    const hot = Math.min(1.6, link.hover + link.selected * 0.7 + flash * 0.9)
     const dim = link.emph < 0 ? 1 + link.emph * 0.82 : 1
     const gradient = ctx.createLinearGradient(link.a.x, link.a.y, link.b.x, link.b.y)
-    gradient.addColorStop(0, rgba(link.a.stroke))
-    gradient.addColorStop(1, rgba(link.b.stroke))
+    const last = link.colors.length - 1
+    link.colors.forEach((color, i) => gradient.addColorStop(i / last, color))
     let blink = 1
     if (link.link.confusedCount > 0 && scene.motion) {
       const depth = 0.5 * (1 - 0.65 * scene.quiet) * (1 - 0.6 * Math.min(1, hot))
@@ -205,8 +208,10 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
   const { ctx, palette } = scene
   const dark = palette.theme === 'dark'
   // 선이 많으면 가운데에서 번짐이 쌓여 하얗게 뜬다. 수에 맞춰 번짐을 줄인다
-  const crowd = 1 / Math.sqrt(Math.max(1, scene.links.length / 9))
+  const crowd = crowdScale(scene)
   const glow = (dark ? 0.2 : 0.13) * crowd
+  // 선이 빽빽하면 선 자체도 조금 가라앉혀 겹친 곳이 덩어리지지 않게 한다
+  const thin = 0.72 + 0.28 * crowd
 
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
@@ -229,7 +234,10 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
   ctx.globalCompositeOperation = 'source-over'
   for (const p of passes) {
     const { link } = p
-    const core = Math.min(1, (dark ? 0.74 : 0.86) + Math.max(0, link.emph) * 0.2 + p.hot * 0.3)
+    const core = Math.min(
+      1,
+      (dark ? 0.74 : 0.86) * thin + Math.max(0, link.emph) * 0.26 + p.hot * 0.3,
+    )
     ctx.strokeStyle = p.gradient
     ctx.lineWidth = p.width
     const confused = link.link.confusedCount
@@ -269,29 +277,41 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
 }
 
 /** 곡선 위 t 자리에 빛 점을 찍는다. 색은 가까운 쪽 주제 색으로 넘어간다 */
-function stamp(scene: Scene, link: SceneLink, t: number, size: number, alpha: number) {
+function stamp(
+  scene: Scene,
+  link: SceneLink,
+  t: number,
+  size: number,
+  alpha: number,
+  spark = false,
+) {
   if (alpha <= 0.01) return
   const { ctx, palette } = scene
+  const from = spark ? link.a.spark : link.a.dot
+  const to = spark ? link.b.spark : link.b.dot
   const [x, y] = pointAt(link.points, t)
   const half = size / 2
   if (palette.glow === 'lighter') {
     // 더해 겹치는 합성에서는 두 색의 세기 합이 1이 되게 나눈다
     ctx.globalAlpha = alpha * (1 - t)
-    ctx.drawImage(link.a.dot, x - half, y - half, size, size)
+    ctx.drawImage(from, x - half, y - half, size, size)
     ctx.globalAlpha = alpha * t
-    ctx.drawImage(link.b.dot, x - half, y - half, size, size)
+    ctx.drawImage(to, x - half, y - half, size, size)
   } else {
     // 일반 합성에서는 한쪽을 다 그리고 그 위에 다른 쪽을 얹어야 구슬이 비치지 않는다
     ctx.globalAlpha = alpha
-    ctx.drawImage(link.a.dot, x - half, y - half, size, size)
+    ctx.drawImage(from, x - half, y - half, size, size)
     ctx.globalAlpha = alpha * t
-    ctx.drawImage(link.b.dot, x - half, y - half, size, size)
+    ctx.drawImage(to, x - half, y - half, size, size)
   }
 }
 
 function drawSparks(scene: Scene, passes: LinkPass[]) {
   const { ctx, palette } = scene
   ctx.globalCompositeOperation = palette.glow
+  // 선이 많으면 빛 점도 줄인다. 화면 전체의 점이 60개 안팎을 넘지 않는다
+  const crowd = crowdScale(scene)
+  const perLink = Math.max(1, Math.min(5, Math.round(60 / Math.max(1, scene.links.length))))
   for (const p of passes) {
     const { link } = p
     const span = p.t1 - p.t0
@@ -300,16 +320,16 @@ function drawSparks(scene: Scene, passes: LinkPass[]) {
     // 들어올 때 선의 끝을 이끄는 빛
     if (link.drawn < 1) {
       const head = Math.min(1, link.drawn * 10) * Math.min(1, (1 - link.drawn) * 5)
-      stamp(scene, link, p.tip, dotSize * 1.5, p.alpha * head)
+      stamp(scene, link, p.tip, dotSize * 1.5, p.alpha * head * crowd, true)
     }
     // 새로 생긴 선을 한 번 훑는 빛
     if (link.flash >= 0) {
       const at = p.t0 + span * easeInOutCubic(link.flash)
-      stamp(scene, link, at, dotSize * 2, p.alpha * Math.sin(Math.PI * link.flash))
+      stamp(scene, link, at, dotSize * 1.7, p.alpha * Math.sin(Math.PI * link.flash) * crowd, true)
     }
     // 이해함 선을 따라 천천히 흐르는 빛 점 (선당 최대 5개)
     if (!scene.motion || link.dots <= 0.01 || link.link.confusedCount > 0) continue
-    const count = Math.min(5, Math.max(1, link.link.count))
+    const count = Math.min(perLink, Math.max(1, link.link.count))
     const lit = link.emph < 0 ? 1 + link.emph : 1
     const fade = 14 / Math.max(40, link.length)
     for (let j = 0; j < count; j++) {

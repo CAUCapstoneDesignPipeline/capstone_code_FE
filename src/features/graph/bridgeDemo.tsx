@@ -1,0 +1,338 @@
+// 개발용 데모: BridgeCanvas만 띄워 테마·데이터 변형·들어올 때의 애니메이션을 눈으로 확인한다.
+// `npm run dev` 뒤 /bridge-demo.html 로 연다. 운영 빌드의 입력이 아니다.
+//
+// 주소 매개변수 (캡처·측정용): variant, theme(light|dark), seen(none|recent|all), motion(reduce),
+// select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다)
+import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createRoot } from 'react-dom/client'
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
+import '../../index.css'
+import type { Bridge, BridgeGraph, BridgeStatus, BridgeTopic } from '../../api/bridges'
+import { setThemePref, useTheme } from '../../lib/theme'
+import type { TopicColorKey } from '../../lib/topicColors'
+import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
+import { BRIDGE_GRAPH_EXAMPLE } from './bridgeFixture'
+import { overrideReducedMotion } from './bridgeMotion'
+import { buildBridgeModel, confusedOnlyModel, type BridgeSelection } from './bridges'
+
+const ZERO = { crossCount: 0, internalCount: 0, confusedCount: 0 }
+
+/** 연결 목록에 맞춰 주제별 수를 다시 센다 */
+function withCounts(graph: BridgeGraph): BridgeGraph {
+  const tally = new Map<string, typeof ZERO>()
+  const at = (id: string) => {
+    if (!tally.has(id)) tally.set(id, { ...ZERO })
+    return tally.get(id)!
+  }
+  for (const b of graph.bridges) {
+    const sides = b.crossTopic ? [b.a.topic.id, b.b.topic.id] : [b.a.topic.id]
+    for (const id of sides) {
+      const t = at(id)
+      if (b.crossTopic) t.crossCount += 1
+      else t.internalCount += 1
+      if (b.status === 'confused') t.confusedCount += 1
+    }
+  }
+  return {
+    ...graph,
+    topics: graph.topics.map((t) => ({ ...t, ...(tally.get(t.id) ?? ZERO) })),
+    unassigned: { ...graph.unassigned, ...(tally.get('none') ?? ZERO) },
+    summary: {
+      ...graph.summary,
+      understood: graph.bridges.filter((b) => b.status === 'understood').length,
+      confused: graph.bridges.filter((b) => b.status === 'confused').length,
+    },
+  }
+}
+
+function makeBridge(
+  index: number,
+  a: BridgeTopic,
+  b: BridgeTopic,
+  status: BridgeStatus,
+  answeredAt: string,
+): Bridge {
+  const side = (topic: BridgeTopic, which: string) => ({
+    topic: { id: topic.id, name: topic.name },
+    evidence: {
+      noteId: `demo-note-${index}-${which}`,
+      noteTitle: `${topic.name} 노트 ${index}`,
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: 10,
+      quote: `${topic.name}의 근거 문장 ${index}`,
+    },
+  })
+  return {
+    id: `demo-bridge-${index}`,
+    revision: 1,
+    status,
+    answeredAt,
+    conclusion: `${a.name}와(과) ${b.name}을(를) 잇는 결론 ${index}`,
+    relatedKeywords: [],
+    a: side(a, 'a'),
+    b: side(b, 'b'),
+    externalKnowledge: null,
+    crossTopic: a.id !== b.id,
+  }
+}
+
+/** 주제 12개, 주제 쌍 44개, 연결 100개 안팎. 수가 많을 때의 그림과 프레임 속도를 본다 */
+function manyGraph(): BridgeGraph {
+  const names = [
+    '운영체제',
+    '데이터베이스',
+    '네트워크',
+    '알고리즘·자료구조',
+    '보안',
+    '인공지능',
+    '소프트웨어공학',
+    '데이터사이언스',
+    '컴퓨터구조',
+    '프로그래밍언어',
+    '분산시스템',
+    '컴파일러',
+  ]
+  const topics: BridgeTopic[] = names.map((name, i) => ({
+    id: `demo-topic-${String(i).padStart(2, '0')}`,
+    name,
+    noteCount: 2 + ((i * 7) % 11),
+    ...ZERO,
+  }))
+  const bridges: Bridge[] = []
+  const start = Date.parse('2026-09-01T00:00:00Z')
+  let index = 0
+  let pair = 0
+  for (let i = 0; i < topics.length; i++) {
+    for (let j = i + 1; j < topics.length; j++) {
+      // 66쌍 가운데 3분의 2를 잇는다
+      if ((i * 5 + j * 3) % 3 === 0) continue
+      pair += 1
+      const count = 1 + ((i * 3 + j * 7) % 5) + (pair % 9 === 0 ? 4 : 0)
+      for (let c = 0; c < count; c++) {
+        const status: BridgeStatus = (pair + c * 2) % 7 === 0 ? 'confused' : 'understood'
+        const answeredAt = new Date(start + index * 19 * 3600 * 1000).toISOString()
+        bridges.push(makeBridge(index, topics[i], topics[j], status, answeredAt))
+        index += 1
+      }
+    }
+  }
+  for (let c = 0; c < 3; c++) {
+    bridges.push(makeBridge(index + c, topics[0], topics[0], 'understood', '2026-08-20T00:00:00Z'))
+  }
+  bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt))
+  return withCounts({
+    topics,
+    unassigned: { noteCount: 0, ...ZERO },
+    bridges,
+    summary: { understood: 0, confused: 0, known: 6, evidenceLost: 0 },
+  })
+}
+
+const VARIANTS = {
+  example: { label: '예시 응답', graph: () => BRIDGE_GRAPH_EXAMPLE },
+  empty: {
+    label: '연결 0개',
+    graph: () => withCounts({ ...BRIDGE_GRAPH_EXAMPLE, bridges: [] }),
+  },
+  one: {
+    label: '연결 1개',
+    graph: () =>
+      withCounts({ ...BRIDGE_GRAPH_EXAMPLE, bridges: BRIDGE_GRAPH_EXAMPLE.bridges.slice(0, 1) }),
+  },
+  single: {
+    label: '주제 1개',
+    graph: () =>
+      withCounts({
+        ...BRIDGE_GRAPH_EXAMPLE,
+        topics: BRIDGE_GRAPH_EXAMPLE.topics.slice(0, 1),
+        unassigned: { noteCount: 0, ...ZERO },
+        bridges: BRIDGE_GRAPH_EXAMPLE.bridges.filter(
+          (b) => !b.crossTopic && b.a.topic.id === BRIDGE_GRAPH_EXAMPLE.topics[0].id,
+        ),
+      }),
+  },
+  many: { label: '주제 12개 · 주제 쌍 44개', graph: manyGraph },
+  confused: {
+    label: '이해 안 됨만',
+    graph: () =>
+      withCounts({
+        ...BRIDGE_GRAPH_EXAMPLE,
+        bridges: BRIDGE_GRAPH_EXAMPLE.bridges.map((b) => ({ ...b, status: 'confused' as const })),
+      }),
+  },
+} satisfies Record<string, { label: string; graph: () => BridgeGraph }>
+
+type VariantKey = keyof typeof VARIANTS
+
+const SEEN = {
+  none: { label: '처음 봄 (null)', value: null },
+  recent: { label: '11/27에 봄 (새 선 일부)', value: '2026-11-27T00:00:00Z' },
+  all: { label: '오래전에 봄 (모두 새 선)', value: '2020-01-01T00:00:00Z' },
+} satisfies Record<string, { label: string; value: string | null }>
+
+type SeenKey = keyof typeof SEEN
+
+const params = new URLSearchParams(window.location.search)
+function pick<T extends string>(name: string, allowed: Record<T, unknown>, fallback: T): T {
+  const value = params.get(name)
+  return value !== null && value in allowed ? (value as T) : fallback
+}
+
+const initialTheme = params.get('theme')
+if (initialTheme === 'light' || initialTheme === 'dark') setThemePref(initialTheme)
+if (params.get('motion') === 'reduce') overrideReducedMotion(true)
+
+const bar: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+  padding: '8px 12px',
+  borderBottom: '1px solid var(--color-border-subtle)',
+  font: 'var(--text-ui-label)',
+}
+
+// oxlint-disable-next-line react/only-export-components -- 진입 파일이라 내보내는 것이 없다
+function Demo() {
+  const { theme } = useTheme()
+  const [variant, setVariant] = useState<VariantKey>(pick('variant', VARIANTS, 'example'))
+  const [seen, setSeen] = useState<SeenKey>(pick('seen', SEEN, 'none'))
+  const [confusedOnly, setConfusedOnly] = useState(params.get('confused') === '1')
+  const [reduced, setReduced] = useState(params.get('motion') === 'reduce')
+  const [selection, setSelection] = useState<BridgeSelection>(null)
+  const [run, setRun] = useState(0)
+  const [stats, setStats] = useState('')
+  const stage = useRef<HTMLDivElement>(null)
+  const handle = useRef<BridgeCanvasHandle>(null)
+  const bare = params.get('bare') === '1'
+
+  const graph = useMemo(() => VARIANTS[variant].graph(), [variant])
+  const model = useMemo(() => {
+    const keys = new Map<string, TopicColorKey>(
+      graph.topics.slice(0, 8).map((t, i) => [t.id, `topic-${i + 1}`]),
+    )
+    const full = buildBridgeModel(graph, keys)
+    return confusedOnly ? confusedOnlyModel(full, graph) : full
+  }, [graph, confusedOnly])
+
+  // 주소로 처음 선택을 정한다 (캡처용)
+  const preselect = useRef(params.get('select'))
+  useEffect(() => {
+    const want = preselect.current
+    preselect.current = null
+    if (want === 'link' && model.links[0]) setSelection({ kind: 'link', id: model.links[0].id })
+    if (want === 'topic' && model.nodes[0]) setSelection({ kind: 'topic', id: model.nodes[0].id })
+  }, [model])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const root = stage.current?.firstElementChild as HTMLElement | null
+      if (!root) return
+      const { loop = '-', fps = '-', drawMs = '-' } = root.dataset
+      setStats(`루프 ${loop} · ${fps} fps · 프레임당 ${drawMs} ms`)
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  // 캡처·측정 스크립트가 읽는다
+  useEffect(() => {
+    document.body.dataset.selection = selection ? `${selection.kind}:${selection.id}` : ''
+  }, [selection])
+
+  const replay = () => {
+    setSelection(null)
+    setRun((n) => n + 1)
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
+      {!bare && (
+        <div style={bar}>
+          <select
+            value={variant}
+            onChange={(e) => {
+              setVariant(e.target.value as VariantKey)
+              replay()
+            }}
+          >
+            {Object.entries(VARIANTS).map(([key, v]) => (
+              <option key={key} value={key}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          <select
+            value={seen}
+            onChange={(e) => {
+              setSeen(e.target.value as SeenKey)
+              replay()
+            }}
+          >
+            {Object.entries(SEEN).map(([key, v]) => (
+              <option key={key} value={key}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => setThemePref(theme === 'dark' ? 'light' : 'dark')}>
+            테마: {theme === 'dark' ? '어두움' : '밝음'}
+          </button>
+          <button type="button" onClick={replay}>
+            다시 재생
+          </button>
+          <button type="button" onClick={() => setSelection(null)}>
+            선택 해제
+          </button>
+          <label>
+            <input
+              type="checkbox"
+              checked={confusedOnly}
+              onChange={(e) => setConfusedOnly(e.target.checked)}
+            />{' '}
+            이해 안 됨만 보기
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={reduced}
+              onChange={(e) => {
+                setReduced(e.target.checked)
+                overrideReducedMotion(e.target.checked ? true : null)
+              }}
+            />{' '}
+            움직임 줄이기
+          </label>
+          <button type="button" onClick={() => handle.current?.zoomBy(1.3)}>
+            +
+          </button>
+          <button type="button" onClick={() => handle.current?.zoomBy(1 / 1.3)}>
+            −
+          </button>
+          <button type="button" onClick={() => handle.current?.resetView()}>
+            처음 보기
+          </button>
+          <span style={{ flexBasis: '100%', color: 'var(--color-ink-muted)' }}>
+            선택: {selection ? `${selection.kind} ${selection.id.slice(0, 18)}` : '없음'} · {stats}
+          </span>
+        </div>
+      )}
+      <div ref={stage} style={{ flex: 1, minHeight: 0 }}>
+        <BridgeCanvas
+          key={`${variant}:${seen}:${run}`}
+          ref={handle}
+          model={model}
+          selection={selection}
+          onSelect={setSelection}
+          seenAt={SEEN[seen].value}
+        />
+      </div>
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <Demo />
+  </StrictMode>,
+)

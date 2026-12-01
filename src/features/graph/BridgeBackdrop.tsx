@@ -157,13 +157,7 @@ export function BridgeBackdrop({ theme, still, ref }: BridgeBackdropProps) {
       if (washes) {
         const ox = clamp(-current.x * 10 + view.x * 0.01)
         const oy = clamp(-current.y * 10 + view.y * 0.01)
-        ctx.drawImage(
-          washes,
-          ox - MARGIN,
-          oy - MARGIN,
-          width + MARGIN * 2,
-          height + MARGIN * 2,
-        )
+        ctx.drawImage(washes, ox - MARGIN, oy - MARGIN, width + MARGIN * 2, height + MARGIN * 2)
       }
       // 포인터 가까이에 따라오는 옅은 빛
       const lx = width * (0.5 + current.x * 0.32)
@@ -189,13 +183,7 @@ export function BridgeBackdrop({ theme, still, ref }: BridgeBackdropProps) {
         if (!image) return
         const ox = clamp(-current.x * layer.shift + view.x * layer.pan)
         const oy = clamp(-current.y * layer.shift + view.y * layer.pan)
-        ctx.drawImage(
-          image,
-          ox - MARGIN,
-          oy - MARGIN,
-          width + MARGIN * 2,
-          height + MARGIN * 2,
-        )
+        ctx.drawImage(image, ox - MARGIN, oy - MARGIN, width + MARGIN * 2, height + MARGIN * 2)
       })
       // 가장자리를 바탕색으로 살짝 눌러 가운데의 그래프로 눈이 가게 한다
       const edge = ctx.createRadialGradient(
