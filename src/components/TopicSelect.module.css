@@ -10,7 +10,7 @@
   gap: var(--space-4);
   padding: var(--space-4) var(--space-8);
   border: none;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   background: none;
   color: var(--color-ink-muted);
   font: var(--text-ui-body-sm);
@@ -69,7 +69,7 @@
   height: var(--layout-row-height);
   padding: 0 var(--space-8);
   border: none;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   background: none;
   color: var(--color-ink);
   font: var(--text-ui-body-sm);

@@ -49,9 +49,19 @@
   --color-topic-other: #6e6a63;
   --color-topic-none: #a8a5a0;
 
-  /* Radius */
-  --radius-card: 4px;
+  /* Radius: 카드·대화상자·메뉴 12 (Figma radius/card), 행·입력 8, 인라인 4. 겹친 요소는 바깥 반경 − 여백 */
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-inline: 4px;
   --radius-pill: 9999px;
+
+  /* 떠 있는 요소(검색 결과, 범례, 끌기 카드)의 그림자. 순흑 대신 글자색 기반 */
+  --shadow-float: 0 8px 24px rgb(28 27 26 / 0.08);
+
+  /* Motion: 곡선 하나, 짧은 반응 150ms · 메뉴 200ms */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+  --duration-menu: 200ms;
 
   /* Spacing */
   --space-2: 2px;
@@ -140,6 +150,9 @@
   --color-topic-other: #a8a5a0;
   --color-topic-none: #6e665c;
 
+  /* 다크는 바탕보다 어두운 색으로만 띄운다 */
+  --shadow-float: 0 8px 24px rgb(10 8 6 / 0.4);
+
   color-scheme: dark;
 }
 
@@ -171,4 +184,12 @@ button:disabled {
 
 a {
   color: var(--color-accent-link);
+}
+
+/* 검색어: 굵게 + ink + surface-selected 배경 (Figma SearchResultItem). 사이드바·그래프 검색이 함께 쓴다 */
+mark {
+  border-radius: 2px;
+  background: var(--color-surface-selected);
+  color: var(--color-ink);
+  font-weight: 700;
 }
