@@ -574,13 +574,16 @@ export async function submitRecommendationAnswer(
     await sendFeedbackWithRetry(recommendationId, action, options.retryDelaysMs ?? [])
     setSending(-1)
     // 어떤 답이든 이해 안 됨 표시가 바뀔 수 있다. 성공한 서버 상태를 그래프와 검색에 반영한다 (#49)
+    // 전체 그래프 v2의 연결도 답으로 생기거나 바뀐다 (이해함·이해 안 됨은 선이 되고, 알고 있던 내용은 빠진다).
     // 답 전송 전에 시작된 첫 조회(캐시 없음)까지 취소해야 오래된 응답을 재사용하지 않는다.
     await Promise.all([
       qc.cancelQueries({ queryKey: keys.galaxy }),
       qc.cancelQueries({ queryKey: keys.graphSearchAll }),
+      qc.cancelQueries({ queryKey: keys.bridges }),
     ])
     void refreshGalaxy(qc, action)
     void qc.invalidateQueries({ queryKey: keys.graphSearchAll })
+    void qc.invalidateQueries({ queryKey: keys.bridges })
   } catch (e) {
     // 답을 먼저 되돌리고 전송 중 표시를 지운다. 반대로 하면 그 사이 실패한 답이 확정된 답으로 보여
     // 추천을 합칠 때 카드가 빠질 수 있다.
