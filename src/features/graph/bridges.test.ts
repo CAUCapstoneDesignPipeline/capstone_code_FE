@@ -1,0 +1,366 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  BRIDGE_UNASSIGNED_ID,
+  type Bridge,
+  type BridgeGraph,
+  type BridgeStatus,
+  type BridgeTopic,
+} from '../../api/bridges'
+import type { TopicColorKey } from '../../lib/topicColors'
+import { BRIDGE_GRAPH_EXAMPLE } from './bridgeFixture'
+import {
+  bridgeLinkId,
+  bridgeOverview,
+  buildBridgeModel,
+  confusedOnlyModel,
+  crossBridgeCount,
+  readBridgeSeenAt,
+  selectedBridges,
+  writeBridgeSeenAt,
+} from './bridges'
+
+const OS = 'd209413c-3628-5cd4-b731-b8d6d3e4f152'
+const DB = '93f556b9-1326-5255-b357-c943b16731c2'
+const NET = 'bfdce372-6158-5ad5-91e9-a3e3b712f87a'
+const ALGO = '12a90766-9274-547d-843f-f9debf0fc1d8'
+const SEC = '9c00b054-e3fd-5f6a-8a80-0f16b44f92c3'
+const AI = '05889df7-3cbf-5bd3-886c-4c7aa02b1ac5'
+const SWE = 'cb0a56b9-6356-5a97-a224-bc9df55274d9'
+
+const COLORS: ReadonlyMap<string, TopicColorKey> = new Map(
+  BRIDGE_GRAPH_EXAMPLE.topics.map((t, i) => [t.id, `topic-${i + 1}` as const]),
+)
+
+function topic(id: string, extra: Partial<BridgeTopic> = {}): BridgeTopic {
+  return {
+    id,
+    name: id.toUpperCase(),
+    noteCount: 1,
+    crossCount: 0,
+    internalCount: 0,
+    confusedCount: 0,
+    ...extra,
+  }
+}
+
+function bridge(
+  id: string,
+  a: string,
+  b: string,
+  answeredAt: string,
+  status: BridgeStatus = 'understood',
+): Bridge {
+  const side = (topicId: string) => ({
+    topic: { id: topicId, name: topicId === BRIDGE_UNASSIGNED_ID ? '미분류' : topicId },
+    evidence: {
+      noteId: `${id}-${topicId}`,
+      noteTitle: 'n',
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: 1,
+      quote: 'q',
+    },
+  })
+  return {
+    id,
+    revision: 1,
+    status,
+    answeredAt,
+    conclusion: 'c',
+    relatedKeywords: [],
+    a: side(a),
+    b: side(b),
+    externalKnowledge: null,
+    crossTopic: a !== b,
+  }
+}
+
+function graph(topics: BridgeTopic[], bridges: Bridge[], unassigned = topic('x')): BridgeGraph {
+  return {
+    topics,
+    unassigned: {
+      noteCount: unassigned.noteCount,
+      crossCount: unassigned.crossCount,
+      internalCount: unassigned.internalCount,
+      confusedCount: unassigned.confusedCount,
+    },
+    bridges,
+    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+  }
+}
+
+const EMPTY_UNASSIGNED = topic('x', { noteCount: 0 })
+
+describe('bridgeLinkId', () => {
+  it('두 주제의 순서와 관계없이 같다', () => {
+    expect(bridgeLinkId('a', 'b')).toBe(bridgeLinkId('b', 'a'))
+    expect(bridgeLinkId('a', 'b')).not.toBe(bridgeLinkId('a', 'c'))
+  })
+})
+
+describe('buildBridgeModel (예시 응답)', () => {
+  const model = buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
+
+  it('노드는 응답의 주제 순서 그대로이고, 미분류는 연결이 있으면 맨 뒤에 붙는다', () => {
+    expect(model.nodes.map((n) => n.id)).toEqual([
+      ...BRIDGE_GRAPH_EXAMPLE.topics.map((t) => t.id),
+      BRIDGE_UNASSIGNED_ID,
+    ])
+    const none = model.nodes.at(-1)!
+    expect(none).toMatchObject({ name: '미분류', colorKey: 'topic-none', connected: true })
+  })
+
+  it('색은 colorKeys에서, 없으면 topic-other', () => {
+    expect(model.nodes[0].colorKey).toBe('topic-1')
+    const other = buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, new Map())
+    expect(other.nodes[0].colorKey).toBe('topic-other')
+  })
+
+  it('a·b가 뒤바뀐 연결도 한 선으로 묶고, 이해 안 됨 수를 센다', () => {
+    const osDb = model.links.find((l) => l.id === bridgeLinkId(OS, DB))!
+    expect(osDb.count).toBe(4)
+    expect(osDb.confusedCount).toBe(1)
+    // nodes에서 앞에 있는 쪽이 source
+    expect(osDb.sourceId).toBe(OS)
+    expect(osDb.targetId).toBe(DB)
+    expect(osDb.firstAnsweredAt).toBe('2026-11-27T02:15:00Z')
+    expect(osDb.lastAnsweredAt).toBe('2026-11-30T05:12:00Z')
+    expect(osDb.bridgeIds[0]).toBe('948b2995-58b4-5006-9254-78b29fabf388')
+    expect(osDb.bridgeIds).toHaveLength(4)
+  })
+
+  it('주제 안 연결은 선이 되지 않는다', () => {
+    expect(model.links.every((l) => l.sourceId !== l.targetId)).toBe(true)
+    const total = model.links.reduce((acc, l) => acc + l.count, 0)
+    expect(total).toBe(crossBridgeCount(BRIDGE_GRAPH_EXAMPLE))
+  })
+
+  it('선은 처음 답한 시각 오래된 순이다', () => {
+    const times = model.links.map((l) => Date.parse(l.firstAnsweredAt))
+    expect([...times].sort((a, b) => a - b)).toEqual(times)
+  })
+
+  it('연결이 없는 주제는 connected=false', () => {
+    expect(model.nodes.find((n) => n.id === SWE)!.connected).toBe(false)
+    expect(model.nodes.find((n) => n.id === AI)!.connected).toBe(true)
+  })
+})
+
+describe('buildBridgeModel (경계)', () => {
+  it('연결 0개: 노드만 있고 모두 연결 없음, 미분류는 붙지 않는다', () => {
+    const m = buildBridgeModel(graph([topic('a'), topic('b')], [], EMPTY_UNASSIGNED), new Map())
+    expect(m.links).toEqual([])
+    expect(m.nodes.map((n) => n.id)).toEqual(['a', 'b'])
+    expect(m.nodes.every((n) => !n.connected)).toBe(true)
+  })
+
+  it('주제 1개: 주제 안 연결만 있으면 선 없이 배지 수만 남는다', () => {
+    const g = graph(
+      [topic('a', { internalCount: 2 })],
+      [
+        bridge('1', 'a', 'a', '2026-11-01T00:00:00Z'),
+        bridge('2', 'a', 'a', '2026-11-02T00:00:00Z'),
+      ],
+      EMPTY_UNASSIGNED,
+    )
+    const m = buildBridgeModel(g, new Map())
+    expect(m.links).toEqual([])
+    expect(m.nodes).toHaveLength(1)
+    expect(m.nodes[0]).toMatchObject({ internalCount: 2, connected: false })
+  })
+
+  it('crossTopic=false는 두 id가 달라도 선이 되지 않는다', () => {
+    const b = { ...bridge('1', 'a', 'b', '2026-11-01T00:00:00Z'), crossTopic: false }
+    const m = buildBridgeModel(graph([topic('a'), topic('b')], [b], EMPTY_UNASSIGNED), new Map())
+    expect(m.links).toEqual([])
+  })
+
+  it('미분류는 주제 안 연결만 있어도 붙지만 연결 없음으로 둔다', () => {
+    const g = graph(
+      [topic('a')],
+      [bridge('1', 'none', 'none', '2026-11-01T00:00:00Z')],
+      topic('x', { noteCount: 2, internalCount: 1 }),
+    )
+    const m = buildBridgeModel(g, new Map())
+    expect(m.nodes.map((n) => n.id)).toEqual(['a', BRIDGE_UNASSIGNED_ID])
+    expect(m.nodes[1].connected).toBe(false)
+  })
+
+  it('같은 시각이면 id 순으로 정렬한다', () => {
+    const t = '2026-11-01T00:00:00Z'
+    const g = graph(
+      [topic('a'), topic('b'), topic('c')],
+      [bridge('z', 'a', 'b', t), bridge('m', 'b', 'a', t), bridge('k', 'c', 'a', t)],
+      EMPTY_UNASSIGNED,
+    )
+    const m = buildBridgeModel(g, new Map())
+    expect(m.links.map((l) => l.id)).toEqual([bridgeLinkId('a', 'b'), bridgeLinkId('a', 'c')])
+    expect(m.links[0].bridgeIds).toEqual(['m', 'z'])
+    expect(selectedBridges(g, { kind: 'topic', id: 'a' }, false).map((b) => b.id)).toEqual([
+      'k',
+      'm',
+      'z',
+    ])
+  })
+
+  it('시각 표기가 달라도 실제 시각으로 비교한다', () => {
+    const g = graph(
+      [topic('a'), topic('b')],
+      [
+        bridge('1', 'a', 'b', '2026-11-01T09:00:00.500Z'),
+        bridge('2', 'a', 'b', '2026-11-01T09:00:00Z'),
+      ],
+      EMPTY_UNASSIGNED,
+    )
+    const link = buildBridgeModel(g, new Map()).links[0]
+    expect(link.firstAnsweredAt).toBe('2026-11-01T09:00:00Z')
+    expect(link.bridgeIds).toEqual(['1', '2'])
+  })
+})
+
+describe('confusedOnlyModel', () => {
+  const model = buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
+  const only = confusedOnlyModel(model, BRIDGE_GRAPH_EXAMPLE)
+
+  it('이해 안 됨이 있는 선만 남기고 수를 이해 안 됨만으로 다시 센다', () => {
+    expect(only.links.map((l) => l.id).sort()).toEqual(
+      [bridgeLinkId(OS, DB), bridgeLinkId(SEC, ALGO)].sort(),
+    )
+    for (const link of only.links) {
+      expect(link.count).toBe(1)
+      expect(link.confusedCount).toBe(1)
+      expect(link.bridgeIds).toHaveLength(1)
+    }
+    const osDb = only.links.find((l) => l.id === bridgeLinkId(OS, DB))!
+    expect(osDb.firstAnsweredAt).toBe('2026-11-29T11:40:00Z')
+    expect(osDb.lastAnsweredAt).toBe('2026-11-29T11:40:00Z')
+  })
+
+  it('노드는 그대로 둔다', () => {
+    expect(only.nodes).toBe(model.nodes)
+  })
+})
+
+describe('selectedBridges', () => {
+  it('선을 고르면 그 주제 쌍의 연결을 최근 답한 순으로', () => {
+    const list = selectedBridges(
+      BRIDGE_GRAPH_EXAMPLE,
+      { kind: 'link', id: bridgeLinkId(DB, OS) },
+      false,
+    )
+    expect(list.map((b) => b.answeredAt)).toEqual([
+      '2026-11-30T05:12:00Z',
+      '2026-11-29T11:40:00Z',
+      '2026-11-28T08:03:00Z',
+      '2026-11-27T02:15:00Z',
+    ])
+  })
+
+  it('주제를 고르면 주제 안 연결까지 포함한다', () => {
+    const list = selectedBridges(BRIDGE_GRAPH_EXAMPLE, { kind: 'topic', id: OS }, false)
+    expect(list).toHaveLength(6)
+    expect(list.some((b) => !b.crossTopic)).toBe(true)
+  })
+
+  it('이해 안 됨만 보기', () => {
+    const list = selectedBridges(BRIDGE_GRAPH_EXAMPLE, { kind: 'topic', id: OS }, true)
+    expect(list.map((b) => b.status)).toEqual(['confused'])
+  })
+
+  it('고르지 않았으면 빈 배열', () => {
+    expect(selectedBridges(BRIDGE_GRAPH_EXAMPLE, null, false)).toEqual([])
+  })
+
+  it('없는 선은 빈 배열', () => {
+    expect(
+      selectedBridges(BRIDGE_GRAPH_EXAMPLE, { kind: 'link', id: bridgeLinkId(SWE, NET) }, false),
+    ).toEqual([])
+  })
+})
+
+describe('bridgeOverview', () => {
+  it('많이 이어진 쌍 3개와 최근 연결 3개', () => {
+    const model = buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
+    const overview = bridgeOverview(BRIDGE_GRAPH_EXAMPLE, model)
+    expect(overview.topLinks).toHaveLength(3)
+    expect(overview.topLinks[0].id).toBe(bridgeLinkId(OS, DB))
+    // 나머지는 모두 1개짜리라 최근 답한 순
+    expect(overview.topLinks.slice(1).map((l) => l.lastAnsweredAt)).toEqual([
+      '2026-11-26T13:30:00Z',
+      '2026-11-25T09:00:00Z',
+    ])
+    expect(overview.recent.map((b) => b.id)).toEqual(
+      BRIDGE_GRAPH_EXAMPLE.bridges.slice(0, 3).map((b) => b.id),
+    )
+  })
+
+  it('연결이 없으면 둘 다 비어 있다', () => {
+    const g = graph([topic('a')], [], EMPTY_UNASSIGNED)
+    expect(bridgeOverview(g, buildBridgeModel(g, new Map()))).toEqual({ topLinks: [], recent: [] })
+  })
+})
+
+describe('crossBridgeCount', () => {
+  it('예시 응답의 주제를 넘는 연결 수', () => {
+    expect(crossBridgeCount(BRIDGE_GRAPH_EXAMPLE)).toBe(11)
+  })
+
+  it('bridges가 잘렸어도 주제별 수(자르기 전)로 센다', () => {
+    const g = graph(
+      [topic('a', { crossCount: 700 }), topic('b', { crossCount: 700 })],
+      [bridge('1', 'a', 'b', '2026-11-01T00:00:00Z')],
+      EMPTY_UNASSIGNED,
+    )
+    expect(crossBridgeCount(g)).toBe(700)
+  })
+
+  it('연결 0개', () => {
+    expect(crossBridgeCount(graph([topic('a')], [], EMPTY_UNASSIGNED))).toBe(0)
+  })
+})
+
+describe('readBridgeSeenAt / writeBridgeSeenAt', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function memoryStorage() {
+    const data = new Map<string, string>()
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      data,
+    }
+  }
+
+  it('사용자별로 저장하고 읽는다', () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('localStorage', storage)
+    expect(readBridgeSeenAt('u1')).toBeNull()
+    writeBridgeSeenAt('u1', '2026-11-30T00:00:00Z')
+    expect(readBridgeSeenAt('u1')).toBe('2026-11-30T00:00:00Z')
+    expect(readBridgeSeenAt('u2')).toBeNull()
+  })
+
+  it('시각이 아닌 값은 없는 것으로 본다', () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('localStorage', storage)
+    writeBridgeSeenAt('u1', 'garbage')
+    expect(readBridgeSeenAt('u1')).toBeNull()
+  })
+
+  it('저장소를 쓸 수 없으면 조용히 넘어간다', () => {
+    const throwing = () => {
+      throw new Error('SecurityError')
+    }
+    vi.stubGlobal('localStorage', { getItem: throwing, setItem: throwing })
+    expect(() => writeBridgeSeenAt('u1', '2026-11-30T00:00:00Z')).not.toThrow()
+    expect(readBridgeSeenAt('u1')).toBeNull()
+  })
+
+  it('localStorage가 아예 없어도 던지지 않는다', () => {
+    vi.stubGlobal('localStorage', undefined)
+    expect(() => writeBridgeSeenAt('u1', '2026-11-30T00:00:00Z')).not.toThrow()
+    expect(readBridgeSeenAt('u1')).toBeNull()
+  })
+})
