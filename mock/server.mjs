@@ -218,6 +218,10 @@ export function createStore(analysisOptions) {
   return {
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
+    /** Galaxy 데모의 지식 노드 (fakeRecommend answeredKnowledge·register) */
+    answeredKnowledge: () => recommendations.answeredKnowledge(),
+    /** @param {any} card @param {string | null} [action] */
+    registerRecommendation: (card, action) => recommendations.register(card, action),
 
     /** 모든 깊이의 주제를 한 배열로. 앱이 parentId로 트리를 만든다 (docs Topic, BE #141) */
     listTopics() {

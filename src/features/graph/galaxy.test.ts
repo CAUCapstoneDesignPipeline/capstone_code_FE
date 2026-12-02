@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { TopicGraph, TopicGraphKeyword, TopicGraphTopic } from '../../api'
+import type { Recommendation, TopicGraph, TopicGraphKeyword, TopicGraphTopic } from '../../api'
 import type { TopicColorKey } from '../../lib/topicColors'
 import {
   refreshPathNames,
@@ -14,7 +14,13 @@ import {
   enter,
   galaxyElements,
   goTo,
+  guestHomeName,
+  guestHomePath,
+  guestRelations,
+  isConfusedKnowledge,
+  isRecommendedKeyword,
   keywordDiameter,
+  knowledgeChatRecommendation,
   keywordDocs,
   levelSummary,
   ROOT,
@@ -126,7 +132,7 @@ describe('그릴 요소', () => {
     ])
     expect(nodes.find((n) => n.data.id === 'net')?.data.size).toBe(topicDiameter(12))
     expect(nodes.find((n) => n.data.id === 'net')?.data.label).toBe('net\n하위 주제 2 · 키워드 12')
-    expect(edges).toEqual([{ data: { id: 'db|net', source: 'db', target: 'net' } }])
+    expect(edges).toEqual([{ data: { id: 'db|net', source: 'db', target: 'net' }, classes: '' }])
   })
 
   it('주제 안: 하위 주제 + 바로 속한 키워드. 추천 지식 키워드는 recommended(◆), 색은 최상위 주제', () => {
@@ -449,5 +455,212 @@ describe('이해 안 됨 표시 (Issue #49, 12/01: 빨간 바깥 링 + 빨간 �
       [{ kind: 'confused', text: '? 이해 안 됨' }],
       [{ kind: 'confused', text: '? 이해 안 됨' }],
     ])
+  })
+})
+
+describe('다른 주제 키워드 (손님, 12/01 결정 B안 · W3-23a·b)', () => {
+  const db = { id: 'db', name: 'DB' }
+  const evidence = (quote: string) => ({
+    noteId: 'note-tx',
+    noteTitle: '트랜잭션',
+    noteVersion: 3,
+    startOffset: 0,
+    endOffset: quote.length,
+    quote,
+  })
+  const guest = (id: string, over: Partial<TopicGraphKeyword> = {}) =>
+    keyword(id, 'db', { external: true, homePath: [db], ...over })
+  const graph = (): TopicGraph => ({
+    topics: [topic('transport', { name: '전송 계층' })],
+    keywords: [
+      keyword('retry', 'net', { label: '재시도' }),
+      keyword('idem', 'net', { label: '멱등성' }),
+      guest('tx', { label: '트랜잭션' }),
+      guest('deadlock', { label: '데드락' }),
+    ],
+    edges: [
+      { sourceId: 'retry', targetId: 'idem' },
+      {
+        sourceId: 'retry',
+        targetId: 'tx',
+        relationCount: 2,
+        evidence: [evidence('데드락으로 중단된 트랜잭션은 다시 실행한다.')],
+      },
+      { sourceId: 'tx', targetId: 'idem' },
+      { sourceId: 'transport', targetId: 'deadlock' },
+      // 손님끼리: BE가 주더라도 그리지 않는다
+      { sourceId: 'tx', targetId: 'deadlock' },
+    ],
+    unassigned: null,
+  })
+  const colors = new Map<string, TopicColorKey>([
+    ['net', 'topic-1'],
+    ['db', 'topic-2'],
+  ])
+
+  it('손님은 home이 다른 주제여도 이 단계에 그린다. 바로 속한 키워드와 따로 센다', () => {
+    const el = galaxyElements(graph(), [net], colors)
+    expect(el.keywords.map((k) => k.id)).toEqual(['idem', 'retry'])
+    expect(el.guests.map((k) => k.id)).toEqual(['deadlock', 'tx'])
+    expect(directKeywords(graph().keywords, 'net').map((k) => k.id)).toContain('tx')
+    expect(levelSummary([net], 1, el.keywords.length, el.guests.length)).toBe(
+      '하위 주제 1 · 키워드 2 · 다른 주제 키워드 2',
+    )
+  })
+
+  it('빈 원(guest) + home 최상위 주제 색, 아래 "DB ↗" 줄. 이해 안 됨이면 그 아래 빨간 줄', () => {
+    const g = graph()
+    g.keywords[2].confused = true
+    const tx = galaxyElements(g, [net], colors).nodes.find((n) => n.data.id === 'tx')!
+    expect(tx.classes).toBe('keyword guest confused')
+    expect(tx.data.colorKey).toBe('topic-2')
+    expect(tx.data.label).toBe('트랜잭션')
+    expect(tx.data.marks).toEqual([
+      { kind: 'home', text: 'DB ↗', colorKey: 'topic-2' },
+      { kind: 'confused', text: '? 이해 안 됨' },
+    ])
+  })
+
+  it('손님과의 선은 cross(점선), 주제 안 선은 실선, 손님끼리의 선은 뺀다', () => {
+    const { edges } = galaxyElements(graph(), [net], colors)
+    expect(edges.map((e) => [e.data.id, e.classes])).toEqual([
+      ['deadlock|transport', 'cross'],
+      ['idem|retry', ''],
+      ['idem|tx', 'cross'],
+      ['retry|tx', 'cross'],
+    ])
+  })
+
+  it('home 경로: 하위 주제 home이면 그 주제 이름, 미분류면 "미분류", 경로가 없으면 "↗" 줄 없이 기타 색', () => {
+    const deep = guest('lock', { homePath: [db, { id: 'conc', name: '동시성' }] })
+    expect(guestHomeName(deep)).toBe('동시성')
+    expect(guestHomePath(deep)).toEqual([db, { id: 'conc', name: '동시성' }])
+    const loose = guest('ttl', { topicId: null, homePath: [{ id: 'none', name: '' }] })
+    expect(guestHomeName(loose)).toBe('미분류')
+    expect(guestHomePath(loose)).toEqual([{ id: 'none', name: '미분류' }])
+    const unknown = guest('x', { homePath: undefined })
+    expect(guestHomePath(unknown)).toBeNull()
+    const g: TopicGraph = { topics: [], keywords: [unknown, loose], edges: [], unassigned: null }
+    const nodes = galaxyElements(g, [net], colors).nodes
+    expect(nodes.map((n) => [n.data.id, n.data.colorKey, n.data.marks])).toEqual([
+      ['ttl', 'topic-none', [{ kind: 'home', text: '미분류 ↗', colorKey: 'topic-none' }]],
+      ['x', 'topic-other', []],
+    ])
+  })
+
+  it('필드가 없는 지금 BE 응답은 손님 없이 그대로 (external 없음 = 바로 속한 키워드만)', () => {
+    const g = graph()
+    for (const k of g.keywords) delete k.external
+    const el = galaxyElements(g, [net], colors)
+    expect(el.guests).toEqual([])
+    expect(el.keywords.map((k) => k.id)).toEqual(['idem', 'retry'])
+    expect(el.edges.every((e) => e.classes === '')).toBe(true)
+  })
+
+  it('손님 팝업의 관계: 그려진 선만, 이름 순, 관계 수·근거. 필드가 없으면 관계 1개·근거 없음', () => {
+    const g = graph()
+    const el = galaxyElements(g, [net], colors)
+    expect(guestRelations(g, el, 'tx')).toEqual([
+      { otherId: 'idem', otherLabel: '멱등성', relationCount: 1, evidence: [] },
+      {
+        otherId: 'retry',
+        otherLabel: '재시도',
+        relationCount: 2,
+        evidence: [evidence('데드락으로 중단된 트랜잭션은 다시 실행한다.')],
+      },
+    ])
+    // 하위 주제 노드와의 관계도 이 주제와의 관계다. 손님끼리(트랜잭션)는 뺀다
+    expect(guestRelations(g, el, 'deadlock').map((r) => r.otherLabel)).toEqual(['전송 계층'])
+  })
+})
+
+describe('"이해가 안 됨" 지식 노드 ◇ (12/01 결정 4 · W3-23c, BE #170 가정)', () => {
+  const db = { id: 'db', name: 'DB' }
+  const recommendation = {
+    id: 'rec-1',
+    revision: 1,
+    freshness: 'current',
+    evidenceA: {
+      noteId: 'n1',
+      noteTitle: '재시도 정책',
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: 1,
+      quote: 'a',
+    },
+    evidenceB: {
+      noteId: 'n2',
+      noteTitle: '트랜잭션',
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: 1,
+      quote: 'b',
+    },
+    externalKnowledge: null,
+    conclusion: '결론',
+    relatedKeywords: ['재시도', '트랜잭션'],
+  } satisfies Recommendation
+  const knowledge = (over: Partial<TopicGraphKeyword> = {}) =>
+    keyword('know', 'net', {
+      label: '트랜잭션 재실행 조건',
+      origin: 'generated',
+      understanding: 'confused',
+      recommendation,
+      ...over,
+    })
+  const graph = (k: TopicGraphKeyword): TopicGraph => ({
+    topics: [],
+    keywords: [
+      keyword('retry', 'net', { label: '재시도', confused: true }),
+      keyword('tx', 'db', { label: '트랜잭션', external: true, homePath: [db], confused: true }),
+      k,
+    ],
+    edges: [
+      { sourceId: 'know', targetId: 'retry' },
+      { sourceId: 'know', targetId: 'tx' },
+    ],
+    unassigned: null,
+  })
+
+  it('confused 지식은 ◇(knowledge-confused): ◆·빨간 바깥 링이 아니고 "? 이해 안 됨" 줄', () => {
+    const node = galaxyElements(graph(knowledge()), [net], new Map()).nodes.find(
+      (n) => n.data.id === 'know',
+    )!
+    expect(node.classes).toBe('keyword knowledge-confused')
+    expect(node.data.label).toBe('트랜잭션 재실행 조건')
+    expect(node.data.marks).toEqual([{ kind: 'confused', text: '? 이해 안 됨' }])
+    expect(isRecommendedKeyword(knowledge())).toBe(false)
+  })
+
+  it('경로 키워드와 이어진다: 이 주제 키워드는 실선, 손님이면 점선', () => {
+    const { edges } = galaxyElements(graph(knowledge()), [net], new Map())
+    expect(edges.map((e) => [e.data.id, e.classes])).toEqual([
+      ['know|retry', ''],
+      ['know|tx', 'cross'],
+    ])
+  })
+
+  it('understood로 바뀌면 같은 노드가 ◆(recommended), 챗봇은 열지 않는다', () => {
+    const k = knowledge({ understanding: 'understood' })
+    const node = galaxyElements(graph(k), [net], new Map()).nodes.find((n) => n.data.id === 'know')!
+    expect(node.classes).toBe('keyword recommended')
+    expect(node.data.marks).toEqual([])
+    expect(knowledgeChatRecommendation(k)).toBeNull()
+  })
+
+  it('◇를 누르면 열 추천: confused 지식의 recommendation. 추천을 받지 못했으면 null(문서 팝업)', () => {
+    expect(knowledgeChatRecommendation(knowledge())).toBe(recommendation)
+    expect(knowledgeChatRecommendation(knowledge({ recommendation: undefined }))).toBeNull()
+    // extracted 키워드의 understanding은 보지 않는다
+    const extracted = keyword('x', 'net', { understanding: 'confused', recommendation })
+    expect(isConfusedKnowledge(extracted)).toBe(false)
+    expect(knowledgeChatRecommendation(extracted)).toBeNull()
+  })
+
+  it('understanding이 없는 지금 BE 응답의 generated 키워드는 전처럼 ◆', () => {
+    const k = knowledge({ understanding: undefined, recommendation: undefined })
+    expect(isRecommendedKeyword(k)).toBe(true)
+    const node = galaxyElements(graph(k), [net], new Map()).nodes.find((n) => n.data.id === 'know')!
+    expect(node.classes).toBe('keyword recommended')
   })
 })

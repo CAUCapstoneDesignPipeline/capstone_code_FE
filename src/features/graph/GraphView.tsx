@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { isApiError } from '../../api'
+import { isApiError, type TopicGraphEdgeEvidence } from '../../api'
 import { Button } from '../../components/Button'
 import { useCapabilities, useGraph, useTopicGraph, useTopics } from '../../data/queries'
 import type { TopicColorKey } from '../../lib/topicColors'
@@ -12,6 +12,8 @@ import { useTopicColorKeys } from './useTopicColorKeys'
 interface Props {
   /** 페이지를 연다 (저장 안 된 내용 확인은 App이 한다) */
   onOpenNote: (noteId: string) => void
+  /** 근거 문장이 있는 노트를 열고 그 문장을 강조한다 (Galaxy 손님 키워드 팝업, W3-12) */
+  onOpenEvidence: (evidence: TopicGraphEdgeEvidence) => void
 }
 
 /** Galaxy 경로가 없는 서버(404)에서 페이지 그래프 위에 보이는 안내 */
@@ -34,7 +36,7 @@ function useColorKeys() {
  * 최상위 단계(GET /graph/topics, BE #143)를 먼저 받아 본다. 경로가 없으면(404 NOT_FOUND, 예: --galaxy-demo 없는 mock)
  * 페이지 그래프를 안내와 함께 보인다. 그래프가 꺼져 있으면(AI-off) 페이지 그래프의 꺼짐 안내를 그대로 쓴다.
  */
-export function GraphView({ onOpenNote }: Props) {
+export function GraphView({ onOpenNote, onOpenEvidence }: Props) {
   const capabilities = useCapabilities()
   const graphOn = capabilities?.graphEnabled === true
   const root = useTopicGraph(null, graphOn)
@@ -46,7 +48,14 @@ export function GraphView({ onOpenNote }: Props) {
     )
   }
   if (root.data && colorKeys) {
-    return <GalaxyView root={root.data} colorKeys={colorKeys} onOpenNote={onOpenNote} />
+    return (
+      <GalaxyView
+        root={root.data}
+        colorKeys={colorKeys}
+        onOpenNote={onOpenNote}
+        onOpenEvidence={onOpenEvidence}
+      />
+    )
   }
   return (
     <div className={styles.view}>
@@ -76,7 +85,10 @@ export function GraphView({ onOpenNote }: Props) {
  * 관계 유형은 보이지 않고, 사용자가 모르는 지식은 그리지 않는다. 오른쪽 패널은 App이 숨긴다.
  * 노드를 누르면 그 페이지를 열고, 선을 누르면 두 페이지가 공유하는 키워드를 작은 카드로 보인다.
  */
-function PageGraphView({ onOpenNote, notice }: Props & { notice: string | null }) {
+function PageGraphView({
+  onOpenNote,
+  notice,
+}: Pick<Props, 'onOpenNote'> & { notice: string | null }) {
   const capabilities = useCapabilities()
   const graphOff = capabilities?.graphEnabled === false
   const graph = useGraph(capabilities?.graphEnabled === true)

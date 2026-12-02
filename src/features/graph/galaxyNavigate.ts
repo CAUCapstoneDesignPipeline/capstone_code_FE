@@ -5,7 +5,8 @@
 // - 중간 단계가 404(주제가 지워짐)면 멈추고 기존 404 처리(최상위로 + 안내)
 // - prefers-reduced-motion이면 애니메이션 없이 단계 데이터만 차례로 받아 확인하고 바로 목표 단계로
 // - 도착: 키워드면 그 노드 쪽으로 짧게 확대한 뒤 강조 + 문서 목록, 주제면 그 주제 안에서 멈춘다
-import { galaxyRoute, type GalaxyPath } from './galaxy'
+import type { TopicGraphKeyword } from '../../api'
+import { galaxyRoute, guestHomePath, type GalaxyPath } from './galaxy'
 import { pathAfterLevelError } from './galaxyPath'
 
 /** 들어가는 한 단계의 확대 애니메이션 시간 (ms). Figma 주석 "단계당 약 0.3~0.4초" */
@@ -16,6 +17,15 @@ export interface GalaxyTarget {
   path: GalaxyPath
   /** 키워드 결과면 그 키워드 id (도착하면 강조 + 문서 목록). 주제 결과면 null */
   keywordId: string | null
+}
+
+/**
+ * 다른 주제 키워드(손님)의 "DB에서 보기" (W3-23b): home 주제 단계로 가서 그 키워드에 맞춘다.
+ * 검색 결과로 가는 것과 같은 절차(runGalaxyRoute)를 쓴다. home 경로를 모르면 null
+ */
+export function guestTarget(guest: TopicGraphKeyword): GalaxyTarget | null {
+  const path = guestHomePath(guest)
+  return path ? { path, keywordId: guest.id } : null
 }
 
 export interface GalaxyNavigateDeps {
