@@ -2,7 +2,7 @@
 // `npm run dev` 뒤 /bridge-demo.html 로 연다. 운영 빌드의 입력이 아니다.
 //
 // 주소 매개변수 (캡처·측정용): variant, theme(light|dark), seen(none|recent|all), motion(reduce),
-// select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다)
+// select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다), stars(1: 다크 모드의 3D 별 무리 배경)
 import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
@@ -200,6 +200,7 @@ function Demo() {
   const [seen, setSeen] = useState<SeenKey>(pick('seen', SEEN, 'none'))
   const [confusedOnly, setConfusedOnly] = useState(params.get('confused') === '1')
   const [reduced, setReduced] = useState(params.get('motion') === 'reduce')
+  const [stars, setStars] = useState(params.get('stars') === '1')
   const [selection, setSelection] = useState<BridgeSelection>(null)
   const [run, setRun] = useState(0)
   const [stats, setStats] = useState('')
@@ -303,6 +304,10 @@ function Demo() {
             />{' '}
             움직임 줄이기
           </label>
+          <label>
+            <input type="checkbox" checked={stars} onChange={(e) => setStars(e.target.checked)} />{' '}
+            별 무리
+          </label>
           <button type="button" onClick={() => handle.current?.zoomBy(1.3)}>
             +
           </button>
@@ -325,6 +330,8 @@ function Demo() {
           selection={selection}
           onSelect={setSelection}
           seenAt={SEEN[seen].value}
+          starfield={stars}
+          seed="demo-user"
         />
       </div>
     </div>

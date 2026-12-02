@@ -22,6 +22,7 @@
 //   --graph-v2-demo [default|empty|one|single|many]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
 //   (GET /features, GET /developer/features, PUT /developer/features/graph_v2)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있어 /graph/bridges가 404 NOT_FOUND다. PUT으로 켜면 200이다.
+//   플래그 graph_v2_starfield(다크 모드 3D 별 무리 배경)도 같은 방법으로 켜고 끈다.
 //   변형은 fakeBridges.mjs 맨 위 주석에 있다 (연결 0개·1개, 주제 1개, 주제 12개). 이 옵션이 없으면 /features는 graphV2Enabled: false다.
 //   --ai-off: 지금 BE(AI-off)처럼 GET /capabilities가 모두 false, 분석 요청은 503 AI_UNAVAILABLE, 그래프·추천 경로는 404.
 
@@ -777,7 +778,12 @@ function route(
 
   // 기능 플래그 (계약 GET /features). --graph-v2-demo가 아니면 v2는 꺼져 있다
   if (resource === 'features' && !id && method === 'GET')
-    return { status: 200, body: bridges ? bridges.features() : { graphV2Enabled: false } }
+    return {
+      status: 200,
+      body: bridges
+        ? bridges.features()
+        : { graphV2Enabled: false, graphV2StarfieldEnabled: false },
+    }
 
   // 개발자 기능 플래그 (계약 GET /developer/features, PUT /developer/features/{key}). --graph-v2-demo일 때만 있고,
   // 그때는 --developer-demo 없이도 개발 사용자를 개발자로 본다 (플래그를 켜 보려고 다른 옵션을 함께 줄 필요가 없게)

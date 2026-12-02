@@ -129,7 +129,10 @@ const sidebar = async () =>
 describe('--graph-v2-demo가 없으면', () => {
   it('/features는 꺼져 있고 /graph/bridges는 404, 개발자 플래그 API는 지금처럼 403', async () => {
     await start()
-    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: false })
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: false,
+      graphV2StarfieldEnabled: false,
+    })
     const r = await call('GET', '/graph/bridges')
     expect(r.status).toBe(404)
     expect(errorCode(r)).toBe('NOT_FOUND')
@@ -140,7 +143,10 @@ describe('--graph-v2-demo가 없으면', () => {
 describe('기능 플래그 (--graph-v2-demo)', () => {
   it('처음에는 꺼져 있어 /graph/bridges가 404다', async () => {
     await start('default')
-    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: false })
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: false,
+      graphV2StarfieldEnabled: false,
+    })
     const r = await call('GET', '/graph/bridges')
     expect(r.status).toBe(404)
     expect(errorCode(r)).toBe('NOT_FOUND')
@@ -149,6 +155,12 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect(list.cache).toBe('no-store')
     expect(list.data.features).toEqual([
       { key: 'graph_v2', enabled: false, updatedBy: null, updatedAt: expect.any(String) },
+      {
+        key: 'graph_v2_starfield',
+        enabled: false,
+        updatedBy: null,
+        updatedAt: expect.any(String),
+      },
     ])
   })
 
@@ -161,7 +173,10 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
       enabled: true,
       updatedBy: { id: expect.any(String), email: 'dev@capstone.local' },
     })
-    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: true })
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: true,
+      graphV2StarfieldEnabled: false,
+    })
     const r = await call('GET', '/graph/bridges')
     expect(r.status).toBe(200)
     expect(r.cache).toBe('no-store')
@@ -170,6 +185,17 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect((await call('GET', '/graph/bridges')).status).toBe(404)
     const list = await call<{ features: DeveloperFeature[] }>('GET', '/developer/features')
     expect(list.data.features[0].enabled).toBe(false)
+  })
+
+  it('별 무리 배경은 v2와 따로 켜고 끈다', async () => {
+    await start('default')
+    const on = await call('PUT', '/developer/features/graph_v2_starfield', { enabled: true })
+    expect(on.status).toBe(200)
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: false,
+      graphV2StarfieldEnabled: true,
+    })
+    expect((await call('GET', '/graph/bridges')).status).toBe(404)
   })
 
   it('없는 key는 404, 본문이 틀리면 400', async () => {
@@ -182,13 +208,19 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
       expect(bad.status).toBe(400)
       expect(errorCode(bad)).toBe('VALIDATION_FAILED')
     }
-    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: false })
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: false,
+      graphV2StarfieldEnabled: false,
+    })
   })
 
   it('AI-off면 켜도 /graph/bridges는 404다 (그래프 경로가 없다)', async () => {
     await start('default', { off: true })
     await enable()
-    expect((await call('GET', '/features')).data).toEqual({ graphV2Enabled: true })
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: true,
+      graphV2StarfieldEnabled: false,
+    })
     expect((await call('GET', '/graph/bridges')).status).toBe(404)
   })
 })

@@ -83,3 +83,35 @@
     transition: none;
   }
 }
+
+/* 다크 모드의 3D 별 무리 배경 (BridgeStarfield). 첫 프레임을 그리면 2D 배경 위로 천천히 나타난다 */
+.starLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 700ms ease-out;
+}
+
+.starLayer[data-ready='true'] {
+  opacity: 1;
+}
+
+.starfield {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 가장자리를 바탕색으로 살짝 눌러 가운데의 그래프로 눈이 가게 한다 (2D 배경과 같다) */
+.starVignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 46%,
+    color-mix(in srgb, var(--color-canvas) 55%, transparent) 100%
+  );
+}
