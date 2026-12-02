@@ -119,3 +119,23 @@
 .title:focus {
   outline: none;
 }
+
+.saveStatusContent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* transitions.dev text states swap: 바뀐 상태의 아이콘·글자가 살짝 올라오며 또렷해진다 */
+@media (prefers-reduced-motion: no-preference) {
+  .saveStatusContent {
+    animation: global(t-swap-in) var(--duration-close) var(--ease-in-out);
+  }
+}
+
+/* transitions.dev error state shake: 제목이 틀리면 제목이 짧게 흔들린다 */
+@media (prefers-reduced-motion: no-preference) {
+  .title[aria-invalid='true'] {
+    animation: global(t-shake) var(--duration-reveal) var(--ease-out);
+  }
+}

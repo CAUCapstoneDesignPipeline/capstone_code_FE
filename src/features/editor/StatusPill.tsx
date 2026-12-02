@@ -22,8 +22,11 @@ export function StatusPill({ label, icon, stuck, spinning, status, title }: Prop
       role="status"
       title={title}
     >
-      <Icon name={icon} className={spinning ? styles.spin : undefined} />
-      {label}
+      {/* 상태가 바뀌면 다시 그려 새 아이콘·글자가 바뀌는 전환을 받는다 (transitions.dev text states swap) */}
+      <span key={status} className={styles.saveStatusContent}>
+        <Icon name={icon} className={spinning ? styles.spin : undefined} />
+        {label}
+      </span>
     </span>
   )
 }

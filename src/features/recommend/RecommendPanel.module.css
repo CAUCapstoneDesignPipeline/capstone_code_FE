@@ -283,3 +283,22 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* transitions.dev skeleton reveal: 자리 표시가 빠지면 카드가 흐림에서 또렷해지며 나타난다 */
+@media (prefers-reduced-motion: no-preference) {
+  .body:not([aria-busy]) {
+    animation: global(t-blur-in) var(--duration-reveal) var(--ease-in-out);
+  }
+}
+
+.pagerNumber {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+/* transitions.dev number subtle change */
+@media (prefers-reduced-motion: no-preference) {
+  .pagerNumber {
+    animation: global(t-swap-in) var(--duration-close) var(--ease-in-out);
+  }
+}

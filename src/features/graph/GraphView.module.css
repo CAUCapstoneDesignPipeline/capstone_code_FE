@@ -439,3 +439,11 @@
   color: var(--color-ink-muted);
   font: var(--text-ui-label);
 }
+
+/* transitions.dev menu dropdown: 여는 자리인 왼쪽 위에서 자라며 열린다 */
+@media (prefers-reduced-motion: no-preference) {
+  .searchResults {
+    transform-origin: top left;
+    animation: global(t-menu-in) var(--duration-open) var(--ease-out);
+  }
+}

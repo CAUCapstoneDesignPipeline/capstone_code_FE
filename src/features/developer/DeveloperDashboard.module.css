@@ -406,10 +406,18 @@
   border-radius: 50%;
   background: var(--color-surface-card);
   box-shadow: 0 0 0 1px var(--color-border-subtle);
-  transition: transform var(--duration-fast) var(--ease-out);
+  /* transitions.dev toggle: 손잡이가 끝까지 미끄러진다. 튕김(overshoot)은 화면 원칙에 맞춰 뺐다 */
+  transition: transform var(--duration-open) var(--ease-out);
 }
 .switch[aria-checked='true'] .switchThumb {
   transform: translateX(18px);
+}
+/* 누르는 동안 손잡이가 살짝 작아진다 */
+.switch:active:not(:disabled) .switchThumb {
+  transform: scale(0.94);
+}
+.switch[aria-checked='true']:active:not(:disabled) .switchThumb {
+  transform: translateX(18px) scale(0.94);
 }
 @media (prefers-reduced-motion: reduce) {
   .switch,

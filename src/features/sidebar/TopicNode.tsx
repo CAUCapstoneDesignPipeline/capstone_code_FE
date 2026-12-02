@@ -109,7 +109,10 @@ export function TopicNode(props: Props) {
             )
           }}
         >
-          <Icon name={expanded ? 'chevron-down' : 'chevron-right'} />
+          <Icon
+            name="chevron-right"
+            className={expanded ? `${styles.chevron} ${styles.chevronOpen}` : styles.chevron}
+          />
           <Icon name={topic ? 'topic' : 'unassigned'} />
           <span className={styles.label}>{label}</span>
           <CountBadge count={count} />

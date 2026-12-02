@@ -403,7 +403,14 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
               이전
             </button>
             <span className={styles.pagerCount}>
-              {index + 1} / {list.length}
+              {/* 바뀐 쪽 숫자만 다시 그려 조용히 바뀐다 (transitions.dev number subtle change) */}
+              <span key={index} className={styles.pagerNumber}>
+                {index + 1}
+              </span>
+              {' / '}
+              <span key={`total-${list.length}`} className={styles.pagerNumber}>
+                {list.length}
+              </span>
             </span>
             <button
               type="button"

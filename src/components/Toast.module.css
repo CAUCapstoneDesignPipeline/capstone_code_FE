@@ -19,3 +19,14 @@
   white-space: nowrap;
   pointer-events: auto;
 }
+
+/* transitions.dev toast: 아래에서 올라오며 또렷해지고, 닫힐 때는 조금 더 천천히 내려가며 사라진다 */
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: global(t-toast-in) var(--duration-open) var(--ease-out);
+  }
+
+  .leaving {
+    animation: global(t-toast-out) var(--duration-exit) var(--ease-out) forwards;
+  }
+}

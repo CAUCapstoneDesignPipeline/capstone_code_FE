@@ -375,3 +375,10 @@
   border-radius: var(--radius-pill);
   font: var(--text-ui-caption);
 }
+
+/* transitions.dev accordion: 펼친 연결의 결론·근거가 위에서 내려온다 */
+@media (prefers-reduced-motion: no-preference) {
+  .bridgeBody {
+    animation: global(t-reveal-down) var(--duration-open) var(--ease-out);
+  }
+}

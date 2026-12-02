@@ -106,8 +106,12 @@ export function ChatView({ recommendation, session, conversation }: Props) {
 
       <div ref={logRef} className={styles.log} role="log" aria-label="대화" aria-busy={streaming}>
         <ol className={styles.messages}>
-          {messages.map((m) => (
-            <Message key={m.id} message={m} />
+          {messages.map((m, i) => (
+            <Message
+              key={m.id}
+              message={m}
+              live={streaming && m.role === 'assistant' && i === messages.length - 1}
+            />
           ))}
         </ol>
         {notice && (
@@ -160,15 +164,32 @@ export function ChatView({ recommendation, session, conversation }: Props) {
   )
 }
 
-/** 말 하나. 챗봇 답이 아직 비어 있으면 받는 중 표시, 멈춘 답이면 그 아래에 알린다 */
-function Message({ message: m }: { message: ChatMessage }) {
+/** 말 하나. 챗봇 답이 아직 비어 있으면 받는 중 표시, 멈춘 답이면 그 아래에 알린다. live는 지금 받는 중인 답 */
+function Message({ message: m, live }: { message: ChatMessage; live: boolean }) {
+  const text = live && m.text ? <StreamingText text={m.text} /> : m.text
   return (
     <li className={m.role === 'user' ? styles.user : styles.assistant}>
       <div className={styles.bubbleColumn}>
-        <p className={styles.bubble}>{m.text || <Icon name="loader" className={styles.spin} />}</p>
+        <p className={styles.bubble}>{text || <Icon name="loader" className={styles.spin} />}</p>
         {m.interrupted && <span className={styles.stopped}>답변이 멈췄습니다</span>}
       </div>
     </li>
+  )
+}
+
+/**
+ * 받는 중인 답을 단어로 나눠, 새로 붙은 단어만 흐림에서 또렷해지게 한다 (transitions.dev streaming text).
+ * 자리 번호를 key로 써서 이미 보인 단어와 아직 받는 중인 끝 단어는 다시 움직이지 않는다.
+ */
+function StreamingText({ text }: { text: string }) {
+  return text.split(/(\s+)/).map((part, i) =>
+    /^\s*$/.test(part) ? (
+      part
+    ) : (
+      <span key={i} className={styles.word}>
+        {part}
+      </span>
+    ),
   )
 }
 

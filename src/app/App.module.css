@@ -99,3 +99,10 @@
 .notice p {
   margin: 0;
 }
+
+/* transitions.dev notification badge: 새 추천 수가 생기거나 바뀌면 작게 시작해 커진다 */
+@media (prefers-reduced-motion: no-preference) {
+  .expandBadge {
+    animation: global(t-badge-in) var(--duration-reveal) var(--ease-out);
+  }
+}
