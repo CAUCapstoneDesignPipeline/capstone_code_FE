@@ -60,8 +60,15 @@
 
   /* Motion: 곡선 하나, 짧은 반응 150ms · 메뉴 200ms */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 같은 자리의 글자·아이콘 교체, 내용 드러내기 */
+  --ease-in-out: ease-in-out;
   --duration-fast: 150ms;
   --duration-menu: 200ms;
+  /* 화면 요소 전환 (transitions.dev 기준값): 열기 250 · 닫기 150 · 토스트 닫기 350 · 내용 드러내기 400 */
+  --duration-open: 250ms;
+  --duration-close: 150ms;
+  --duration-exit: 350ms;
+  --duration-reveal: 400ms;
 
   /* Spacing */
   --space-2: 2px;
@@ -192,4 +199,103 @@ mark {
   background: var(--color-surface-selected);
   color: var(--color-ink);
   font-weight: 700;
+}
+
+/*
+ * 화면 요소 전환 (transitions.dev의 modal·menu·toast·text swap·icon swap·skeleton reveal·error shake·badge 참고).
+ * 모듈 CSS에서는 animation: global(t-…)로 부르고, prefers-reduced-motion: no-preference 안에서만 건다.
+ */
+@keyframes t-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes t-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes t-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes t-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+}
+
+@keyframes t-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+}
+
+/* 자리 표시 → 내용, 챗봇 답의 새 단어 */
+@keyframes t-blur-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+
+/* 같은 자리의 글자·숫자가 바뀔 때 */
+@keyframes t-swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(2px);
+  }
+}
+
+@keyframes t-icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+    filter: blur(2px);
+  }
+}
+
+/* 펼친 내용이 위에서 내려온다 */
+@keyframes t-reveal-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes t-badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes t-shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: translateX(-8px);
+  }
+  40% {
+    transform: translateX(8px);
+  }
+  60% {
+    transform: translateX(-6px);
+  }
+  80% {
+    transform: translateX(6px);
+  }
 }

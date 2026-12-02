@@ -181,3 +181,10 @@
 .field::placeholder {
   color: var(--color-ink-muted);
 }
+
+/* transitions.dev streaming text: 새로 받은 단어가 흐림에서 또렷해진다 */
+@media (prefers-reduced-motion: no-preference) {
+  .word {
+    animation: global(t-blur-in) var(--duration-reveal) var(--ease-in-out);
+  }
+}

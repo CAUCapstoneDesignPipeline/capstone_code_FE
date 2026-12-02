@@ -34,6 +34,8 @@ interface IconButtonProps extends ComponentPropsWithRef<'button'> {
   /** 스크린 리더와 툴팁에 쓰는 이름 */
   label: string
   selected?: boolean
+  /** 바뀌면 아이콘만 다시 그린다 (아이콘 교체 전환용, 버튼과 초점은 그대로) */
+  iconKey?: string
 }
 
 /** Figma IconButton: 아이콘만 있는 28×28 pill. selected는 surface-selected */
@@ -42,13 +44,14 @@ export function IconButton({
   label,
   selected,
   className,
+  iconKey,
   type = 'button',
   ...rest
 }: IconButtonProps) {
   const classes = [styles.iconButton, selected && styles.selected, className].filter(Boolean)
   return (
     <button type={type} className={classes.join(' ')} aria-label={label} title={label} {...rest}>
-      <Icon name={icon} />
+      <Icon key={iconKey} name={icon} />
     </button>
   )
 }

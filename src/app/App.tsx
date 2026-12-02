@@ -203,7 +203,8 @@ export function App() {
             />
           )}
           {panelCollapsed && !graphOpen && newRecommendations > 0 && (
-            <span className={styles.expandBadge} aria-hidden>
+            // 수가 바뀌면 다시 그려 배지가 다시 튀어나온다 (transitions.dev notification badge)
+            <span key={newRecommendations} className={styles.expandBadge} aria-hidden>
               {newRecommendations}
             </span>
           )}

@@ -1,0 +1,6 @@
+/* transitions.dev icon swap: 해·달 아이콘이 작게 흐렸다가 커지며 바뀐다 */
+@media (prefers-reduced-motion: no-preference) {
+  .toggle > * {
+    animation: global(t-icon-in) var(--duration-open) var(--ease-in-out);
+  }
+}

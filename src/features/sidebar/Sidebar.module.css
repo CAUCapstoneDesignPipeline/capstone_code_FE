@@ -313,3 +313,32 @@
   color: var(--color-ink-muted);
   font: var(--text-ui-caption);
 }
+
+/* 계정 메뉴는 버튼 오른쪽 아래에 붙어 왼쪽으로 펼쳐지므로 오른쪽 위에서 자란다 */
+@media (prefers-reduced-motion: no-preference) {
+  .account .accountMenu {
+    transform-origin: top right;
+  }
+}
+
+/* transitions.dev accordion: 꺾쇠가 돌고, 펼친 하위 주제·노트 목록이 위에서 내려온다 */
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chevron {
+    transition: transform var(--duration-open) var(--ease-out);
+  }
+
+  .list .list {
+    animation: global(t-reveal-down) var(--duration-open) var(--ease-out);
+  }
+}
+
+/* transitions.dev error state shake: 주제 이름이 틀리면 입력 상자가 짧게 흔들린다 */
+@media (prefers-reduced-motion: no-preference) {
+  .field[data-invalid='true'] {
+    animation: global(t-shake) var(--duration-reveal) var(--ease-out);
+  }
+}
