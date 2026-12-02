@@ -64,6 +64,8 @@ export interface BridgeCanvasProps {
    * 처음 보는 것이면 null (반짝이지 않는다)
    */
   seenAt: string | null
+  /** false면 휠로 확대하지 않고 페이지 스크롤에 넘긴다 (랜딩처럼 페이지 안에 놓인 작은 그래프). 기본 true */
+  wheelZoom?: boolean
   className?: string
   ref?: Ref<BridgeCanvasHandle>
 }
@@ -941,8 +943,11 @@ class BridgeEngine {
   }
 
   /** d3-zoom이 이 입력으로 확대·이동을 시작해도 되는지. 노드 위에서 누르면 노드 끌기라 막는다 */
+  /** 휠 확대를 받는지 (BridgeCanvasProps.wheelZoom) */
+  wheelZoom = true
+
   private allowZoom(event: Event): boolean {
-    if (event.type === 'wheel') return true
+    if (event.type === 'wheel') return this.wheelZoom
     if (event.type === 'dblclick') return false
     if (this.press?.node) return false
     if (event instanceof MouseEvent) return event.button === 0
@@ -1141,6 +1146,7 @@ export function BridgeCanvas({
   selection,
   onSelect,
   seenAt,
+  wheelZoom = true,
   className,
   ref,
 }: BridgeCanvasProps) {
@@ -1192,6 +1198,9 @@ export function BridgeCanvas({
   useEffect(() => engineRef.current?.setSelection(selection), [selection])
   useEffect(() => engineRef.current?.setTheme(theme), [theme])
   useEffect(() => engineRef.current?.setReducedMotion(reduced), [reduced])
+  useEffect(() => {
+    if (engineRef.current) engineRef.current.wheelZoom = wheelZoom
+  }, [wheelZoom])
 
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => engineRef.current?.zoomBy(factor),
