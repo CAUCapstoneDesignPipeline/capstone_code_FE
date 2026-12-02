@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api'
 import { levelKeyOf, ROOT, type GalaxyPath } from './galaxy'
-import { runGalaxyRoute, type GalaxyNavigateDeps, type GalaxyTarget } from './galaxyNavigate'
+import {
+  guestTarget,
+  runGalaxyRoute,
+  type GalaxyNavigateDeps,
+  type GalaxyTarget,
+} from './galaxyNavigate'
 
 const net = { id: 'net', name: '네트워크' }
 const transport = { id: 'transport', name: '전송 계층' }
@@ -153,5 +158,44 @@ describe('다른 결과를 고르면 그만둔다', () => {
     )
     expect(outcome).toBe('cancelled')
     expect(f.log.filter((l) => l.startsWith('path'))).toEqual([])
+  })
+})
+
+describe('손님 키워드의 "DB에서 보기" (W3-23b)', () => {
+  const db = { id: 'db', name: 'DB' }
+  const tx = {
+    id: 'tx',
+    label: '트랜잭션',
+    conceptCount: 1,
+    origin: 'extracted' as const,
+    topicId: 'db',
+    confused: false,
+    documents: [],
+    external: true,
+    homePath: [db],
+  }
+
+  it('home 주제 단계로 가서 그 키워드에 맞춘다 (검색 결과로 가기와 같은 절차)', async () => {
+    const target = guestTarget(tx)!
+    expect(target).toEqual({ path: [db], keywordId: 'tx' })
+    const f = fake()
+    expect(await run([net, transport], target, f.deps)).toBe('arrived')
+    // 공통 경로(전체)까지 한 번에 올라간 뒤 DB로 들어가 트랜잭션에 맞추고 팝업
+    expect(f.log).toEqual([
+      'path root',
+      'drawn root',
+      'zoom db',
+      'fetch db',
+      'path db',
+      'drawn db',
+      'focus tx',
+      'open tx',
+    ])
+    expect(f.path()).toEqual([db])
+  })
+
+  it('home 경로를 모르면 갈 곳이 없다 (버튼을 보이지 않는다)', () => {
+    expect(guestTarget({ ...tx, homePath: undefined })).toBeNull()
+    expect(guestTarget({ ...tx, homePath: [] })).toBeNull()
   })
 })

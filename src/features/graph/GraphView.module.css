@@ -307,6 +307,54 @@
   white-space: nowrap;
 }
 
+/* ◇ 챗봇 팝업: 패널의 ChatView가 남는 높이를 쓰도록 높이를 정한다 */
+.chatPopup {
+  width: min(380px, calc(100% - var(--space-32)));
+  height: min(600px, calc(100% - var(--space-32)));
+  overflow: hidden;
+}
+
+/* 손님 키워드 팝업 (W3-23b): 관계 하나 = 쌍 + 근거(노트 제목 · 노트 열기, 문장) */
+.relationItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px var(--space-12);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+}
+
+.relationPair {
+  margin: 0;
+  color: var(--color-ink);
+  font: var(--text-ui-label-strong);
+}
+
+.relationCount,
+.relationNote {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label);
+}
+
+.relationEvidence {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.relationSource {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.relationQuote {
+  margin: 0;
+  color: var(--color-ink);
+  font: var(--text-ui-label);
+}
+
 .recommendedTag {
   color: var(--color-recommended);
 }

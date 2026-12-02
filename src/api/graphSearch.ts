@@ -22,6 +22,11 @@ export interface GraphSearchResult {
   /** 키워드는 TopicGraph 키워드의 confused와 같다. 주제는 항상 false. 화면 표시는 #49 */
   confused: boolean
   /**
+   * 계약 반영 전 가정 (BE #170): 추천으로 들어온 지식(origin=generated)의 이해 상태. TopicGraph 키워드의 understanding과 같다.
+   * confused면 ◇("이해가 안 됨"으로 답한 지식)
+   */
+  understanding?: 'understood' | 'confused' | null
+  /**
    * 최상위 주제부터 그 노드가 속한 주제까지. 주제 결과면 자기 자신은 빼고(최상위 주제면 빈 배열),
    * 키워드면 바로 속한 주제까지. 미분류 키워드는 [{ id: 'none', name: '미분류' }]
    */

@@ -2,8 +2,14 @@
 // - 처음은 최상위 주제만. 주제로 들어가면 하위 주제(큰 원) + 그 주제에 바로 속한 키워드(작은 점). 깊이 제한 없음.
 // - 빈 곳을 누르거나 줌 아웃하면 한 단계 위로. 경로(전체 › 네트워크 › …)를 누르면 그 단계로.
 import {
+  edgeRelations,
+  isGuestKeyword,
+  keywordHomePath,
+  keywordRecommendation,
+  keywordUnderstanding,
   UNASSIGNED_TOPIC_ID,
   type TopicGraph,
+  type TopicGraphEdgeEvidence,
   type TopicGraphKeyword,
   type TopicGraphTopic,
 } from '../../api'
@@ -61,7 +67,8 @@ export function colorTopicId(path: GalaxyPath, topicId: string): string {
 }
 
 /**
- * 이 주제에 바로 속한 키워드만 (하위 주제의 키워드는 보이지 않는다, 11/18 회의).
+ * 이 단계에 그릴 키워드: 이 주제에 바로 속한 키워드 (하위 주제의 키워드는 보이지 않는다, 11/18 회의)
+ * + 다른 주제 키워드(손님, 12/01 결정 B안: home이 이 주제 하위 트리 밖이고 이 단계 키워드와 관계가 있음).
  * 최상위에는 키워드가 없다. BE가 하위 주제의 키워드까지 주더라도 여기서 거른다.
  */
 export function directKeywords(
@@ -70,7 +77,24 @@ export function directKeywords(
 ): TopicGraphKeyword[] {
   if (topicId === null) return []
   // 미분류 노트의 키워드는 topicId가 null이다
-  return keywords.filter((k) => (k.topicId ?? UNASSIGNED_TOPIC_ID) === topicId)
+  return keywords.filter((k) => isGuestKeyword(k) || (k.topicId ?? UNASSIGNED_TOPIC_ID) === topicId)
+}
+
+/** 손님 키워드의 home 주제 이름 ("DB ↗"의 DB). 미분류면 "미분류", 경로가 없으면 null */
+export function guestHomeName(k: TopicGraphKeyword): string | null {
+  const home = keywordHomePath(k).at(-1)
+  if (!home) return null
+  return home.id === UNASSIGNED_TOPIC_ID ? UNASSIGNED_NAME : home.name
+}
+
+/** 손님 키워드의 home 단계 ("DB에서 보기"로 갈 곳). 경로가 없으면 null */
+export function guestHomePath(k: TopicGraphKeyword): GalaxyPath | null {
+  const steps = keywordHomePath(k)
+  if (steps.length === 0) return null
+  return steps.map((s) => ({
+    id: s.id,
+    name: s.id === UNASSIGNED_TOPIC_ID ? UNASSIGNED_NAME : s.name,
+  }))
 }
 
 /**
@@ -98,8 +122,20 @@ export function levelTopics(graph: TopicGraph, path: GalaxyPath): TopicGraphTopi
 
 const byId = <T extends { id: string }>(a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-/** 추천으로 들어온 지식인지 (◆ 모양 + recommended 색) */
-export const isRecommendedKeyword = (k: TopicGraphKeyword) => k.origin === 'generated'
+/**
+ * "이해가 안 됨"으로 답한 지식인지 (◇ 빨간 테두리, 12/01 결정 4 · W3-23c). 계약 반영 전 가정 (BE #170).
+ * 나중에 "이해함"으로 답하면 understood(◆)가 되고, "알고 있던 내용"·근거 소실이면 BE가 노드를 뺀다
+ */
+export const isConfusedKnowledge = (k: TopicGraphKeyword) => keywordUnderstanding(k) === 'confused'
+
+/** 추천으로 들어온 지식인지 (◆ 모양 + recommended 색). 아직 이해하지 못한 지식(◇)은 뺀다 */
+export const isRecommendedKeyword = (k: TopicGraphKeyword) =>
+  k.origin === 'generated' && !isConfusedKnowledge(k)
+
+/** ◇를 눌렀을 때 챗봇을 열 추천. ◇가 아니거나 BE가 추천을 주지 않았으면 null (그때는 문서 팝업) */
+export function knowledgeChatRecommendation(k: TopicGraphKeyword) {
+  return isConfusedKnowledge(k) ? keywordRecommendation(k) : null
+}
 
 /** 주제 노드 지름: 키워드 수에 따라 (W3-22d: 키워드 3 → 112, 4 → 184 정도) */
 const TOPIC_MIN = 96
@@ -126,10 +162,19 @@ export function topicSubtitle(t: TopicGraphTopic, nested: boolean): string {
   return parts.join(' · ')
 }
 
-/** 상단 막대의 요약 (W3-22d "최상위 주제 4", W3-22e "하위 주제 2 · 키워드 4") */
-export function levelSummary(path: GalaxyPath, topics: number, keywords: number): string {
+/**
+ * 상단 막대의 요약 (W3-22d "최상위 주제 4", W3-22e "하위 주제 2 · 키워드 4",
+ * W3-23a "하위 주제 2 · 키워드 4 · 다른 주제 키워드 2"). 손님이 없으면 마지막 칸은 뺀다
+ */
+export function levelSummary(
+  path: GalaxyPath,
+  topics: number,
+  keywords: number,
+  guests = 0,
+): string {
   if (path.length === 0) return `최상위 주제 ${topics}`
-  return `하위 주제 ${topics} · 키워드 ${keywords}`
+  const base = `하위 주제 ${topics} · 키워드 ${keywords}`
+  return guests > 0 ? `${base} · 다른 주제 키워드 ${guests}` : base
 }
 
 /** "이해 안 됨" 문구 (노드 아래 빨간 글자, 검색 결과, 팝업) */
@@ -138,18 +183,21 @@ export const CONFUSED_TEXT = '? 이해 안 됨'
 /**
  * 노드 라벨과 다른 색으로 그리는 한 줄 (Cytoscape 라벨은 한 색뿐이라 따로 그린다).
  * 키워드는 이름 아래, 주제는 원 아래에 순서대로 쌓는다.
+ * - home: 손님 키워드의 home 주제 "DB ↗" (home 주제 색, W3-23a)
  * - confused: 빨간 "? 이해 안 됨" (color-status-danger)
  */
-export type GalaxyMark = { kind: 'confused'; text: string }
+export type GalaxyMark =
+  { kind: 'home'; text: string; colorKey: TopicColorKey } | { kind: 'confused'; text: string }
 
 export interface GalaxyNodeData {
   id: string
   label: string
   kind: 'topic' | 'keyword'
   size: number
+  /** 노드 색. 손님 키워드는 home 최상위 주제의 색 (빈 원의 테두리) */
   colorKey: TopicColorKey
   /**
-   * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함).
+   * "이해 안 됨" 표시: 키워드는 confused, 주제·미분류는 hasConfused (하위 포함), 이해 안 된 지식(◇)은 항상 true.
    * 노드의 모양·색(◆·주제 색·추천 점)은 그대로 두고 빨간 바깥 링과 빨간 문구(marks)를 더한다 (12/01 결정, W3-23c)
    */
   confused: boolean
@@ -160,18 +208,37 @@ export interface GalaxyNodeData {
 const confusedMarks = (confused: boolean): GalaxyMark[] =>
   confused ? [{ kind: 'confused', text: CONFUSED_TEXT }] : []
 
+export interface GalaxyEdgeData {
+  id: string
+  source: string
+  target: string
+}
+
 export interface GalaxyElements {
   nodes: { data: GalaxyNodeData; classes: string }[]
-  edges: { data: { id: string; source: string; target: string } }[]
+  /** classes: 'cross'면 주제 경계를 넘는 선 (손님 키워드와의 선, 점선) */
+  edges: { data: GalaxyEdgeData; classes: string }[]
   /** 이 단계에 그린 주제 (미분류 노드 포함). 화면이 다시 계산하지 않고 쓴다 */
   topics: TopicGraphTopic[]
-  /** 이 단계에 그린 키워드 (바로 속한 것만) */
+  /** 이 단계에 그린 키워드 (바로 속한 것만, 손님 제외) */
   keywords: TopicGraphKeyword[]
+  /** 이 단계에 그린 다른 주제 키워드 (손님) */
+  guests: TopicGraphKeyword[]
+}
+
+/** 손님 키워드 색: home 최상위 주제의 색. 미분류는 topic-none, 경로를 모르면 topic-other */
+function homeColor(k: TopicGraphKeyword, colorKeys: ReadonlyMap<string, TopicColorKey>) {
+  const top = keywordHomePath(k)[0]
+  if (!top) return 'topic-other'
+  if (top.id === UNASSIGNED_TOPIC_ID) return 'topic-none'
+  return colorKeys.get(top.id) ?? 'topic-other'
 }
 
 /**
  * 한 단계에 그릴 Cytoscape 요소. 주제는 큰 원(키워드 수 크기), 키워드는 작은 점(개념 수 크기).
  * 추천 지식 키워드는 'recommended'(◆), 안에 추천 지식이 있는 주제는 'has-recommended'(작은 점).
+ * 다른 주제 키워드(손님)는 'guest'(빈 원 + home 주제 색 테두리, 아래 "DB ↗"), 손님과의 선은 'cross'(점선).
+ * 손님끼리의 선은 그리지 않는다(화면이 바깥으로 번지지 않게, 12/01 결정).
  * 색은 최상위 주제 기준. 양 끝이 이 단계에 없는 선은 뺀다. id 순으로 넣어 같은 데이터면 같은 그림이 나온다.
  */
 export function galaxyElements(
@@ -189,7 +256,9 @@ export function galaxyElements(
   const nested = path.length > 0
 
   const topicList = levelTopics(graph, path)
-  const keywordList = directKeywords(graph.keywords, topicId).sort(byId)
+  const shown = directKeywords(graph.keywords, topicId).sort(byId)
+  const keywordList = shown.filter((k) => !isGuestKeyword(k))
+  const guestList = shown.filter(isGuestKeyword)
   const topics = topicList.map((t) => ({
     data: {
       id: t.id,
@@ -204,34 +273,96 @@ export function galaxyElements(
       .filter(Boolean)
       .join(' '),
   }))
-  const keywords = keywordList.map((k) => ({
-    data: {
-      id: k.id,
-      label: k.label,
-      kind: 'keyword' as const,
-      size: keywordDiameter(k.conceptCount),
-      colorKey: colorOf(k.id),
-      confused: k.confused,
-      marks: confusedMarks(k.confused),
-    },
-    classes: ['keyword', isRecommendedKeyword(k) ? 'recommended' : '', k.confused ? 'confused' : '']
-      .filter(Boolean)
-      .join(' '),
-  }))
+  /**
+   * 키워드 노드 하나. 손님이면 빈 원 + home 색과 "DB ↗" 줄.
+   * 이해 안 된 지식(◇)은 빨간 테두리·빨간 이름과 "? 이해 안 됨" 줄 (빨간 바깥 링은 경로 키워드 표시라 붙이지 않는다)
+   */
+  const keywordNode = (k: TopicGraphKeyword, guest: boolean) => {
+    const knowledge = isConfusedKnowledge(k)
+    const colorKey = guest ? homeColor(k, colorKeys) : colorOf(k.id)
+    const home = guest ? guestHomeName(k) : null
+    const marks: GalaxyMark[] = home ? [{ kind: 'home', text: `${home} ↗`, colorKey }] : []
+    return {
+      data: {
+        id: k.id,
+        label: k.label,
+        kind: 'keyword' as const,
+        size: keywordDiameter(k.conceptCount),
+        colorKey,
+        confused: k.confused || knowledge,
+        marks: [...marks, ...confusedMarks(k.confused || knowledge)],
+      },
+      classes: [
+        'keyword',
+        isRecommendedKeyword(k) ? 'recommended' : '',
+        knowledge ? 'knowledge-confused' : '',
+        guest ? 'guest' : '',
+        k.confused && !knowledge ? 'confused' : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    }
+  }
+  const keywords = keywordList.map((k) => keywordNode(k, false))
+  const guests = guestList.map((k) => keywordNode(k, true))
 
-  const ids = new Set([...topics, ...keywords].map((n) => n.data.id))
+  const ids = new Set([...topics, ...keywords, ...guests].map((n) => n.data.id))
+  const guestIds = new Set(guests.map((n) => n.data.id))
   const seen = new Set<string>()
   const edges: GalaxyElements['edges'] = []
   for (const e of graph.edges) {
     if (!ids.has(e.sourceId) || !ids.has(e.targetId) || e.sourceId === e.targetId) continue
+    const crossEnds = Number(guestIds.has(e.sourceId)) + Number(guestIds.has(e.targetId))
+    // 손님끼리의 선은 BE가 주더라도 그리지 않는다
+    if (crossEnds === 2) continue
     const [a, b] = e.sourceId < e.targetId ? [e.sourceId, e.targetId] : [e.targetId, e.sourceId]
     const id = `${a}|${b}`
     if (seen.has(id)) continue
     seen.add(id)
-    edges.push({ data: { id, source: a, target: b } })
+    edges.push({ data: { id, source: a, target: b }, classes: crossEnds === 1 ? 'cross' : '' })
   }
   edges.sort((x, y) => (x.data.id < y.data.id ? -1 : 1))
-  return { nodes: [...topics, ...keywords], edges, topics: topicList, keywords: keywordList }
+  return {
+    nodes: [...topics, ...keywords, ...guests],
+    edges,
+    topics: topicList,
+    keywords: keywordList,
+    guests: guestList,
+  }
+}
+
+/** 손님 키워드 팝업의 관계 하나 (W3-23b): 이 단계 노드 — 손님, 관계 수, 근거 문장 */
+export interface GuestRelation {
+  /** 이 단계 쪽 노드 (키워드 또는 하위 주제) */
+  otherId: string
+  otherLabel: string
+  relationCount: number
+  evidence: TopicGraphEdgeEvidence[]
+}
+
+/**
+ * 손님 키워드를 눌렀을 때 보일 관계 (W3-23b "이 주제와의 관계 (선 N개)"). 그려진 선만, 이 단계 쪽 이름 순.
+ * 같은 쌍의 선이 여러 번 오면 처음 것만 (galaxyElements와 같다)
+ */
+export function guestRelations(
+  graph: TopicGraph,
+  elements: GalaxyElements,
+  guestId: string,
+): GuestRelation[] {
+  const labels = new Map<string, string>()
+  for (const t of elements.topics) labels.set(t.id, t.name)
+  for (const k of elements.keywords) labels.set(k.id, k.label)
+  const seen = new Set<string>()
+  const out: GuestRelation[] = []
+  for (const e of graph.edges) {
+    const other = e.sourceId === guestId ? e.targetId : e.targetId === guestId ? e.sourceId : null
+    if (other === null || seen.has(other)) continue
+    const otherLabel = labels.get(other)
+    if (otherLabel === undefined) continue
+    seen.add(other)
+    out.push({ otherId: other, otherLabel, ...edgeRelations(e) })
+  }
+  return out.sort((a, b) => a.otherLabel.localeCompare(b.otherLabel, 'ko'))
 }
 
 /** 키워드를 눌렀을 때 보일 정보 (W3-20d 팝업). 이 단계에 없으면 null */
@@ -393,11 +524,20 @@ export function searchResultMeta(r: {
   kind: 'topic' | 'keyword'
   origin: 'extracted' | 'generated'
   confused?: boolean
+  /** 계약 반영 전 가정 (BE #170). generated이고 confused면 ◇ */
+  understanding?: 'understood' | 'confused' | null
   path: readonly GalaxyStep[]
 }): { kind: string; confused: string | null; path: string } {
-  const kind = r.kind === 'topic' ? '주제' : r.origin === 'generated' ? '키워드 ◆' : '키워드'
+  const knowledge = r.kind === 'keyword' && r.origin === 'generated'
+  const unclear = knowledge && r.understanding === 'confused'
+  const kind =
+    r.kind === 'topic' ? '주제' : unclear ? '키워드 ◇' : knowledge ? '키워드 ◆' : '키워드'
   const names = r.path.map((s) => (s.id === UNASSIGNED_TOPIC_ID ? UNASSIGNED_NAME : s.name))
-  return { kind, confused: r.confused ? CONFUSED_TEXT : null, path: ['전체', ...names].join(' › ') }
+  return {
+    kind,
+    confused: r.confused || unclear ? CONFUSED_TEXT : null,
+    path: ['전체', ...names].join(' › '),
+  }
 }
 
 /** 검색창에서 누른 키로 할 일 */
