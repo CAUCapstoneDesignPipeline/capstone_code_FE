@@ -9,7 +9,7 @@ import { isApiError, type RecommendationEvidence } from '../../api'
 import type { Bridge, BridgeGraph } from '../../api/bridges'
 import { Button } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
-import { useBridgeGraph, useCapabilities, useTopics } from '../../data/queries'
+import { useBridgeGraph, useCapabilities, useFeatures, useTopics } from '../../data/queries'
 import type { TopicColorKey } from '../../lib/topicColors'
 import { useAuth } from '../auth/authContext'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
@@ -55,6 +55,8 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
   const { user } = useAuth()
   const capabilities = useCapabilities()
   const graphOn = capabilities?.graphEnabled === true
+  // 받지 못했으면 2D 배경 (꺼진 것으로 본다)
+  const starfield = useFeatures().data?.graphV2StarfieldEnabled === true
   const bridges = useBridgeGraph(graphOn)
   const topics = useTopics()
   const loadedKeys = useTopicColorKeys(topics.data?.topics)
@@ -83,7 +85,15 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
         : ready
           ? { kind: 'ready', graph: bridges.data, colorKeys }
           : { kind: 'loading' }
-  return <BridgeScreen state={state} seenAt={seenAt} onOpenEvidence={onOpenEvidence} />
+  return (
+    <BridgeScreen
+      state={state}
+      seenAt={seenAt}
+      onOpenEvidence={onOpenEvidence}
+      starfield={starfield}
+      seed={user.id}
+    />
+  )
 }
 
 export type BridgeScreenState =
@@ -100,6 +110,10 @@ interface BridgeScreenProps {
   initialSelection?: BridgeSelection
   /** "이해 안 됨만 보기"의 처음 값 */
   initialConfusedOnly?: boolean
+  /** 다크 모드의 배경을 3D 별 무리로 그린다 (기능 플래그 graph_v2_starfield) */
+  starfield?: boolean
+  /** 별 배치의 씨앗 (사용자 id) */
+  seed?: string
 }
 
 /** 상태별 화면. 데이터를 받는 일은 BridgeView가 한다 */
@@ -162,6 +176,8 @@ function BridgeContent({
   onOpenEvidence,
   initialSelection = null,
   initialConfusedOnly = false,
+  starfield = false,
+  seed,
 }: BridgeScreenProps & { graph: BridgeGraph; colorKeys: ReadonlyMap<string, TopicColorKey> }) {
   const [selection, setSelection] = useState<BridgeSelection>(initialSelection)
   const [confusedOnly, setConfusedOnly] = useState(initialConfusedOnly)
@@ -209,6 +225,8 @@ function BridgeContent({
               selection={shown}
               onSelect={setSelection}
               seenAt={seenAt}
+              starfield={starfield}
+              seed={seed}
               className={styles.canvas}
             />
           </div>

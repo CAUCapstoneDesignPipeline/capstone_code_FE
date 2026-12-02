@@ -6,7 +6,10 @@ import { DeveloperFeaturesView } from './DeveloperFeatureSettings'
 import {
   featureConfirmText,
   featureSwitchReducer,
+  featureSwitchesReducer,
   initialFeatureSwitch,
+  initialFeatureSwitches,
+  objectParticle,
   type FeatureSwitchState,
 } from './developerFeatures'
 
@@ -17,13 +20,16 @@ const off: DeveloperFeature = {
   updatedAt: '2026-11-30T05:12:00Z',
 }
 
+const starfieldOff: DeveloperFeature = { ...off, key: 'graph_v2_starfield', updatedBy: null }
+
+/** graph_v2 줄의 상태와 값을 정해 카드를 그린다. 별 무리 줄은 꺼진 채 처음 상태다 */
 function view(state: FeatureSwitchState, feature: DeveloperFeature | undefined = off) {
   return renderToStaticMarkup(
     <DeveloperFeaturesView
-      feature={feature}
+      features={feature ? [feature, starfieldOff] : [starfieldOff]}
       loading={false}
       loadError={null}
-      state={state}
+      states={{ ...initialFeatureSwitches, graph_v2: state }}
       onRequest={() => {}}
       onConfirm={() => {}}
       onCancel={() => {}}
@@ -88,16 +94,48 @@ describe('기능 설정 카드', () => {
   })
 
   it('켜고 끌 때의 확인 문구', () => {
-    expect(featureConfirmText('전체 그래프 v2', true)).toBe(
+    expect(featureConfirmText('graph_v2', true)).toBe(
       '모든 사용자에게 전체 그래프 v2가 보입니다. 켤까요?',
     )
-    expect(featureConfirmText('전체 그래프 v2', false)).toContain('끌까요?')
+    expect(featureConfirmText('graph_v2', false)).toContain('끌까요?')
+    expect(featureConfirmText('graph_v2_starfield', true)).toContain('3D 별 무리')
+    expect(featureConfirmText('graph_v2_starfield', false)).toContain('2D 배경으로 돌아갑니다')
+  })
+
+  it('별 무리 배경은 v2와 따로 스위치가 있고 따로 저장 중이 된다', () => {
+    const html = view(initialFeatureSwitch)
+    expect(html.match(/role="switch"/g)).toHaveLength(2)
+    expect(html).toContain('전체 그래프 v2 별 무리 배경')
+    let s = featureSwitchesReducer(initialFeatureSwitches, {
+      key: 'graph_v2_starfield',
+      action: { type: 'request', enabled: true },
+    })
+    s = featureSwitchesReducer(s, { key: 'graph_v2_starfield', action: { type: 'confirm' } })
+    expect(s.graph_v2_starfield.saving).toBe(true)
+    expect(s.graph_v2).toBe(initialFeatureSwitches.graph_v2)
+    s = featureSwitchesReducer(s, {
+      key: 'graph_v2_starfield',
+      action: { type: 'failed', message: '끊김' },
+    })
+    const failed = renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff]}
+        loading={false}
+        loadError={null}
+        states={s}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    expect(failed).toContain('전체 그래프 v2 별 무리 배경을 바꾸지 못했습니다. 끊김')
+    expect(objectParticle('전체 그래프 v2')).toBe('를')
   })
 
   it('불러오는 중·불러오지 못함·권한 없음', () => {
     const props = {
-      feature: undefined,
-      state: initialFeatureSwitch,
+      features: undefined,
+      states: initialFeatureSwitches,
       onRequest: () => {},
       onConfirm: () => {},
       onCancel: () => {},

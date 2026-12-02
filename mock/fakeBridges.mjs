@@ -47,7 +47,8 @@ export const GRAPH_V2_VARIANTS = /** @type {const} */ ([
 /** @typedef {(typeof GRAPH_V2_VARIANTS)[number]} GraphV2Variant */
 
 const UNASSIGNED = { id: 'none', name: '미분류' }
-const FEATURE_KEY = 'graph_v2'
+/** 기능 플래그. graph_v2_starfield는 v2의 다크 모드 3D 별 무리 배경이다 (graph_v2와 따로 켜고 끈다) */
+const FEATURE_KEYS = ['graph_v2', 'graph_v2_starfield']
 
 /** @param {GraphV2Variant} variant @returns {DemoSet} */
 export function demoSet(variant) {
@@ -129,10 +130,11 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
   for (const t of set.topics) fill(t.name, t.noteCount)
   if (set.unassignedNoteCount) fill(null, set.unassignedNoteCount)
 
-  let enabled = false
-  /** @type {{ id: string, email: string | null } | null} */
-  let updatedBy = null
-  let updatedAt = now()
+  /** @type {Map<string, { enabled: boolean, updatedBy: { id: string, email: string | null } | null, updatedAt: string }>} */
+  const flags = new Map(
+    FEATURE_KEYS.map((key) => [key, { enabled: false, updatedBy: null, updatedAt: now() }]),
+  )
+  const on = (/** @type {string} */ key) => flags.get(key)?.enabled === true
 
   /** 노트가 지금 속한 최상위 주제 @param {Map<string, StoreTopic>} byId @param {string | null} topicId */
   const rootOf = (byId, topicId) => {
@@ -217,30 +219,34 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
     }
   }
 
-  const feature = () => ({ key: FEATURE_KEY, enabled, updatedBy, updatedAt })
+  const feature = (/** @type {string} */ key) => ({ key, ...flags.get(key) })
 
   return {
     /** GET /features */
-    features: () => ({ graphV2Enabled: enabled }),
-    /** GET /graph/bridges. 플래그가 꺼져 있으면 null (404) */
-    bridges: () => (enabled ? graph() : null),
-    /** GET /developer/features */
-    developerFeatures: () => ({ features: [feature()] }),
+    features: () => ({
+      graphV2Enabled: on('graph_v2'),
+      graphV2StarfieldEnabled: on('graph_v2_starfield'),
+    }),
+    /** GET /graph/bridges. 플래그 graph_v2가 꺼져 있으면 null (404) */
+    bridges: () => (on('graph_v2') ? graph() : null),
+    /** GET /developer/features (key 순) */
+    developerFeatures: () => ({ features: FEATURE_KEYS.map(feature) }),
     /**
      * PUT /developer/features/{key}. 없는 key면 null (404), 본문이 틀리면 'invalid' (400)
      * @param {string} key @param {unknown} body @param {{ id: string, email: string | null }} user
      */
     setDeveloperFeature(key, body, user) {
-      if (key !== FEATURE_KEY) return null
+      const flag = flags.get(key)
+      if (!flag) return null
       const value =
         typeof body === 'object' && body !== null && !Array.isArray(body)
           ? /** @type {Record<string, unknown>} */ (body).enabled
           : undefined
       if (typeof value !== 'boolean') return 'invalid'
-      enabled = value
-      updatedBy = { id: user.id, email: user.email }
-      updatedAt = now()
-      return feature()
+      flag.enabled = value
+      flag.updatedBy = { id: user.id, email: user.email }
+      flag.updatedAt = now()
+      return feature(key)
     },
   }
 }

@@ -8,7 +8,16 @@ import {
 } from 'd3-force'
 import { select, type Selection } from 'd3-selection'
 import { zoom, zoomIdentity, type D3ZoomEvent, type ZoomBehavior } from 'd3-zoom'
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from 'react'
 import { useTheme, type Theme } from '../../lib/theme'
 import { BridgeBackdrop, type BridgeBackdropHandle } from './BridgeBackdrop'
 import styles from './BridgeCanvas.module.css'
@@ -34,6 +43,7 @@ import {
   type Point,
 } from './bridgeGeometry'
 import { useReducedMotion } from './bridgeMotion'
+import type { BridgeStarfieldHandle } from './BridgeStarfield'
 import type { BridgeLink, BridgeModel, BridgeNode, BridgeSelection } from './bridges'
 import {
   blendStops,
@@ -44,6 +54,10 @@ import {
   strokeRgb,
   type BridgePalette,
 } from './bridgeSprites'
+import { starfieldSupported } from './starfieldSupport'
+
+// three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
+const BridgeStarfield = lazy(() => import('./BridgeStarfield'))
 
 export interface BridgeCanvasHandle {
   /** 화면 가운데를 기준으로 확대(>1)·축소(<1) */
@@ -66,6 +80,13 @@ export interface BridgeCanvasProps {
   seenAt: string | null
   /** false면 휠로 확대하지 않고 페이지 스크롤에 넘긴다 (랜딩처럼 페이지 안에 놓인 작은 그래프). 기본 true */
   wheelZoom?: boolean
+  /**
+   * 다크 모드의 배경을 3D 별 무리로 그린다 (기능 플래그 graph_v2_starfield). 라이트 모드, 움직임 줄이기,
+   * WebGL2가 없거나 실패한 경우에는 2D 배경을 그린다. 기본 false
+   */
+  starfield?: boolean
+  /** 별 배치의 씨앗 (사용자 id). 같은 씨앗이면 열 때마다 같은 하늘이다 */
+  seed?: string
   className?: string
   ref?: Ref<BridgeCanvasHandle>
 }
@@ -106,6 +127,13 @@ interface View {
 interface EngineHooks {
   select: (selection: BridgeSelection) => void
   view: (x: number, y: number, k: number) => void
+  /** 한 프레임을 그렸다. 별 무리 배경이 주제 원의 자리와 밝기를 따라간다 */
+  scene: (
+    nodes: readonly EngineNode[],
+    links: readonly EngineLink[],
+    view: View,
+    quiet: number,
+  ) => void
 }
 
 interface Body extends SimulationNodeDatum {
@@ -373,6 +401,11 @@ class BridgeEngine {
 
   setSelection(selection: BridgeSelection) {
     this.selection = selection
+    this.wake()
+  }
+
+  /** 배경이 새로 붙었다. 지금 상태를 한 번 더 그려 넘긴다 */
+  refresh() {
     this.wake()
   }
 
@@ -912,6 +945,7 @@ class BridgeEngine {
       motion: this.motion,
       isolatedText: ISOLATED_TEXT,
     })
+    this.hooks.scene(this.nodes, this.links, this.view, this.quiet)
   }
 
   // ── 입력 ────────────────────────────────────────────────────────
@@ -1147,6 +1181,8 @@ export function BridgeCanvas({
   onSelect,
   seenAt,
   wheelZoom = true,
+  starfield = false,
+  seed = 'capstone',
   className,
   ref,
 }: BridgeCanvasProps) {
@@ -1156,6 +1192,11 @@ export function BridgeCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const tipRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<BridgeBackdropHandle>(null)
+  const starRef = useRef<BridgeStarfieldHandle>(null)
+  // 별 무리: loading(불러오는 중, 2D 배경이 보인다) → ready(첫 프레임, 2D 위로 나타나는 중) → settled(2D 배경을 내린다)
+  const [star, setStar] = useState<'loading' | 'ready' | 'settled' | 'failed'>('loading')
+  const stars =
+    starfield && theme === 'dark' && !reduced && star !== 'failed' && starfieldSupported()
   const engineRef = useRef<BridgeEngine | null>(null)
   const onSelectRef = useRef(onSelect)
   // 들어올 때의 반짝임은 화면에 들어온 순간의 seenAt으로 정한다. 보는 중에 바뀌어도 다시 반짝이지 않는다
@@ -1179,7 +1220,11 @@ export function BridgeCanvas({
       tip,
       {
         select: (next) => onSelectRef.current(next),
-        view: (x, y, k) => backdropRef.current?.setView(x, y, k),
+        view: (x, y, k) => {
+          backdropRef.current?.setView(x, y, k)
+          starRef.current?.setView(x, y, k)
+        },
+        scene: (nodes, links, view, quiet) => starRef.current?.setScene(nodes, links, view, quiet),
       },
       seenAtRef.current,
       now.theme,
@@ -1202,6 +1247,23 @@ export function BridgeCanvas({
     if (engineRef.current) engineRef.current.wheelZoom = wheelZoom
   }, [wheelZoom])
 
+  // 별 무리가 나타나는 동안(700ms) 2D 배경을 밑에 두었다가 내린다. 별 무리를 끄면 바로 2D 배경이 돌아온다
+  useEffect(() => {
+    if (star !== 'ready') return
+    const timer = setTimeout(() => setStar((s) => (s === 'ready' ? 'settled' : s)), 800)
+    return () => clearTimeout(timer)
+  }, [star])
+  const [lastStars, setLastStars] = useState(stars)
+  if (lastStars !== stars) {
+    setLastStars(stars)
+    if (!stars && star !== 'failed') setStar('loading')
+  }
+  const onStarReady = useCallback(() => {
+    setStar((s) => (s === 'loading' ? 'ready' : s))
+    engineRef.current?.refresh()
+  }, [])
+  const onStarFail = useCallback(() => setStar('failed'), [])
+
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => engineRef.current?.zoomBy(factor),
     resetView: () => engineRef.current?.resetView(),
@@ -1209,7 +1271,20 @@ export function BridgeCanvas({
 
   return (
     <div ref={rootRef} className={className ? `${styles.root} ${className}` : styles.root}>
-      <BridgeBackdrop ref={backdropRef} theme={theme} still={reduced} />
+      {(!stars || star !== 'settled') && (
+        <BridgeBackdrop ref={backdropRef} theme={theme} still={reduced} />
+      )}
+      {stars && (
+        <Suspense fallback={null}>
+          <BridgeStarfield
+            ref={starRef}
+            model={model}
+            seed={seed}
+            onReady={onStarReady}
+            onFail={onStarFail}
+          />
+        </Suspense>
+      )}
       <canvas ref={canvasRef} className={styles.graph} aria-hidden="true" />
       <div ref={tipRef} className={styles.tooltip} data-open="false" aria-hidden="true">
         <span className={styles.tooltipTitle} />
