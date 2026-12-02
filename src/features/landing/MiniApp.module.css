@@ -1,0 +1,338 @@
+/*
+ * 축소 앱 화면. 설계 크기 960×600 안의 고정 좌표로 그려 장면 연출이 항상 같은 자리에서 일어난다.
+ * 장면별 진행률은 --progress 하나에서 나눠 쓴다 (작업계획 3장 "작동 방식").
+ */
+.outer {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 960 / 600;
+  overflow: hidden;
+  border: 2px solid var(--lp-ink, #1a1a1a);
+  border-radius: 14px;
+  background: var(--color-canvas);
+  box-shadow: 8px 8px 0 var(--lp-note-a, #ffe14a);
+  --mini-scale: 1;
+}
+
+.mini {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 960px;
+  height: 600px;
+  transform: scale(var(--mini-scale));
+  transform-origin: 0 0;
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+  word-break: keep-all;
+
+  /* ① 글자가 쳐진다 */
+  --p1: clamp(0, calc(var(--progress) / 0.2), 1);
+  /* ② A 문장 칠하기 → 다른 노트 보이기 → B 문장 칠하기 → 잇는 선 */
+  --p2a: clamp(0, calc((var(--progress) - 0.27) / 0.07), 1);
+  --peek: clamp(0, calc((var(--progress) - 0.31) / 0.06), 1);
+  --p2b: clamp(0, calc((var(--progress) - 0.37) / 0.06), 1);
+  --p2c: clamp(0, calc((var(--progress) - 0.43) / 0.06), 1);
+  /* ③ 추천 카드가 패널로 들어오고, 다른 노트와 선은 물러난다 */
+  --p3: clamp(0, calc((var(--progress) - 0.52) / 0.12), 1);
+  --leave: clamp(0, calc((var(--progress) - 0.62) / 0.08), 1);
+  /* ④ 카드를 노트로 끌어다 놓고 본문에 넣는다 */
+  --move: clamp(0, calc((var(--progress) - 0.77) / 0.11), 1);
+  --insert: clamp(0, calc((var(--progress) - 0.88) / 0.07), 1);
+}
+
+.mini p {
+  margin: 0;
+}
+
+.mono {
+  font: var(--text-code-inline);
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+
+/* 노트 목록 */
+.sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200px;
+  padding: 18px 14px;
+  border-right: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-card);
+}
+
+.brand {
+  margin-bottom: 18px !important;
+  font: var(--text-ui-label-strong);
+  letter-spacing: 0.04em;
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic,
+.note {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  font: var(--text-ui-label);
+}
+
+.note {
+  padding-left: 22px;
+  color: var(--color-ink-muted);
+}
+
+.note[data-selected] {
+  background: var(--color-surface-selected);
+  color: var(--color-ink);
+}
+
+.count {
+  color: var(--color-ink-muted);
+  font-size: 11px;
+}
+
+/* 편집기 */
+.editor {
+  position: absolute;
+  inset: 0 260px 0 200px;
+  padding: 22px 40px;
+}
+
+.crumb {
+  font: var(--text-ui-caption);
+  color: var(--color-ink-muted);
+}
+
+.title {
+  margin: 34px 0 22px !important;
+  font: var(--text-content-note-title);
+  font-size: 28px;
+}
+
+.line {
+  font: var(--text-content-body);
+}
+
+.typed {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
+  overflow: hidden;
+  padding-right: 3px;
+  vertical-align: top;
+}
+
+/* 아직 쳐지지 않은 부분을 가리는 면. 오른쪽으로 비키며 글자를 드러내고, 왼쪽 테두리가 입력 커서다 */
+.cover {
+  position: absolute;
+  inset: 0 -4px 0 0;
+  border-left: 2px solid var(--color-ink);
+  background: var(--color-canvas);
+  transform: translateX(calc(var(--p1) * 100%));
+  opacity: calc((1 - var(--p1)) * 40);
+}
+
+/* 형광펜 띠 (Marker와 같은 색 규칙) */
+.band {
+  position: absolute;
+  z-index: -1;
+  left: -2px;
+  right: -2px;
+  top: 52%;
+  bottom: 1px;
+  border-radius: 2px;
+  transform-origin: left center;
+}
+
+.band[data-color='a'] {
+  background: var(--lp-note-a, #ffe14a);
+  transform: scaleX(var(--p2a));
+}
+
+.band[data-color='b'] {
+  background: var(--lp-note-b, #7cf0c5);
+  transform: scaleX(var(--p2b));
+}
+
+.static {
+  padding: 0 1px;
+  background: linear-gradient(transparent 52%, var(--lp-note-a, #ffe14a) 52%);
+}
+
+.static[data-color='b'] {
+  background: linear-gradient(transparent 52%, var(--lp-note-b, #7cf0c5) 52%);
+}
+
+/* ④ 넣은 지식 블록 (앱의 W3-22c 모양) */
+.inserted {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 420px;
+  margin-top: 22px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--color-recommended);
+  border-radius: 6px;
+  background: var(--color-surface-muted);
+  opacity: var(--insert);
+  transform: translateY(calc((1 - var(--insert)) * 8px));
+}
+
+.insertedLabel {
+  color: var(--color-recommended);
+  font: var(--text-ui-label-strong);
+  font-size: 11px;
+}
+
+.insertedBody {
+  font: var(--text-ui-body-sm);
+}
+
+/* 추천 패널 */
+.panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 260px;
+  padding: 18px 16px;
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-card);
+}
+
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  font: var(--text-ui-label-strong);
+}
+
+.panelEmpty {
+  position: absolute;
+  top: 54px;
+  left: 16px;
+  right: 16px;
+  height: 286px;
+  border: 1px dashed var(--color-border-ghost);
+  border-radius: var(--radius-card);
+  opacity: var(--move);
+}
+
+/* ② 다른 노트 */
+.peek {
+  position: absolute;
+  top: 318px;
+  left: 20px;
+  width: 330px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-float);
+  opacity: calc(var(--peek) * (1 - var(--leave)));
+  transform: translateY(calc((1 - var(--peek)) * 14px));
+}
+
+.peekLabel {
+  margin-bottom: 8px !important;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.peekLine {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
+  font: var(--text-content-body);
+}
+
+/* A 문장 아래에서 다른 노트까지 내려오는 선 */
+.link {
+  position: absolute;
+  top: 180px;
+  left: 300px;
+  width: 2px;
+  height: 138px;
+  background: var(--color-ink);
+  transform: scaleY(var(--p2c));
+  transform-origin: top center;
+  opacity: calc(1 - var(--leave));
+}
+
+.link::before,
+.link::after {
+  content: '';
+  position: absolute;
+  left: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-ink);
+}
+
+.link::before {
+  top: -4px;
+}
+
+.link::after {
+  bottom: -4px;
+}
+
+/* ③·④ 추천 카드 */
+.card {
+  position: absolute;
+  top: 54px;
+  left: 716px;
+  width: 228px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
+  font-size: 12.5px;
+  line-height: 1.55;
+  opacity: calc(var(--p3) * (1 - var(--insert)));
+  transform: translate(
+      calc((1 - var(--p3)) * 48px + var(--move) * -470px),
+      calc(var(--move) * 110px)
+    )
+    rotate(calc(var(--move) * (1 - var(--move)) * -8deg));
+}
+
+/* 끌려가는 동안만 떠 보이는 그림자. 그림자 자체는 움직이지 않고 투명도만 바뀐다 */
+.card::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 18px 36px rgb(28 27 26 / 0.18);
+  opacity: calc(var(--move) * (1 - var(--insert)));
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: 6px;
+}
+
+.conclusion {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--lp-conclusion, #c9f26b);
+  color: #1a1a1a;
+}
+
+.conclusionLabel {
+  font-weight: 700;
+}

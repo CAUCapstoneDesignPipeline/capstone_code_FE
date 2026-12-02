@@ -1,5 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   isApiError,
   logout as logoutRequest,
@@ -7,10 +16,14 @@ import {
   refreshSession,
   type Me,
 } from '../../api'
+import { shouldShowLanding } from '../landing/landingRoute'
 import { AuthContext, type AuthContextValue } from './authContext'
 import { LOGIN_DONE_MESSAGE, loginErrorMessage, safeReturnTo } from './loginMessages'
 import { LoginScreen } from './LoginScreen'
 import { SessionExpiredDialog } from './SessionExpiredDialog'
+
+// 랜딩은 로그인하지 않은 방문자에게만 필요하다. 로그인한 사용자는 이 묶음을 받지 않는다.
+const LandingScreen = lazy(() => import('../landing/LandingScreen'))
 
 type AuthState =
   | { kind: 'loading' }
@@ -110,6 +123,20 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
   )
 
   if (state.kind === 'loading') return null
+  if (
+    state.kind === 'signedOut' &&
+    shouldShowLanding({
+      pathname: window.location.pathname,
+      error: state.error,
+      hasReturnTo: returnTo !== undefined,
+      loginRequested: route.kind === 'app' && route.login,
+    })
+  )
+    return (
+      <Suspense fallback={null}>
+        <LandingScreen />
+      </Suspense>
+    )
   if (state.kind === 'signedOut')
     return (
       <LoginScreen
@@ -134,7 +161,10 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
 }
 
 type Route =
-  { kind: 'app' } | { kind: 'callback'; returnTo: string } | { kind: 'loginError'; message: string }
+  /** login: 처음 연 주소가 /login이었다 (로그인 카드를 보인다) */
+  | { kind: 'app'; login: boolean }
+  | { kind: 'callback'; returnTo: string }
+  | { kind: 'loginError'; message: string }
 
 function readRoute(): Route {
   const { pathname, search } = window.location
@@ -143,7 +173,9 @@ function readRoute(): Route {
     return { kind: 'callback', returnTo: safeReturnTo(params.get('returnTo')) }
   }
   const error = pathname === '/login' ? params.get('error') : null
-  return error ? { kind: 'loginError', message: loginErrorMessage(error) } : { kind: 'app' }
+  return error
+    ? { kind: 'loginError', message: loginErrorMessage(error) }
+    : { kind: 'app', login: pathname === '/login' }
 }
 
 /** 로그인 팝업이면 앱 창에 알린다. 알릴 수 없으면 false (이 창에서 그대로 로그인한다) */

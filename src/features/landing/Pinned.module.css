@@ -1,0 +1,39 @@
+/*
+ * 진행률 --progress는 숫자로 등록해 두어야 애니메이션으로 채울 수 있다.
+ * 스크롤 타임라인을 쓸 수 있으면 구간 자신의 view() 타임라인이 채우고, 아니면 useScrollProgress가 style로 채운다.
+ */
+@property --progress {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+.track {
+  position: relative;
+  height: var(--pin-length);
+  --progress: 0;
+}
+
+@supports (animation-timeline: view()) and (animation-range: contain 0% contain 100%) {
+  .track {
+    animation: progress linear both;
+    animation-timeline: view();
+    animation-range: contain 0% contain 100%;
+  }
+}
+
+@keyframes progress {
+  from {
+    --progress: 0;
+  }
+  to {
+    --progress: 1;
+  }
+}
+
+.stage {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: hidden;
+}

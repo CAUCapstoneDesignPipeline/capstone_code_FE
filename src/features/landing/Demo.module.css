@@ -1,0 +1,390 @@
+/* 랜딩의 직접 해 보는 데모 두 개: 세 가지 답(끌어다 놓기)과 근거 확인 */
+.demo {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.demo p,
+.evidence p {
+  margin: 0;
+}
+
+.mono {
+  font: var(--text-code-inline);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 작은 노트 */
+.note,
+.evidenceNote {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 320px;
+  padding: 24px 28px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 14px;
+  background: var(--lp-paper);
+}
+
+.noteMeta {
+  color: var(--lp-ink-muted);
+  font-size: 13px;
+}
+
+.noteTitle {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.noteLine {
+  font-size: 16px;
+}
+
+.noteHeading {
+  margin-top: 8px !important;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+/* 노트 위로 카드를 끌고 오면 넣을 자리를 보인다 */
+.dropLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto !important;
+  color: var(--lp-ink-muted);
+  font-size: 13px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.dropLine::before {
+  content: '';
+  flex: 1;
+  height: 2px;
+  background: currentColor;
+}
+
+.demo[data-dragging] .dropLine {
+  opacity: 0.6;
+  transform: none;
+}
+
+.note[data-over] {
+  outline: 3px solid var(--lp-conclusion);
+  outline-offset: 3px;
+}
+
+.note[data-over] .dropLine {
+  color: var(--lp-ink);
+  opacity: 1;
+}
+
+.inserted {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--lp-ink);
+  border-radius: 6px;
+  background: var(--lp-sand);
+  font-size: 15px;
+  animation: settle var(--duration-reveal) var(--ease-out) both;
+}
+
+.insertedLabel {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* 추천 패널 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  padding: 20px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 14px;
+  background: var(--lp-paper);
+  box-shadow: 6px 6px 0 var(--lp-ink);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: settle var(--duration-reveal) var(--ease-out) both;
+}
+
+.demo[data-dragging] .card {
+  position: relative;
+  z-index: 2;
+  cursor: grabbing;
+}
+
+.card[data-returning] {
+  transition: transform 240ms var(--ease-out);
+}
+
+.card:focus-visible,
+.answer:focus-visible,
+.quoteButton:focus-visible,
+.chatClose:focus-visible,
+.evidenceBody:focus-visible {
+  outline: 3px solid var(--lp-ink);
+  outline-offset: 3px;
+}
+
+.row,
+.quoteButton {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.row .mono,
+.quoteButton .mono {
+  padding-top: 2px;
+}
+
+.mark {
+  padding: 0 2px;
+  background: linear-gradient(transparent 50%, var(--lp-note-a) 50%);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.mark[data-color='b'] {
+  background: linear-gradient(transparent 50%, var(--lp-note-b) 50%);
+}
+
+.source {
+  display: block;
+  color: var(--lp-ink-muted);
+  font-size: 13px;
+}
+
+.conclusion {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 10px;
+  background: var(--lp-conclusion);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.conclusionLabel {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hint {
+  color: var(--lp-ink-muted);
+  font-size: 13px;
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.answer {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 999px;
+  background: var(--lp-paper);
+  color: var(--lp-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.answer:active {
+  transform: translateY(1px);
+}
+
+.answer[aria-expanded='true'] {
+  background: var(--lp-sand);
+}
+
+/* 이해가 안 됨: 같은 패널의 챗봇 말풍선 */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 14px 14px 14px 4px;
+  background: var(--lp-sand);
+  transform-origin: bottom left;
+  animation: pop var(--duration-open) var(--ease-out) both;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(6px);
+  }
+}
+
+.chatHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.chatClose {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lp-ink);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.chatQuote {
+  padding-left: 10px;
+  border-left: 3px solid var(--lp-conclusion);
+  font-size: 14px;
+}
+
+.chatInput {
+  padding: 10px 14px;
+  border: 1px solid var(--lp-line);
+  border-radius: 999px;
+  background: var(--lp-paper);
+  color: var(--lp-ink-muted);
+  font-size: 14px;
+}
+
+.done {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 24px;
+  border: 2px dashed var(--lp-ink);
+  border-radius: 14px;
+  font-weight: 700;
+}
+
+.live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 근거 확인 데모 */
+.evidence {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+.evidenceCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 14px;
+  background: var(--lp-paper);
+}
+
+.quoteButton {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--lp-line);
+  border-radius: 10px;
+  background: var(--lp-paper);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+.quoteButton:hover,
+.quoteButton[aria-pressed='true'] {
+  border-color: var(--lp-ink);
+}
+
+.evidenceNote {
+  min-height: 0;
+  padding: 18px 20px;
+}
+
+.evidenceBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 190px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 6px;
+}
+
+@media (max-width: 760px) {
+  .demo,
+  .evidence {
+    grid-template-columns: 1fr;
+  }
+
+  .note {
+    min-height: 260px;
+  }
+}
