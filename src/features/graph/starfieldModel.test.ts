@@ -3,6 +3,7 @@ import type { TopicColorKey } from '../../lib/topicColors'
 import {
   MAX_TOPICS,
   STAR_KIND,
+  STAR_SIZES,
   TIER_BUDGET,
   buildStarfield,
   clusterWant,
@@ -118,5 +119,35 @@ describe('별 무리 모델', () => {
     expect(countBy(field, STAR_KIND.far)).toBeGreaterThan(TIER_BUDGET.high * 0.38 - 1)
     expect(countBy(field, STAR_KIND.cluster)).toBe(clusterWant(topic('a', 3, false)))
     expect(countBy(field, STAR_KIND.flow)).toBe(0)
+  })
+
+  it('작은 별이 대부분이고, 중간·큰 별이 정해진 비율로 섞인다', () => {
+    const field = buildStarfield(input, options)
+    let small = 0
+    let medium = 0
+    let large = 0
+    let far = 0
+    for (let i = 0; i < field.count; i++) {
+      if (field.ref[i * 4] !== STAR_KIND.far) continue
+      far += 1
+      const size = field.look[i * 4]
+      if (size >= STAR_SIZES.large.min) large += 1
+      else if (size >= STAR_SIZES.medium.min) medium += 1
+      else small += 1
+    }
+    expect(small / far).toBeGreaterThan(0.65)
+    expect(Math.abs(medium / far - STAR_SIZES.medium.share)).toBeLessThan(0.03)
+    expect(Math.abs(large / far - STAR_SIZES.large.share)).toBeLessThan(0.02)
+  })
+
+  it('포인터 중력을 받는 구간은 먼 별과 성단까지이고 흐름은 그 뒤에 있다', () => {
+    const field = buildStarfield(input, options)
+    for (let i = 0; i < field.count; i++) {
+      const kind = field.ref[i * 4]
+      if (i < field.farCount) expect(kind).toBe(STAR_KIND.far)
+      else if (i < field.pullCount) expect([STAR_KIND.cluster, STAR_KIND.haze]).toContain(kind)
+      else expect(kind).toBe(STAR_KIND.flow)
+    }
+    expect(field.pullCount).toBeGreaterThan(field.farCount)
   })
 })

@@ -13,6 +13,7 @@ import { TOPIC_SLOTS, type TopicColorKey } from '../../lib/topicColors'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
 import { BRIDGE_GRAPH_EXAMPLE } from './bridgeFixture'
 import { overrideReducedMotion } from './bridgeMotion'
+import { GRAVITY_DEFAULTS, gravityTuning, setGravitySpring, tuneGravity } from './starfieldGravity'
 import { buildBridgeModel, confusedOnlyModel, type BridgeSelection } from './bridges'
 
 const ZERO = { crossCount: 0, internalCount: 0, confusedCount: 0 }
@@ -193,6 +194,90 @@ const bar: CSSProperties = {
   font: 'var(--text-ui-label)',
 }
 
+/** 별 무리의 포인터 중력을 화면을 보며 고르는 조절판. 값은 바로 반영된다 */
+// oxlint-disable-next-line react/only-export-components -- 진입 파일이라 내보내는 것이 없다
+function GravityPanel() {
+  const [values, setValues] = useState({ ...gravityTuning })
+  const [pull, setPull] = useState('-')
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-pull]')
+      setPull(canvas?.dataset.pull ?? '-')
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [])
+  const set = (
+    key: 'strength' | 'radius' | 'maxOffset' | 'spring' | 'pullSpeed' | 'clusterPull',
+    value: number,
+  ) => {
+    if (key === 'spring') setGravitySpring(value)
+    setValues(key === 'spring' ? { ...gravityTuning } : tuneGravity({ [key]: value }))
+  }
+  const reset = () => {
+    setValues(tuneGravity(GRAVITY_DEFAULTS))
+  }
+  const rows: {
+    key: 'strength' | 'radius' | 'maxOffset' | 'spring' | 'pullSpeed' | 'clusterPull'
+    label: string
+    min: number
+    max: number
+    step: number
+    unit: string
+  }[] = [
+    { key: 'strength', label: '끌림 세기', min: 0, max: 240, step: 2, unit: '' },
+    { key: 'radius', label: '끌림 반경', min: 40, max: 480, step: 10, unit: 'px' },
+    { key: 'maxOffset', label: '최대 이동', min: 4, max: 120, step: 2, unit: 'px' },
+    { key: 'clusterPull', label: '주제 주변 끌림', min: 0, max: 3, step: 0.1, unit: '배' },
+    { key: 'pullSpeed', label: '끌려오는 빠르기', min: 1, max: 8, step: 0.5, unit: '' },
+    { key: 'spring', label: '복귀 빠르기', min: 0.3, max: 12, step: 0.1, unit: '' },
+  ]
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 12,
+        bottom: 12,
+        zIndex: 2,
+        display: 'grid',
+        gridTemplateColumns: 'auto 160px 56px',
+        alignItems: 'center',
+        gap: '6px 10px',
+        padding: '10px 12px',
+        borderRadius: 10,
+        background: 'color-mix(in srgb, var(--color-surface-raised) 88%, transparent)',
+        border: '1px solid var(--color-border-subtle)',
+        font: 'var(--text-ui-caption)',
+        color: 'var(--color-ink)',
+      }}
+    >
+      <strong style={{ gridColumn: '1 / -1' }}>별 무리 포인터 중력</strong>
+      {rows.map((row) => (
+        <label key={row.key} style={{ display: 'contents' }}>
+          <span>{row.label}</span>
+          <input
+            type="range"
+            min={row.min}
+            max={row.max}
+            step={row.step}
+            value={values[row.key]}
+            onChange={(e) => set(row.key, Number(e.target.value))}
+          />
+          <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+            {values[row.key]}
+            {row.unit}
+          </span>
+        </label>
+      ))}
+      <span style={{ gridColumn: '1 / 3', color: 'var(--color-ink-muted)' }}>
+        지금 가장 많이 끌린 거리 {pull}px
+      </span>
+      <button type="button" onClick={reset}>
+        기본값
+      </button>
+    </div>
+  )
+}
+
 // oxlint-disable-next-line react/only-export-components -- 진입 파일이라 내보내는 것이 없다
 function Demo() {
   const { theme } = useTheme()
@@ -322,7 +407,7 @@ function Demo() {
           </span>
         </div>
       )}
-      <div ref={stage} style={{ flex: 1, minHeight: 0 }}>
+      <div ref={stage} style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <BridgeCanvas
           key={`${variant}:${seen}:${run}`}
           ref={handle}
@@ -333,6 +418,7 @@ function Demo() {
           starfield={stars}
           seed="demo-user"
         />
+        {stars && theme === 'dark' && <GravityPanel />}
       </div>
     </div>
   )

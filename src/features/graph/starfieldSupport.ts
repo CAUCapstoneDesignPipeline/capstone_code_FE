@@ -19,3 +19,9 @@ export function initialStarTier(): 'high' | 'low' {
     typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
   return coarse || window.innerWidth < 720 ? 'low' : 'high'
 }
+
+/** 마우스처럼 화면을 가리키는 포인터가 있는지. 있으면 먼 별이 포인터 쪽으로 약하게 끌린다 */
+export function pointerGravityAvailable(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(hover: hover) and (pointer: fine)').matches
+}

@@ -13,12 +13,15 @@ uniform float uDim;
 uniform float uTwinkle;
 uniform float uDpr;
 uniform float uMaxPoint;
+uniform vec2 uViewport;
 
 attribute vec4 aRef;
 attribute vec4 aLook;
 attribute vec3 aColor;
 attribute vec3 aColor2;
 attribute vec2 aMotion;
+// 포인터 중력으로 끌려간 거리 (화면 px). 먼 별만 0이 아니다
+attribute vec2 aOffset;
 
 varying vec3 vColor;
 varying float vAlpha;
@@ -71,6 +74,7 @@ void main() {
 
   float depth = uEye.z - p.z;
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x, -p.y, p.z, 1.0);
+  gl_Position.xy += aOffset * vec2(2.0 / uViewport.x, -2.0 / uViewport.y) * gl_Position.w;
   if (depth <= 1.0 || presence <= 0.0) {
     gl_PointSize = 0.0;
     vAlpha = 0.0;
