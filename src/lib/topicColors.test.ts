@@ -38,15 +38,17 @@ describe('주제 색', () => {
     expect(assignTopicSlots([b, c, d], afterDelete)).toEqual({ b: 2, c: 3, d: 1 })
   })
 
-  it('9번째 주제부터는 기타. 칸이 비면 그때 칸을 받는다', () => {
-    const topics = Array.from({ length: 9 }, (_, i) =>
-      topic(`t${i}`, `2026-10-0${i + 1}T00:00:00Z`),
+  it('25번째 주제부터는 기타. 칸이 비면 그때 칸을 받는다', () => {
+    const topics = Array.from({ length: 25 }, (_, i) =>
+      topic(`t${i}`, `2026-10-${String(i + 1).padStart(2, '0')}T00:00:00Z`),
     )
     const slots = assignTopicSlots(topics, {})
     const keys = topicColorKeys(topics, slots)
-    expect(keys.get('t7')).toBe('topic-8')
-    expect(keys.get('t8')).toBe('topic-other')
-    expect(assignTopicSlots(topics.slice(1), slots).t8).toBe(1)
+    expect(keys.get('t8')).toBe('topic-9')
+    expect(keys.get('t16')).toBe('topic-17')
+    expect(keys.get('t23')).toBe('topic-24')
+    expect(keys.get('t24')).toBe('topic-other')
+    expect(assignTopicSlots(topics.slice(1), slots).t24).toBe(1)
   })
 
   it('저장된 값이 깨져 있으면 무시한다', () => {
