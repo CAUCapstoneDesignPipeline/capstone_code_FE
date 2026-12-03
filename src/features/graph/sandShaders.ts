@@ -238,6 +238,8 @@ void main() {
 `
 
 export const SAND_FRAGMENT = /* glsl */ `
+// 테마를 바꿀 때 겹쳐 나타나는 정도 (평소 1)
+uniform float uFade;
 uniform float uShadow;
 uniform float uHighlight;
 uniform vec3 uShadowColor;
@@ -286,8 +288,8 @@ void main() {
   float spec = pow(max(dot(facet, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0), 28.0);
   color = mix(color, uRaised, clamp(spec * uHighlight * (0.45 + vSpark), 0.0, 1.0));
 
-  float a = body * vAlpha;
-  float sa = shade * vAlpha;
+  float a = body * vAlpha * uFade;
+  float sa = shade * vAlpha * uFade;
   // 미리 곱한 색: 알갱이를 그림자 위에 얹는다
   gl_FragColor = vec4(color * a + uShadowColor * sa * (1.0 - a), a + sa * (1.0 - a));
 }
@@ -346,6 +348,7 @@ uniform vec3 uShadowColor;
 uniform vec3 uSand;
 uniform float uDim;
 uniform float uGround;
+uniform float uFade;
 uniform sampler2D uSweep;
 uniform float uSweepCover;
 uniform float uSweepOn;
@@ -399,8 +402,8 @@ void main() {
   // 밑면 가장자리는 알갱이가 흩어지며 바닥으로 사라진다
   // 들어올 때 가운데부터 넓어진다
   float body = 1.0 - smoothstep(0.86, 1.0, r / max(0.001, vReveal));
-  float a = body * 0.9 * vAlpha;
-  float ga = ground * vAlpha * (1.0 - 0.4 * dim);
+  float a = body * 0.9 * vAlpha * uFade;
+  float ga = ground * vAlpha * (1.0 - 0.4 * dim) * uFade;
   gl_FragColor = vec4(color * a + uShadowColor * ga * (1.0 - a), a + ga * (1.0 - a));
 }
 `

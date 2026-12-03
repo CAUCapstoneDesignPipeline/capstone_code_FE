@@ -5,7 +5,7 @@
 // select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다), stars(1: 다크 모드의 3D 별 무리 배경),
 // sand(1: 라이트 모드의 모래알 배경), shadow·highlight·blur·ground(모래알 외형 세기, 숫자),
 // capture(1: 픽셀 확인 도구), tier(high|mid|low: 성능 등급 고정), gpu(1: 프레임별 GPU 시간),
-// float(0: 부동소수 렌더 타깃이 없는 기기 흉내)
+// float(0: 부동소수 렌더 타깃이 없는 기기 흉내), webgl(fail: WebGL 실패 흉내)
 import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
@@ -193,6 +193,8 @@ if (params.get('motion') === 'reduce') overrideReducedMotion(true)
 const forcedTier = params.get('tier')
 if (forcedTier === 'high' || forcedTier === 'mid' || forcedTier === 'low')
   fieldDebug.tier = forcedTier
+// webgl=fail: WebGL을 만들지 못하는 기기처럼 군다 (2D 배경으로 돌아간다)
+if (params.get('webgl') === 'fail') fieldDebug.failWebgl = true
 // float=0: 부동소수 렌더 타깃이 없는 기기처럼 군다 (모래알 쓸기 자국 없이)
 if (params.get('float') === '0') fieldDebug.noFloat = true
 // gpu=1: WebGL 배경이 프레임마다 GPU에서 쓴 시간을 모은다 (window.fieldGpu)

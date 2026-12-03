@@ -117,6 +117,8 @@ void main() {
 `
 
 export const STAR_FRAGMENT = /* glsl */ `
+// 테마를 바꿀 때 겹쳐 나타나는 정도 (평소 1)
+uniform float uFade;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSoft;
@@ -128,8 +130,23 @@ void main() {
   float a = vSoft > 0.5
     ? exp(-r2 * 3.2) * (1.0 - r2)
     : exp(-r2 * 6.0) + 0.14 * exp(-r2 * 1.7) * (1.0 - r2);
-  a *= vAlpha;
+  a *= vAlpha * uFade;
   // 미리 곱한 색을 더한다: 겹친 곳이 자연스럽게 밝아진다
   gl_FragColor = vec4(vColor * a, a);
+}
+`
+
+/** 테마를 바꿀 때 별 무리의 바탕을 앞 층 위로 깔아 올리는 막 (미리 곱한 색) */
+export const VEIL_VERTEX = /* glsl */ `
+void main() {
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+export const VEIL_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uFade;
+void main() {
+  gl_FragColor = vec4(uColor * uFade, uFade);
 }
 `

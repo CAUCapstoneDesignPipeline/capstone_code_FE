@@ -26,12 +26,13 @@ import {
 import { bridgePalette, fromOklch, mix, toOklch, topicRgb, type Rgb } from './bridgeSprites'
 import {
   fieldDebug,
+  fullScreen,
   type FieldBuild,
   type FieldFrame,
   type FieldLayer,
   type FieldLayerContext,
 } from './fieldEngine'
-import { bakeFloorTile, createFloor, floorWorld, fullScreen } from './sandFloor'
+import { bakeFloorTile, createFloor, floorWorld } from './sandFloor'
 import { SAND_PALETTE, buildSandfield } from './sandModel'
 import {
   SWEEP_FRAGMENT,
@@ -246,6 +247,7 @@ export class SandLayer implements FieldLayer {
         uHighlight: { value: sandTuning.highlight },
         uShadowColor: { value: unit(shadow) },
         uRaised: { value: unit(palette.raised) },
+        uFade: { value: 1 },
       },
       ...OVER,
     })
@@ -264,6 +266,7 @@ export class SandLayer implements FieldLayer {
         uSweep: { value: this.sweep?.texture ?? null },
         uSweepCover: { value: 1 },
         uSweepOn: { value: 0 },
+        uFade: { value: 1 },
       },
       ...OVER,
       // 그래프 좌표는 y가 아래쪽이라 뒤집혀 비친다
@@ -340,6 +343,11 @@ export class SandLayer implements FieldLayer {
     this.bodyGeometry?.dispose()
     this.bodyGeometry = body
     this.bodies.geometry = body
+  }
+
+  setFade(fade: number) {
+    for (const m of [this.material, this.bodyMaterial, this.floor.material])
+      m.uniforms.uFade.value = fade
   }
 
   busy() {
