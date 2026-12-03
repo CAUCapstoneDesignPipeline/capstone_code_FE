@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { TopicColorKey } from '../../lib/topicColors'
+import { TOPIC_SLOTS, type TopicColorKey } from '../../lib/topicColors'
 import { BridgeCanvas } from '../graph/BridgeCanvas'
 import { BRIDGE_GRAPH_EXAMPLE } from '../graph/bridgeFixture'
 import { buildBridgeModel, type BridgeSelection } from '../graph/bridges'
@@ -14,7 +14,7 @@ export default function LandingGraph() {
   const model = useMemo(() => {
     const keys = new Map<string, TopicColorKey>(
       BRIDGE_GRAPH_EXAMPLE.topics
-        .slice(0, 8)
+        .slice(0, TOPIC_SLOTS)
         .map((t, i) => [t.id, `topic-${i + 1}` as TopicColorKey]),
     )
     return buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, keys)

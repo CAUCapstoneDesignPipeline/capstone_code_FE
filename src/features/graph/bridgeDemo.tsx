@@ -9,7 +9,7 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import '../../index.css'
 import type { Bridge, BridgeGraph, BridgeStatus, BridgeTopic } from '../../api/bridges'
 import { setThemePref, useTheme } from '../../lib/theme'
-import type { TopicColorKey } from '../../lib/topicColors'
+import { TOPIC_SLOTS, type TopicColorKey } from '../../lib/topicColors'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
 import { BRIDGE_GRAPH_EXAMPLE } from './bridgeFixture'
 import { overrideReducedMotion } from './bridgeMotion'
@@ -211,7 +211,7 @@ function Demo() {
   const graph = useMemo(() => VARIANTS[variant].graph(), [variant])
   const model = useMemo(() => {
     const keys = new Map<string, TopicColorKey>(
-      graph.topics.slice(0, 8).map((t, i) => [t.id, `topic-${i + 1}`]),
+      graph.topics.slice(0, TOPIC_SLOTS).map((t, i) => [t.id, `topic-${i + 1}`]),
     )
     const full = buildBridgeModel(graph, keys)
     return confusedOnly ? confusedOnlyModel(full, graph) : full
