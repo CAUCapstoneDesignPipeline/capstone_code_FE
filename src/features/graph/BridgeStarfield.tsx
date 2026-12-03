@@ -8,6 +8,7 @@ import {
   BufferGeometry,
   Color,
   CustomBlending,
+  DynamicDrawUsage,
   OneFactor,
   PerspectiveCamera,
   Points,
@@ -19,16 +20,18 @@ import {
 import styles from './BridgeCanvas.module.css'
 import type { BridgeModel } from './bridges'
 import { bridgePalette, topicRgb } from './bridgeSprites'
-import { cameraFrustum, starCamera, type StarView } from './starfieldCamera'
+import { cameraFrustum, projectStar, starCamera, type StarView } from './starfieldCamera'
+import { gravityTuning, stepGravity, type StarGravity } from './starfieldGravity'
 import {
   MAX_LINKS,
   MAX_TOPICS,
+  STAR_KIND,
   buildStarfield,
   type StarfieldInput,
   type StarTier,
 } from './starfieldModel'
 import { STAR_FRAGMENT, STAR_VERTEX } from './starfieldShaders'
-import { initialStarTier, markStarfieldBroken } from './starfieldSupport'
+import { initialStarTier, markStarfieldBroken, pointerGravityAvailable } from './starfieldSupport'
 
 /** 그래프 엔진의 노드 (BridgeCanvas의 EngineNode가 그대로 맞는다) */
 export interface StarSceneNode {
@@ -131,6 +134,20 @@ class StarEngine {
   private readonly tilt = { x: 0, y: 0 }
   private readonly tiltTarget = { x: 0, y: 0 }
   private readonly tiltOn: boolean
+  /** 마우스처럼 가리키는 포인터가 있으면 먼 별이 포인터 쪽으로 끌린다 (터치에서는 끈다) */
+  private readonly gravityOn: boolean
+  private gravity: StarGravity | null = null
+  private gravityHomes = new Float32Array(0)
+  private gravityMass = new Float32Array(0)
+  private gravityWeights = new Float32Array(0)
+  /** 포인터 중력을 받는 구간(먼 별·성단·빛 안개)의 자리·갈래·공전 */
+  private pullPositions: Float32Array = new Float32Array(0)
+  private pullRefs: Float32Array = new Float32Array(0)
+  private pullMotion: Float32Array = new Float32Array(0)
+  private offsetAttr: BufferAttribute | null = null
+  private gravityMoving = false
+  /** 캔버스 안의 포인터 자리 (CSS px). 캔버스 밖이거나 떠났으면 null */
+  private pointer: { x: number; y: number } | null = null
 
   private raf = 0
   private clock = 0
@@ -164,6 +181,7 @@ class StarEngine {
     this.input = starInput(model)
     this.tier = initialStarTier()
     this.tiltOn = this.tier === 'high'
+    this.gravityOn = pointerGravityAvailable()
 
     // WebGL2가 없으면 three.js가 여기서 던진다. 부른 쪽이 잡아 2D로 돌아간다
     this.renderer = new WebGLRenderer({
@@ -202,6 +220,7 @@ class StarEngine {
         uTwinkle: { value: 1 },
         uDpr: { value: 1 },
         uMaxPoint: { value: range ? range[1] : 64 },
+        uViewport: { value: [1, 1] },
       },
       transparent: true,
       depthTest: false,
@@ -222,11 +241,12 @@ class StarEngine {
     this.listen(document, 'visibilitychange', () => {
       if (!document.hidden) this.schedule()
     })
-    if (this.tiltOn) {
+    if (this.tiltOn || this.gravityOn) {
       this.listen(window, 'pointermove', (event) => this.onPointer(event as PointerEvent))
       this.listen(document.documentElement, 'pointerleave', () => {
         this.tiltTarget.x = 0
         this.tiltTarget.y = 0
+        this.pointer = null
         this.schedule()
       })
     }
@@ -352,6 +372,32 @@ class StarEngine {
     geometry.setAttribute('aColor', new BufferAttribute(field.color, 3))
     geometry.setAttribute('aColor2', new BufferAttribute(field.color2, 3))
     geometry.setAttribute('aMotion', new BufferAttribute(field.motion, 2))
+    // 포인터 중력: 끌리는 별(먼 별·성단)은 목록의 앞쪽에 모여 있어 그 구간만 고쳐 올린다
+    const offsets = new Float32Array(field.count * 2)
+    const offsetAttr = new BufferAttribute(offsets, 2).setUsage(DynamicDrawUsage)
+    geometry.setAttribute('aOffset', offsetAttr)
+    this.offsetAttr = offsetAttr
+    const n = field.pullCount
+    this.gravity = {
+      count: n,
+      offset: offsets.subarray(0, n * 2),
+      velocity: new Float32Array(n * 2),
+    }
+    this.gravityHomes = new Float32Array(n * 2)
+    this.gravityWeights = new Float32Array(n)
+    this.gravityMass = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      // 별마다 끌리는 정도를 조금씩 달리해 한 덩어리로 움직이지 않게 한다
+      const phase = field.look[i * 4 + 2]
+      const kind = field.ref[i * 4]
+      // 빛 안개는 끌리지 않는다 (0). 성단 별의 몫(clusterPull)은 프레임마다 곱한다
+      const pulls = kind === STAR_KIND.far || kind === STAR_KIND.cluster
+      this.gravityMass[i] = pulls ? 0.7 + 0.6 * ((phase * 3.7) % 1) : 0
+    }
+    this.pullPositions = field.position.subarray(0, n * 3)
+    this.pullRefs = field.ref.subarray(0, n * 4)
+    this.pullMotion = field.motion.subarray(0, n * 2)
+    this.gravityMoving = false
     this.geometry?.dispose()
     this.geometry = geometry
     this.points.geometry = geometry
@@ -382,17 +428,19 @@ class StarEngine {
       Math.abs(this.tiltTarget.x - this.tilt.x) > 0.002 ||
       Math.abs(this.tiltTarget.y - this.tilt.y) > 0.002
     const entering = this.enterAt === null || this.clock - this.enterAt < ENTER_SECONDS
-    const active = now < this.activeUntil || tilting || entering || !this.measured
+    const pulling = this.gravityMoving || (this.pointer !== null && this.gravity !== null)
+    const active = now < this.activeUntil || tilting || entering || pulling || !this.measured
     if (active || now - this.lastRender >= IDLE_FRAME_MS - 3) this.step(now)
     this.schedule()
   }
 
   private step(now: number) {
     if (this.width === 0 || this.height === 0 || !this.geometry) return
-    const dt = this.last ? Math.min(100, now - this.last) : 16
+    // 그래프 프레임(performance.now)과 이 루프(rAF 시각)에서 모두 부르므로 시각이 거꾸로 올 수 있다
+    const dt = this.last ? Math.max(0, Math.min(100, now - this.last)) : 16
     if (this.last && !this.measured) this.sample(now - this.last)
     if (this.destroyed) return
-    this.last = now
+    this.last = Math.max(this.last, now)
     this.clock += dt / 1000
 
     const ease = 1 - Math.exp(-dt / 220)
@@ -405,7 +453,11 @@ class StarEngine {
     this.camera.projectionMatrix.makePerspective(f.left, f.right, f.top, f.bottom, f.near, f.far)
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert()
 
+    const entered = this.enterAt !== null && this.clock - this.enterAt >= ENTER_SECONDS
+    if (entered) this.pull(camera, dt / 1000)
+
     const u = this.material.uniforms
+    u.uViewport.value = [this.width, this.height]
     u.uEye.value = [camera.eyeX, camera.eyeY, camera.eyeZ]
     u.uFocal.value = camera.focal
     u.uTime.value = this.clock
@@ -420,6 +472,62 @@ class StarEngine {
       this.ready = true
       this.onReady()
     }
+  }
+
+  /**
+   * 먼 별과 주제 성단의 별을 포인터 쪽으로 끌고, 포인터가 없으면 제자리로 돌려보낸다. 움직이는 동안만 계산하고 올린다.
+   * 성단 별의 제자리는 셰이더와 같은 계산(주제의 지금 자리 + 공전한 자리)으로 구한다
+   */
+  private pull(camera: ReturnType<typeof starCamera>, dt: number) {
+    const gravity = this.gravity
+    const attr = this.offsetAttr
+    if (!gravity || !attr || gravity.count === 0) return
+    if (!this.pointer && !this.gravityMoving) return
+    const homes = this.gravityHomes
+    const weights = this.gravityWeights
+    const pos = this.pullPositions
+    const refs = this.pullRefs
+    const motion = this.pullMotion
+    const topics = this.topics
+    const mass = this.gravityMass
+    for (let i = 0; i < gravity.count; i++) {
+      if (mass[i] === 0) {
+        // 빛 안개는 끌리지 않는다 (용수철만 받아 제자리에 머문다)
+        weights[i] = 0
+        continue
+      }
+      let x = pos[i * 3]
+      let y = pos[i * 3 + 1]
+      let z = pos[i * 3 + 2]
+      // 끌리는 몫: 성단 별은 clusterPull배, 아직 나타나지 않은 주제의 성단은 0
+      let share = 1
+      if (refs[i * 4] === STAR_KIND.cluster) {
+        share = gravityTuning.clusterPull
+        const slot = refs[i * 4 + 1] * 4
+        const a = this.clock * motion[i * 2]
+        const c = Math.cos(a)
+        const sn = Math.sin(a)
+        const oz = z / 1.6
+        x = topics[slot] + x * c - oz * sn
+        y = topics[slot + 1] + y
+        z = (pos[i * 3] * sn + oz * c) * 1.6
+        share *= topics[slot + 3]
+      }
+      const p = projectStar(camera, x, y, z)
+      homes[i * 2] = p.x
+      homes[i * 2 + 1] = p.y
+      // 가까운 별일수록 많이 끌린다
+      weights[i] = mass[i] * share * Math.max(0.45, Math.min(1.3, p.scale))
+    }
+    this.gravityMoving = stepGravity(gravity, homes, weights, this.pointer, dt)
+    // 개발용 데모와 확인을 위한 수치: 가장 많이 끌려간 거리 (px)
+    let most = 0
+    const off = gravity.offset
+    for (let i = 0; i < off.length; i += 2) most = Math.max(most, Math.hypot(off[i], off[i + 1]))
+    this.canvas.dataset.pull = most.toFixed(1)
+    attr.clearUpdateRanges()
+    attr.addUpdateRange(0, gravity.count * 2)
+    attr.needsUpdate = true
   }
 
   /** 처음 프레임들의 간격으로 성능 등급을 정한다. 느리면 별을 줄이고, 가장 낮은 등급에서도 느리면 2D로 돌아간다 */
@@ -453,10 +561,16 @@ class StarEngine {
     if (event.pointerType === 'touch') return
     const rect = this.canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
-    const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1
-    const ny = ((event.clientY - rect.top) / rect.height) * 2 - 1
-    this.tiltTarget.x = Math.max(-1, Math.min(1, nx))
-    this.tiltTarget.y = Math.max(-1, Math.min(1, ny))
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    if (this.tiltOn) {
+      this.tiltTarget.x = Math.max(-1, Math.min(1, (x / rect.width) * 2 - 1))
+      this.tiltTarget.y = Math.max(-1, Math.min(1, (y / rect.height) * 2 - 1))
+    }
+    if (this.gravityOn) {
+      const inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height
+      this.pointer = inside ? { x, y } : null
+    }
     this.schedule()
   }
 }

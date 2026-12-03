@@ -61,6 +61,13 @@ export interface StarfieldOptions {
  */
 export interface Starfield {
   count: number
+  /** 먼 별의 수. 먼 별은 목록의 맨 앞(0 … farCount - 1)에 모여 있다 */
+  farCount: number
+  /**
+   * 포인터 중력을 받는 별의 수. 먼 별 다음에 주제 성단(과 빛 안개)이 오고, 흐름은 그 뒤에 있다.
+   * 포인터 중력은 0 … pullCount - 1 구간만 움직인다 (빛 안개는 끌리지 않는다)
+   */
+  pullCount: number
   position: Float32Array
   /** (갈래, 주제 자리 a, 주제 자리 b, 선 자리) — 없으면 -1 */
   ref: Float32Array
@@ -100,6 +107,23 @@ type Random = () => number
 function gauss(random: Random): number {
   const u = Math.max(1e-9, random())
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random())
+}
+
+/** 별 크기의 갈래와 고르는 비율. 작은 별이 대부분이고, 중간·큰 별을 섞어 크기가 고르게 보이지 않게 한다 */
+export const STAR_SIZES = {
+  medium: { share: 0.2, min: 2, max: 3.2 },
+  large: { share: 0.07, min: 3.4, max: 5.4 },
+} as const
+
+/** 작은 별 크기 범위(small)를 받아 정해진 비율로 중간·큰 별을 섞어 고른다. 크기와 갈래(0 작음, 1 중간, 2 큼)를 돌려준다 */
+function pickSize(random: Random, small: readonly [number, number]): [number, 0 | 1 | 2] {
+  const roll = random()
+  const t = random()
+  if (roll < STAR_SIZES.large.share)
+    return [STAR_SIZES.large.min + t * (STAR_SIZES.large.max - STAR_SIZES.large.min), 2]
+  if (roll < STAR_SIZES.large.share + STAR_SIZES.medium.share)
+    return [STAR_SIZES.medium.min + t * (STAR_SIZES.medium.max - STAR_SIZES.medium.min), 1]
+  return [small[0] + t * (small[1] - small[0]), 0]
 }
 
 function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
@@ -201,9 +225,14 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
       const y = cy + (random() - 0.5) * viewport.height * spread
       const tint = random()
       const c = tint < 0.16 ? warm : tint > 0.9 ? mixRgb(options.ink, gold, 0.4) : options.ink
-      const big = random() < 0.05
-      const size = big ? 1.9 + random() * 1.3 : 0.7 + random() * 1.1
-      const alpha = (big ? 0.6 : 0.28) + random() * 0.42
+      const [size, grade] = pickSize(random, [0.7, 1.8])
+      // 큰 별은 밝되 덩어리처럼 보이지 않게 밝기의 폭을 좁힌다
+      const alpha =
+        grade === 2
+          ? 0.5 + random() * 0.3
+          : grade === 1
+            ? 0.45 + random() * 0.4
+            : 0.28 + random() * 0.42
       put(
         [x, y, z],
         [STAR_KIND.far, -1, -1, -1],
@@ -231,8 +260,8 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
       const dy = r * Math.sin(phi) * Math.sin(theta)
       const dz = r * Math.cos(phi) * 1.6
       const c = mixRgb(tone, options.ink, random() * 0.45)
-      const size = 0.8 + random() * 1.4 + (random() < 0.04 ? 1.4 : 0)
-      const alpha = (0.42 + random() * 0.5) * dim
+      const [size, grade] = pickSize(random, [0.8, 2.2])
+      const alpha = (grade === 2 ? 0.5 + random() * 0.3 : 0.42 + random() * 0.5) * dim
       // 가까운 별일수록 빨리 돈다 (느린 공전)
       const spin = (0.05 + random() * 0.05) * (random() < 0.5 ? -1 : 1) * (60 / (60 + r))
       put(
@@ -258,6 +287,9 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
       )
     }
   })
+
+  // 여기까지(먼 별, 성단, 빛 안개)가 포인터 중력을 받는다
+  const pullCount = i
 
   // 연결의 흐름: 그래프의 선과 같은 곡선을 따라 흐르는 띠
   links.forEach((link, slot) => {
@@ -287,5 +319,17 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
     }
   })
 
-  return { count: i, position, ref, look, color, color2, motion, topicSlots, linkSlots }
+  return {
+    count: i,
+    farCount,
+    pullCount,
+    position,
+    ref,
+    look,
+    color,
+    color2,
+    motion,
+    topicSlots,
+    linkSlots,
+  }
 }
