@@ -120,10 +120,10 @@ describe('buildSandfield', () => {
   it('성능 등급의 예산을 넘지 않고, 갈래가 그리는 순서대로 모여 있다', () => {
     for (const tier of ['high', 'mid', 'low'] as const) {
       const field = buildSandfield(input, options({ tier }))
-      expect(field.count).toBeLessThanOrEqual(SAND_BUDGET[tier] + topicCount)
+      expect(field.count).toBeLessThanOrEqual(SAND_BUDGET[tier])
       expect(field.count).toBeGreaterThan(SAND_BUDGET[tier] * 0.9)
       const kinds = Array.from({ length: field.count }, (_, i) => field.ref[i * 4])
-      expect(kinds.slice(0, field.farStart).every((k) => k === SAND_KIND.shade)).toBe(true)
+      expect(field.farStart).toBe(0)
       expect(
         kinds
           .slice(field.farStart, field.farStart + field.farCount)

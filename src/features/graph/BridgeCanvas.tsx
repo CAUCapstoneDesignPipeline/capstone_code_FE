@@ -85,6 +85,11 @@ export interface BridgeCanvasProps {
    * WebGL2가 없거나 실패한 경우에는 2D 배경을 그린다. 기본 false
    */
   starfield?: boolean
+  /**
+   * 라이트 모드의 배경을 모래알로 그린다. 기능 플래그가 생기기 전까지 개발용 데모에서만 켠다.
+   * 움직임 줄이기, WebGL2가 없거나 실패한 경우에는 2D 배경을 그린다. 기본 false
+   */
+  sand?: boolean
   /** 별 배치의 씨앗 (사용자 id). 같은 씨앗이면 열 때마다 같은 하늘이다 */
   seed?: string
   className?: string
@@ -1182,6 +1187,7 @@ export function BridgeCanvas({
   seenAt,
   wheelZoom = true,
   starfield = false,
+  sand = false,
   seed = 'capstone',
   className,
   ref,
@@ -1195,8 +1201,9 @@ export function BridgeCanvas({
   const starRef = useRef<BridgeFieldHandle>(null)
   // 별 무리: loading(불러오는 중, 2D 배경이 보인다) → ready(첫 프레임, 2D 위로 나타나는 중) → settled(2D 배경을 내린다)
   const [star, setStar] = useState<'loading' | 'ready' | 'settled' | 'failed'>('loading')
+  const fieldKind = theme === 'dark' ? 'stars' : 'sand'
   const stars =
-    starfield && theme === 'dark' && !reduced && star !== 'failed' && starfieldSupported()
+    (theme === 'dark' ? starfield : sand) && !reduced && star !== 'failed' && starfieldSupported()
   const engineRef = useRef<BridgeEngine | null>(null)
   const onSelectRef = useRef(onSelect)
   // 들어올 때의 반짝임은 화면에 들어온 순간의 seenAt으로 정한다. 보는 중에 바뀌어도 다시 반짝이지 않는다
@@ -1278,6 +1285,7 @@ export function BridgeCanvas({
         <Suspense fallback={null}>
           <BridgeField
             ref={starRef}
+            kind={fieldKind}
             model={model}
             seed={seed}
             onReady={onStarReady}

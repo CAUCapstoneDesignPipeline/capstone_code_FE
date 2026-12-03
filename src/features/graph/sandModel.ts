@@ -4,12 +4,13 @@
 //   - 주제 → 모래 둔덕: 주제마다 하나. 노트가 많을수록 높고 넓다. 다른 주제와 이어지지 않은 주제는 바람에 깎인 낮은 둔덕
 //   - 연결 → 둔덕 사이로 날리는 모래 띠: 출발 주제의 색에서 도착 주제의 색으로 섞인다. 이해 안 됨이 많으면 띠가 끊긴다
 //   - 빈 곳 → 바닥에 흩어진 알갱이. 화면 전체에 깔고 셰이더가 카메라 둘레로 돌려 써서 어디로 옮겨도 비지 않는다
-//   - 별 무리의 빛 안개 → 둔덕 아래 접지 그림자
+//   - 별 무리의 빛 안개 → 둔덕 아래 접지 그림자 (둔덕의 몸과 함께 sandShaders의 DUNE_*가 그린다)
 // 둔덕의 알갱이는 주제 번호만 갖고, 지금 자리는 셰이더가 주제별 위치 값에서 더한다 (별 무리의 성단과 같다).
-// 깊이 테스트 없이 그리므로 목록의 순서가 가리는 순서다: 그림자 → 바닥 알갱이 → 둔덕(낮은 것부터) → 띠.
+// 깊이 테스트 없이 그리므로 목록의 순서가 가리는 순서다: 바닥 알갱이 → 둔덕(낮은 것부터) → 띠.
 // 배치는 씨앗(사용자 id)과 주제 id로 만든 난수라 열 때마다 같은 모래밭이 나온다.
 import type { TopicColorKey } from '../../lib/topicColors'
 import { fromOklch, toOklch, type Rgb } from './bridgeSprites'
+import { luminance } from './sandColor'
 import {
   flowWant,
   fieldSlots,
@@ -25,7 +26,7 @@ import type { StarViewport } from './starfieldCamera'
 export const SAND_BUDGET: Record<StarTier, number> = { high: 40000, mid: 24000, low: 14000 }
 
 /** 알갱이의 갈래. 셰이더의 aRef.x와 같은 값이다 */
-export const SAND_KIND = { far: 0, dune: 1, flow: 2, shade: 3 } as const
+export const SAND_KIND = { far: 0, dune: 1, flow: 2 } as const
 
 /** 마른 모래의 안식각 34°의 기울기 */
 export const REPOSE = Math.tan((34 * Math.PI) / 180)
@@ -51,14 +52,21 @@ export const SAND_PALETTE = {
   raised: [251, 247, 240],
 } as const satisfies Record<string, Rgb>
 
-/** 둔덕 색의 밝기 하한 (OKLab L). 라벨 아래 바탕이 밝게 남아 글자와 선이 읽힌다 (완료 기준 3) */
-export const DUNE_MIN_L = 0.8
-/** 둔덕 색의 밝기 가운데 값 (OKLab L). 주제 색 밝기의 차이를 절반만 옮겨 짙은 주제와 옅은 주제가 구분되게 한다 */
-export const DUNE_L = 0.86
-/** 둔덕 색이 주제 색의 채도를 가져오는 비율. 나머지는 모래 바탕 쪽으로 옅어진다 */
-export const DUNE_CHROMA = 0.75
+/**
+ * 둔덕 색의 밝기 하한 (OKLab L). 라벨 아래 바탕이 밝게 남고, 가장 옅은 선(주제 1의 금색)과도 3:1 대비가 나게 한다 (완료 기준 3)
+ */
+export const DUNE_MIN_L = 0.865
+/**
+ * 둔덕 색의 밝기 (OKLab L). 주제 색끼리의 밝기 차이는 옮기지 않는다: 밝기 하한 위에서 밝기를 벌리면
+ * 채도를 쓸 자리가 줄어 색상으로 나뉘는 주제(1~8)끼리 더 비슷해진다
+ */
+export const DUNE_L = 0.885
+/** 둔덕 색의 상대 휘도 하한. 가장 옅은 선(주제 1~8, 휘도 0.18 안팎)과 3:1 대비가 나는 0.65에 알갱이 그늘 몫을 더했다 */
+export const DUNE_Y = 0.67
+/** 둔덕 색이 주제 색의 채도를 가져오는 비율. 이 밝기의 sRGB 안에 들지 않으면 들어갈 만큼 줄인다 */
+export const DUNE_CHROMA = 1
 /** 알갱이 색의 흔들림: 밝기 ±, 채도 ±, 색상 ±(라디안) */
-const JITTER = { L: 0.04, C: 0.02, h: (8 * Math.PI) / 180 }
+const JITTER = { L: 0.03, C: 0.02, h: (8 * Math.PI) / 180 }
 /** 둔덕 알갱이의 빽빽함 (알갱이 / px²) */
 const DUNE_DENSITY = 1 / 8
 /** 바닥 알갱이를 까는 넓이 (화면 크기의 배수). 확대 0.5배에서도 화면을 덮는다 */
@@ -87,12 +95,12 @@ export interface Dune {
 
 /**
  * 알갱이 목록. 알갱이 i의 값은 각 배열의 i번째 칸(들)에 있다.
- * position의 뜻은 갈래마다 다르다 — 바닥: 그래프 좌표 (x, y, z) / 둔덕·그림자: 주제 중심에서 떨어진 (dx, dy, 높이 z) /
+ * position의 뜻은 갈래마다 다르다 — 바닥: 그래프 좌표 (x, y, z) / 둔덕: 주제 중심에서 떨어진 (dx, dy, 높이 z) /
  * 띠: (곡선 위의 자리 t, 곡선에서 옆으로 떨어진 거리, 높이 z)
  */
 export interface Sandfield {
   count: number
-  /** 그림자 다음에 오는 바닥 알갱이 구간 [farStart, farStart + farCount) */
+  /** 바닥 알갱이 구간 [farStart, farStart + farCount). 목록의 맨 앞이다 */
   farStart: number
   farCount: number
   /** 둔덕 알갱이 구간. 높이가 낮은 것부터 놓인다 */
@@ -142,14 +150,14 @@ function smoothMin(a: number, b: number, k: number): number {
 /** 둔덕의 밑면 반지름 (px). 노트가 많을수록 넓다 */
 export function duneRadius(topic: StarTopic, most: number, compact: boolean): number {
   const share = most > 0 ? Math.sqrt(Math.max(0, topic.noteCount) / most) : 0
-  const r = 72 + 92 * share
+  const r = 54 + 64 * share
   return (topic.connected ? r : r * 0.78) * (compact ? 0.72 : 1)
 }
 
 /** 둔덕의 꼭대기 높이 (px). 노트가 많을수록 높다. 이어지지 않은 주제는 바람에 깎여 낮다 */
 export function duneHeight(topic: StarTopic, most: number, compact: boolean): number {
   const share = most > 0 ? Math.sqrt(Math.max(0, topic.noteCount) / most) : 0
-  const h = 12 + 30 * share
+  const h = 9 + 22 * share
   return (topic.connected ? h : h * 0.45) * (compact ? 0.72 : 1)
 }
 
@@ -177,16 +185,48 @@ export function pickGrain(random: Random, scale = 1): [number, 0 | 1 | 2] {
 }
 
 /**
- * 주제 색을 밝은 모래 쪽으로 옮긴 둔덕 색 (OKLCH). 색상은 주제 그대로 두고, 밝기는 DUNE_L 둘레로 모으되
- * 주제 색 사이의 밝기 차이를 절반 남긴다. 채도는 주제의 DUNE_CHROMA배
+ * 주제 색을 밝은 모래 쪽으로 옮긴 둔덕 색 (OKLCH). 색상은 주제 그대로 두고, 밝기는 DUNE_L로 올린다.
+ * 채도는 주제의 DUNE_CHROMA배이되 sRGB 안에 들 만큼만 쓴다
  */
 export function duneTone(topic: Rgb): [number, number, number] {
-  const [L, C, h] = toOklch(topic)
-  return [
-    Math.min(0.93, Math.max(DUNE_MIN_L + 0.01, DUNE_L + (L - 0.52) * 0.5)),
-    C * DUNE_CHROMA,
+  const [, C0, h] = toOklch(topic)
+  // 색상마다 같은 OKLab 밝기라도 상대 휘도가 다르다 (붉은 쪽이 어둡다). 휘도가 DUNE_Y가 되는 밝기를 찾는다
+  const at = (L: number): [number, number, number] => [
+    L,
+    Math.min(C0 * DUNE_CHROMA, gamutChroma(L, h) * 0.96),
     h,
   ]
+  let lo = DUNE_L - 0.04
+  let hi = 0.97
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2
+    if (luminance(fromOklch(...at(mid))) < DUNE_Y) lo = mid
+    else hi = mid
+  }
+  return at(Math.max(DUNE_L, hi))
+}
+
+/** 밝기 L, 색상 h에서 sRGB 안에 드는 가장 큰 채도. 밖으로 나간 색을 자르면 색상이 틀어지므로 채도를 줄여 맞춘다 */
+export function gamutChroma(L: number, h: number): number {
+  const inside = (C: number) => {
+    const A = C * Math.cos(h)
+    const B = C * Math.sin(h)
+    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
+    const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
+    const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3
+    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    const b = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
+    return [r, g, b].every((v) => v >= 0 && v <= 1)
+  }
+  let lo = 0
+  let hi = 0.4
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2
+    if (inside(mid)) lo = mid
+    else hi = mid
+  }
+  return lo
 }
 
 /** 바닥 모래의 색 (OKLCH). gold-pale을 바탕 쪽으로 밝힌 색 */
@@ -198,17 +238,17 @@ export function sandTone(): [number, number, number] {
 /** OKLCH 색을 흔들어 알갱이 하나의 sRGB 색을 만든다. 밝기는 minL 아래로 내려가지 않는다 */
 function jitterTone(random: Random, tone: [number, number, number], minL: number): Rgb {
   const L = Math.max(minL, tone[0] + (random() * 2 - 1) * JITTER.L)
-  const C = Math.max(0, tone[1] + (random() * 2 - 1) * JITTER.C)
   const h = tone[2] + (random() * 2 - 1) * JITTER.h
+  const C = Math.min(gamutChroma(L, h), Math.max(0, tone[1] + (random() * 2 - 1) * JITTER.C))
   return fromOklch(L, C, h)
 }
 
-/** 광물 알갱이의 색. 어두운 것(gold-deep, espresso)과 밝은 것(gold-pale, raised)을 반씩 */
-function mineral(random: Random): { color: Rgb; dark: boolean } {
+/** 광물 알갱이의 색. 어두운 것(gold-deep, espresso)이 dark만큼, 나머지는 밝은 것(gold-pale, raised) */
+function mineral(random: Random, dark: number): { color: Rgb; dark: boolean } {
   const roll = random()
-  if (roll < 0.25) return { color: SAND_PALETTE.goldDeep, dark: true }
-  if (roll < 0.5) return { color: SAND_PALETTE.espresso, dark: true }
-  if (roll < 0.75) return { color: SAND_PALETTE.goldPale, dark: false }
+  if (roll < dark / 2) return { color: SAND_PALETTE.goldDeep, dark: true }
+  if (roll < dark) return { color: SAND_PALETTE.espresso, dark: true }
+  if (roll < (1 + dark) / 2) return { color: SAND_PALETTE.goldPale, dark: false }
   return { color: SAND_PALETTE.raised, dark: false }
 }
 
@@ -249,12 +289,11 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
   const flowCounts = flowWants.map((n) => Math.round(n * scale))
   const duneCount = duneCounts.reduce((a, b) => a + b, 0)
   const flowCount = flowCounts.reduce((a, b) => a + b, 0)
-  const shadeCount = topics.length
   const farCount = Math.max(
     Math.round(budget * 0.3),
-    Math.min(Math.round(budget * 0.5), budget - duneCount - flowCount - shadeCount),
+    Math.min(Math.round(budget * 0.5), budget - duneCount - flowCount),
   )
-  const count = shadeCount + farCount + duneCount + flowCount
+  const count = farCount + duneCount + flowCount
 
   const position = new Float32Array(count * 3)
   const ref = new Float32Array(count * 4)
@@ -286,21 +325,6 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
     i += 1
   }
 
-  // 둔덕 아래 접지 그림자: 빛(왼쪽 위)의 반대쪽으로 조금 비킨 넓고 옅은 얼룩
-  dunes.forEach((dune) => {
-    const topic = topics[dune.slot]
-    const lift = dune.height / (dune.radius * 0.3)
-    put(
-      [dune.radius * 0.1 * lift, dune.radius * 0.14 * lift, 0],
-      [SAND_KIND.shade, dune.slot, -1, -1],
-      [dune.radius * 2.5, topic.connected ? 0.16 : 0.1, 0, 0],
-      [1, 0, 0, 0],
-      SAND_PALETTE.clay,
-      SAND_PALETTE.clay,
-      [0, 0.15, 0, 0],
-    )
-  })
-
   // 바닥 알갱이: 화면보다 넓게 고루 깐다. 약 10%는 바람에 밀린다 (5단계)
   const farStart = i
   const wrap: [number, number] = [viewport.width * WRAP_SCALE, viewport.height * WRAP_SCALE]
@@ -314,7 +338,7 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
       const y = cy + (random() - 0.5) * wrap[1]
       const z = random() * 1.2
       const [size, grade] = pickGrain(random, 0.9)
-      const special = random() < 0.12 ? mineral(random) : null
+      const special = random() < 0.12 ? mineral(random, 0.25) : null
       const c = special ? special.color : jitterTone(random, base, 0.78)
       // 어두운 광물은 고운 알갱이로만 둔다 (라벨 아래가 얼룩지지 않게)
       const s = special?.dark ? Math.min(size, GRAIN_SIZES[0].max) : size
@@ -368,8 +392,8 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
         const h = duneProfile(r, R, H)
         const dh = (duneProfile(r + 0.5, R, H) - duneProfile(r - 0.5, R, H)) / 1
         const [size, grade] = pickGrain(random)
-        const special = random() < 0.06 ? mineral(random) : null
-        const c = special ? special.color : jitterTone(random, tone, DUNE_MIN_L)
+        const special = random() < 0.06 ? mineral(random, 0.15) : null
+        const c = special ? special.color : jitterTone(random, tone, tone[0] - 0.012)
         const s = special?.dark ? Math.min(size, GRAIN_SIZES[0].max) : size
         const alpha = (grade === 0 ? 0.78 : 0.88) + random() * 0.12
         // 약 5%는 비탈을 굴러 내린다 (5단계). 꼭대기 가장자리에서 밑면까지

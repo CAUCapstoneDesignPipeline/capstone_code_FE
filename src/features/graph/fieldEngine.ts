@@ -94,6 +94,9 @@ export interface FieldLayer {
 
 export type FieldLayerFactory = (context: FieldLayerContext) => FieldLayer
 
+/** 개발용 데모의 확인 도구가 켜는 값. preserve: 그린 뒤에도 픽셀을 읽을 수 있게 남긴다 (운영 화면은 false) */
+export const fieldDebug = { preserve: false }
+
 const MAX_DPR: Record<StarTier, number> = { high: 2, mid: 2, low: 1.5 }
 const LOWER: Record<StarTier, StarTier | null> = { high: 'mid', mid: 'low', low: null }
 /** 성능을 재는 프레임 수와, 재기 전에 건너뛰는 프레임 수 (셰이더 준비 등) */
@@ -202,6 +205,7 @@ export class FieldEngine {
       depth: false,
       stencil: false,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: fieldDebug.preserve,
     })
     const gl = this.renderer.getContext()
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null

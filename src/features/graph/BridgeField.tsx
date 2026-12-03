@@ -1,9 +1,10 @@
-// 전체 그래프 v2의 WebGL 배경 (다크 모드 별 무리). FieldEngine에 층을 얹어 그린다.
+// 전체 그래프 v2의 WebGL 배경 (다크 모드 별 무리, 라이트 모드 모래알). FieldEngine에 층을 얹어 그린다.
 // BridgeCanvas가 기능 플래그를 보고 따로 불러온다 (three.js가 이 묶음에만 들어간다).
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import styles from './BridgeCanvas.module.css'
 import type { BridgeModel } from './bridges'
 import { FieldEngine, type FieldSceneLink, type FieldSceneNode } from './fieldEngine'
+import { SandLayer } from './sandLayer'
 import { StarLayer } from './starLayer'
 import type { StarView } from './starfieldCamera'
 import { MAX_LINKS, MAX_TOPICS } from './starfieldModel'
@@ -21,7 +22,11 @@ export interface BridgeFieldHandle {
   ) => void
 }
 
+/** 그릴 층: 다크 모드의 별 무리, 라이트 모드의 모래알 */
+export type FieldKind = 'stars' | 'sand'
+
 export interface BridgeFieldProps {
+  kind: FieldKind
   model: BridgeModel
   /** 배치의 씨앗 (사용자 id) */
   seed: string
@@ -33,7 +38,7 @@ export interface BridgeFieldProps {
 }
 
 /** lazy로 불러오는 WebGL 배경. 실패하면 onFail만 부르고 아무것도 그리지 않는다 */
-export default function BridgeField({ model, seed, onReady, onFail, ref }: BridgeFieldProps) {
+export default function BridgeField({ kind, model, seed, onReady, onFail, ref }: BridgeFieldProps) {
   const layerRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<FieldEngine | null>(null)
   const [ready, setReady] = useState(false)
@@ -56,7 +61,7 @@ export default function BridgeField({ model, seed, onReady, onFail, ref }: Bridg
         canvas,
         latest.current.model,
         seed,
-        (context) => new StarLayer(context),
+        (context) => (kind === 'sand' ? new SandLayer(context) : new StarLayer(context)),
         { topics: MAX_TOPICS, links: MAX_LINKS },
         () => {
           setReady(true)
@@ -76,7 +81,7 @@ export default function BridgeField({ model, seed, onReady, onFail, ref }: Bridg
       engine.destroy()
       canvas.remove()
     }
-  }, [seed])
+  }, [kind, seed])
 
   useEffect(() => engineRef.current?.setModel(model), [model])
 
