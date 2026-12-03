@@ -2,7 +2,14 @@
 // 렌더러·카메라·프레임 루프·성능 등급 측정·장면 자리(주제·선) 채우기를 맡고, 무엇을 그릴지는 층(FieldLayer)이 정한다.
 // 배경이라 입력을 받지 않는다. 확대·이동과 주제 원의 자리, 호버·선택의 밝기는 그래프 엔진이 프레임마다 넘긴다.
 // WebGL2를 만들지 못하거나, 컨텍스트를 잃거나, 가장 낮은 성능 등급에서도 느리면 onFail로 알리고 2D 배경에 자리를 넘긴다.
-import { Color, PerspectiveCamera, SRGBColorSpace, Scene, WebGLRenderer, type Object3D } from 'three'
+import {
+  Color,
+  PerspectiveCamera,
+  SRGBColorSpace,
+  Scene,
+  WebGLRenderer,
+  type Object3D,
+} from 'three'
 import type { BridgeModel } from './bridges'
 import type { Rgb } from './bridgeSprites'
 import { cameraFrustum, starCamera, type StarCamera, type StarView } from './starfieldCamera'
