@@ -1,5 +1,6 @@
 // 전체 그래프 v2의 별 무리 셰이더 (3D 별 무리 적용계획 4.4). 별 전체를 점 구름 하나로 한 번에 그린다.
 // 별의 자리 계산은 starfieldModel의 position 뜻과 starfieldCamera의 좌표(그래프 좌표, y 아래쪽, z 화면 쪽)를 따른다.
+import { LINK_STATE_GLSL } from './fieldEngine'
 import { MAX_LINKS, MAX_TOPICS } from './starfieldModel'
 
 export const STAR_VERTEX = /* glsl */ `
@@ -26,7 +27,7 @@ attribute vec2 aOffset;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSoft;
-
+${LINK_STATE_GLSL}
 void main() {
   float kind = aRef.x;
   vec3 p = position;
@@ -63,7 +64,7 @@ void main() {
     float widen = 0.55 + 0.9 * (1.0 - sin(3.14159265 * t));
     p = vec3(P + n * position.y * widen, position.z * widen);
     light = L.z;
-    presence = L.w * min(A.w, B.w);
+    presence = linkDrawn(L.w) * linkPresence(L.w) * min(A.w, B.w);
     color = mix(aColor, aColor2, t);
   }
 

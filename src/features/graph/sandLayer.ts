@@ -101,6 +101,7 @@ export class SandLayer implements FieldLayer {
         uSand: { value: sand },
         uDunes: { value: this.dunes },
         uDuneCount: { value: 0 },
+        uTilt: { value: [0, 0] },
         uShadow: { value: sandTuning.shadow },
         uHighlight: { value: sandTuning.highlight },
         uShadowColor: { value: unit(shadow) },
@@ -204,6 +205,7 @@ export class SandLayer implements FieldLayer {
     u.uDim.value = f.quiet
     u.uDpr.value = f.dpr
     u.uSpark.value = f.tier === 'low' ? 0 : 1
+    u.uTilt.value = [f.tilt.x, f.tilt.y]
     u.uShadow.value = sandTuning.shadow
     u.uHighlight.value = sandTuning.highlight
     u.uBlur.value = sandTuning.blur

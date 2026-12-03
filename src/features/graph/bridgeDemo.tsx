@@ -3,7 +3,8 @@
 //
 // 주소 매개변수 (캡처·측정용): variant, theme(light|dark), seen(none|recent|all), motion(reduce),
 // select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다), stars(1: 다크 모드의 3D 별 무리 배경),
-// sand(1: 라이트 모드의 모래알 배경), shadow·highlight(모래알 그림자·하이라이트 세기, 숫자)
+// sand(1: 라이트 모드의 모래알 배경), shadow·highlight·blur·ground(모래알 외형 세기, 숫자),
+// capture(1: 픽셀 확인 도구), tier(high|mid|low: 성능 등급 고정), gpu(1: 프레임별 GPU 시간)
 import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
@@ -187,6 +188,15 @@ function pick<T extends string>(name: string, allowed: Record<T, unknown>, fallb
 const initialTheme = params.get('theme')
 if (initialTheme === 'light' || initialTheme === 'dark') setThemePref(initialTheme)
 if (params.get('motion') === 'reduce') overrideReducedMotion(true)
+// tier=high|mid|low: WebGL 배경의 성능 등급을 고정한다 (등급별 프레임 측정)
+const forcedTier = params.get('tier')
+if (forcedTier === 'high' || forcedTier === 'mid' || forcedTier === 'low')
+  fieldDebug.tier = forcedTier
+// gpu=1: WebGL 배경이 프레임마다 GPU에서 쓴 시간을 모은다 (window.fieldGpu)
+if (params.get('gpu') === '1') {
+  fieldDebug.gpu = []
+  Object.assign(window, { fieldGpu: fieldDebug })
+}
 // capture=1: 배경 픽셀을 읽는 확인 도구를 켠다 (window.fieldLoupe, window.fieldRead)
 if (params.get('capture') === '1') {
   fieldDebug.preserve = true

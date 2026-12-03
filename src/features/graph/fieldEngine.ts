@@ -42,7 +42,7 @@ export interface FieldLayerContext {
   renderer: WebGLRenderer
   /** 셰이더가 쓰는 주제 자리 (x, y, 밝기, 나타난 정도). 엔진이 프레임마다 채운다 */
   topics: Float32Array
-  /** 셰이더가 쓰는 선 자리 (조절점 x, y, 밝기, 그려진 정도 × 나타난 정도) */
+  /** 셰이더가 쓰는 선 자리 (조절점 x, y, 밝기, 그려진 정도와 나타난 정도를 담은 값 packLinkState) */
   links: Float32Array
   /** 이 기기가 그릴 수 있는 가장 큰 점 (px) */
   maxPoint: number
@@ -75,6 +75,8 @@ export interface FieldFrame {
   height: number
   /** 캔버스 안의 포인터 자리 (CSS px). 가리키는 포인터가 없거나 캔버스 밖이면 null */
   pointer: { x: number; y: number } | null
+  /** 포인터 기울임 (-1 … 1). 기울임이 꺼진 등급이면 0 */
+  tilt: { x: number; y: number }
 }
 
 /** 엔진 위에 얹는 그림 한 벌 (별 무리, 모래알) */
@@ -92,10 +94,40 @@ export interface FieldLayer {
   dispose(): void
 }
 
+/**
+ * 선의 그려진 정도(출발 쪽부터 0 → 1)와 나타난 정도(0 → 1)를 float 하나에 담는다. 각각 10비트이고 float32의
+ * 가수(24비트) 안이라 셰이더에서 그대로 꺼낼 수 있다 (LINK_STATE_GLSL의 linkDrawn, linkPresence)
+ */
+export function packLinkState(drawn: number, presence: number): number {
+  const q = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 1023)
+  return q(drawn) * 1024 + q(presence)
+}
+
+export const LINK_STATE_GLSL = /* glsl */ `
+float linkDrawn(float w) {
+  return floor(w / 1024.0 + 0.5 / 1024.0) / 1023.0;
+}
+float linkPresence(float w) {
+  return (w - floor(w / 1024.0 + 0.5 / 1024.0) * 1024.0) / 1023.0;
+}
+`
+
 export type FieldLayerFactory = (context: FieldLayerContext) => FieldLayer
 
-/** 개발용 데모의 확인 도구가 켜는 값. preserve: 그린 뒤에도 픽셀을 읽을 수 있게 남긴다 (운영 화면은 false) */
-export const fieldDebug = { preserve: false }
+/**
+ * 개발용 데모의 확인 도구가 켜는 값 (운영 화면은 기본값 그대로다).
+ * preserve: 그린 뒤에도 픽셀을 읽을 수 있게 남긴다. tier: 성능 등급을 고정해 등급별 프레임을 잰다 (내리지 않는다).
+ * gpu: 배열을 넣으면 프레임마다 GPU 시간을 쌓는다.
+ * gpu: 배열을 넣으면 프레임마다 GPU 시간을 쌓는다
+ */
+export const fieldDebug: {
+  preserve: boolean
+  tier: StarTier | null
+  /** GPU가 한 프레임을 그린 시간 (ms). 배열을 넣으면 timer query로 모은다 */
+  gpu: number[] | null
+  /** 확인 도구가 장면을 들여다볼 엔진 */
+  engine: unknown
+} = { preserve: false, tier: null, gpu: null, engine: null }
 
 const MAX_DPR: Record<StarTier, number> = { high: 2, mid: 2, low: 1.5 }
 const LOWER: Record<StarTier, StarTier | null> = { high: 'mid', mid: 'low', low: null }
@@ -191,7 +223,7 @@ export class FieldEngine {
     this.onFail = onFail
     this.model = model
     this.input = fieldInput(model)
-    this.tier = initialStarTier()
+    this.tier = fieldDebug.tier ?? initialStarTier()
     this.tiltOn = this.tier === 'high'
     this.pointerOn = pointerGravityAvailable()
     this.topics = new Float32Array(slots.topics * 4)
@@ -248,6 +280,7 @@ export class FieldEngine {
     // 화면 배율만 바뀌면(다른 모니터로 옮김, 브라우저 확대) ResizeObserver가 알리지 않는다
     this.watchDpr()
     this.schedule()
+    if (fieldDebug.preserve || fieldDebug.gpu) fieldDebug.engine = this
   }
 
   private watchDpr() {
@@ -334,7 +367,7 @@ export class FieldEngine {
       out[slot * 4] = 2 * p[mid] - (p[0] + p[last]) / 2
       out[slot * 4 + 1] = 2 * p[mid + 1] - (p[1] + p[last + 1]) / 2
       out[slot * 4 + 2] = l.emph
-      out[slot * 4 + 3] = l.drawn * l.presence
+      out[slot * 4 + 3] = packLinkState(l.drawn, l.presence)
     }
     if (this.enterAt === null) this.enterAt = this.clock
     // 그래프가 그린 프레임과 같은 프레임에 그려 층이 주제 원에서 늦게 따라오지 않게 한다
@@ -435,8 +468,10 @@ export class FieldEngine {
       width: this.width,
       height: this.height,
       pointer: this.pointer,
+      tilt: this.tilt,
     })
-    this.renderer.render(this.scene, this.camera)
+    if (fieldDebug.gpu) this.timeGpu()
+    else this.renderer.render(this.scene, this.camera)
     this.lastRender = now
     // 개발용 확인 도구가 그린 프레임의 확대·이동을 읽는다
     if (fieldDebug.preserve)
@@ -446,6 +481,34 @@ export class FieldEngine {
       this.ready = true
       this.onReady()
     }
+  }
+
+  private readonly queries: WebGLQuery[] = []
+
+  /** 개발용: GPU 시간을 timer query로 재며 그린다. 결과는 몇 프레임 뒤에 나오므로 지난 질의를 거둔다 */
+  private timeGpu() {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext
+    const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as {
+      TIME_ELAPSED_EXT: number
+      GPU_DISJOINT_EXT: number
+    } | null
+    if (!ext) {
+      this.renderer.render(this.scene, this.camera)
+      return
+    }
+    while (this.queries.length > 0) {
+      const query = this.queries[0]
+      if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) break
+      this.queries.shift()
+      const ns = gl.getQueryParameter(query, gl.QUERY_RESULT) as number
+      if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) fieldDebug.gpu?.push(ns / 1e6)
+      gl.deleteQuery(query)
+    }
+    const query = gl.createQuery()!
+    gl.beginQuery(ext.TIME_ELAPSED_EXT, query)
+    this.renderer.render(this.scene, this.camera)
+    gl.endQuery(ext.TIME_ELAPSED_EXT)
+    this.queries.push(query)
   }
 
   /** 처음 프레임들의 간격으로 성능 등급을 정한다. 느리면 목록을 줄이고, 가장 낮은 등급에서도 느리면 2D로 돌아간다 */
@@ -460,14 +523,14 @@ export class FieldEngine {
     const median = sorted[Math.floor(sorted.length / 2)]
     this.measure = []
     this.skip = MEASURE_SKIP
-    const lower = LOWER[this.tier]
+    const lower = fieldDebug.tier ? null : LOWER[this.tier]
     if (median > SLOW_MS && lower) {
       this.tier = lower
       this.width = 0
       this.resize()
       return
     }
-    if (median > FAIL_MS && !lower) {
+    if (median > FAIL_MS && !lower && !fieldDebug.tier) {
       this.fail('slow')
       return
     }

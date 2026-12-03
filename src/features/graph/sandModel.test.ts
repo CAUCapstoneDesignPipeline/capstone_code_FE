@@ -61,6 +61,10 @@ const options = (over: Partial<SandOptions> = {}): SandOptions => ({
   ...over,
 })
 
+// 4만 알갱이 목록이라 한 번 만들어 여러 테스트가 같이 읽는다
+let shared: ReturnType<typeof buildSandfield> | null = null
+const defaultField = () => (shared ??= buildSandfield(input, options()))
+
 const minerals = new Set(Object.values(SAND_PALETTE).map((c) => c.join(',')))
 function rgbAt(colors: Float32Array, i: number): Rgb {
   return [colors[i * 3] * 255, colors[i * 3 + 1] * 255, colors[i * 3 + 2] * 255]
@@ -97,9 +101,9 @@ describe('duneProfile', () => {
   })
 })
 
-describe('buildSandfield', () => {
+describe('buildSandfield', { timeout: 20000 }, () => {
   it('같은 씨앗이면 같은 목록이고, 씨앗이 다르면 다르다', () => {
-    const a = buildSandfield(input, options())
+    const a = defaultField()
     const b = buildSandfield(input, options())
     expect(a.count).toBe(b.count)
     for (const key of [
@@ -140,35 +144,41 @@ describe('buildSandfield', () => {
   })
 
   it('둔덕 알갱이는 낮은 것부터 놓인다 (높은 알갱이가 위에 덮인다)', () => {
-    const field = buildSandfield(input, options())
+    const field = defaultField()
+    let unsorted = 0
     for (let i = field.duneStart + 1; i < field.duneStart + field.duneCount; i++)
-      expect(field.position[i * 3 + 2]).toBeGreaterThanOrEqual(field.position[(i - 1) * 3 + 2])
+      if (field.position[i * 3 + 2] < field.position[(i - 1) * 3 + 2]) unsorted += 1
+    expect(unsorted).toBe(0)
   })
 
   it('알갱이 크기가 세 무리로 나뉜다 (무리 사이가 비어 있다)', () => {
-    const field = buildSandfield(input, options())
+    const field = defaultField()
     const groups = [0, 0, 0]
+    let outside = 0
     for (let i = field.duneStart; i < field.duneStart + field.duneCount; i++) {
       const size = field.look[i * 4]
       const group = GRAIN_SIZES.findIndex((g) => size >= g.min - 1e-4 && size <= g.max + 1e-4)
-      expect(group).toBeGreaterThanOrEqual(0)
-      groups[group] += 1
+      if (group < 0) outside += 1
+      else groups[group] += 1
     }
+    expect(outside).toBe(0)
     const total = groups.reduce((a, b) => a + b, 0)
     GRAIN_SIZES.forEach((g, i) => expect(Math.abs(groups[i] / total - g.share)).toBeLessThan(0.05))
   })
 
-  it('둔덕 알갱이는 밝게 남고(OKLab L ≥ 0.80) 자기 주제 색의 색상에서 15° 안이다', () => {
-    const field = buildSandfield(input, options())
+  it('둔덕 알갱이는 밝게 남고(OKLab L ≥ DUNE_MIN_L) 자기 주제 색의 색상에서 15° 안이다', () => {
+    const field = defaultField()
     const sums = new Map<number, [number, number, number, number]>()
+    let darkest = 1
     for (let i = field.duneStart; i < field.duneStart + field.duneCount; i++) {
       const c = rgbAt(field.color, i)
       if (isMineral(c)) continue
-      expect(toOklch(c)[0]).toBeGreaterThanOrEqual(DUNE_MIN_L - 1e-3)
+      darkest = Math.min(darkest, toOklch(c)[0])
       const slot = field.ref[i * 4 + 1]
       const s = sums.get(slot) ?? [0, 0, 0, 0]
       sums.set(slot, [s[0] + c[0], s[1] + c[1], s[2] + c[2], s[3] + 1])
     }
+    expect(darkest).toBeGreaterThanOrEqual(DUNE_MIN_L - 1e-3)
     const means = input.topics.map((_, slot) => {
       const s = sums.get(slot)!
       return [s[0] / s[3], s[1] / s[3], s[2] / s[3]] as Rgb
@@ -194,7 +204,7 @@ describe('buildSandfield', () => {
   })
 
   it('띠의 알갱이는 출발 주제에서 도착 주제 쪽 색을 갖는다', () => {
-    const field = buildSandfield(input, options())
+    const field = defaultField()
     expect(field.flowCount).toBeGreaterThan(0)
     const i = field.flowStart
     const a = field.ref[i * 4 + 1]

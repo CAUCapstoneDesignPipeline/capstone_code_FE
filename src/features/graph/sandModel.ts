@@ -207,7 +207,20 @@ export function duneTone(topic: Rgb): [number, number, number] {
 }
 
 /** 밝기 L, 색상 h에서 sRGB 안에 드는 가장 큰 채도. 밖으로 나간 색을 자르면 색상이 틀어지므로 채도를 줄여 맞춘다 */
+const gamutCache = new Map<number, number>()
+
 export function gamutChroma(L: number, h: number): number {
+  // 알갱이마다 부르므로 밝기 0.002, 색상 0.5° 단위로 기억해 둔다 (그 차이의 채도 변화는 보이지 않는다)
+  const key =
+    Math.round(L * 500) * 1000 + Math.round((((((h * 180) / Math.PI) % 360) + 360) % 360) * 2)
+  const cached = gamutCache.get(key)
+  if (cached !== undefined) return cached
+  const value = searchGamut(Math.round(L * 500) / 500, h)
+  gamutCache.set(key, value)
+  return value
+}
+
+function searchGamut(L: number, h: number): number {
   const inside = (C: number) => {
     const A = C * Math.cos(h)
     const B = C * Math.sin(h)
@@ -281,7 +294,7 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
 
   // 데이터 알갱이(둔덕·띠)의 몫을 먼저 정하고 나머지를 바닥 알갱이로 채운다
   const duneWants = dunes.map((d) => duneWant(d.radius))
-  const flowWants = links.map((l) => Math.round(flowWant(l) * 0.8))
+  const flowWants = links.map((l) => Math.round(flowWant(l) * 1.8))
   const wanted = duneWants.reduce((a, b) => a + b, 0) + flowWants.reduce((a, b) => a + b, 0)
   const dataCap = Math.round(budget * 0.66)
   const scale = wanted > dataCap ? dataCap / wanted : 1
@@ -454,8 +467,8 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
       const lateral = gauss(random) * width
       const z = Math.abs(gauss(random)) * 2.5
       const confused = random() < confusedShare
-      const [size] = pickGrain(random, 0.8)
-      const alpha = confused ? 0.4 + random() * 0.25 : 0.62 + random() * 0.33
+      const [size] = pickGrain(random)
+      const alpha = confused ? 0.5 + random() * 0.3 : 0.75 + random() * 0.25
       const speed = 16 + random() * 18
       // 띠의 두 끝 색을 같은 흔들림으로 만들어 섞여도 알갱이 하나의 결이 유지되게 한다
       const seed = random()
