@@ -1,12 +1,12 @@
 import type { GraphNode, Topic } from '../api'
 
-/** 주제 색 칸 수. index.css의 --color-topic-1 … --color-topic-16 */
-export const TOPIC_SLOTS = 16
+/** 주제 색 칸 수. index.css의 --color-topic-1 … --color-topic-24 */
+export const TOPIC_SLOTS = 24
 
 /**
  * 노드 색의 종류. CSS 토큰 이름(--color-<key>)과 같다.
- * - topic-1 … topic-16: 주제 하나
- * - topic-other: 17번째 이후 주제 (새 색을 만들지 않고 "기타"로 묶는다)
+ * - topic-1 … topic-24: 주제 하나
+ * - topic-other: 25번째 이후 주제 (새 색을 만들지 않고 "기타"로 묶는다)
  * - topic-none: 미분류
  */
 export type TopicColorKey = `topic-${number}` | 'topic-other' | 'topic-none'

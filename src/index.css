@@ -37,7 +37,8 @@
   /*
    * 그래프 주제 색. 1·2는 노트 A·B 색, 3~8은 같은 명도(OKLCH L 0.60)·채도(C 0.085)에서 색상만 돌렸다.
    * 9~16은 1~8 색상 사이 계열을 같은 채도로, 명도만 조금 낮춰(L 0.52) 첫 8색과 다른 묶음으로 보이게 했다.
-   * 강조색 세 가지 원칙의 예외로 그래프 주제에만 쓴다. canvas 대비 3.4~5.1:1이라 노드에 항상 이름을 붙이고 범례를 둔다.
+   * 17~24는 더 짙은 묶음(L 0.42~0.46)이다. 24색 중 가장 닮은 두 색도 1~8 안의 가장 닮은 두 색보다는 멀다.
+   * 강조색 세 가지 원칙의 예외로 그래프 주제에만 쓴다. canvas 대비 3.4~8:1이라 노드에 항상 이름을 붙이고 범례를 둔다.
    */
   --color-topic-1: #af751b;
   --color-topic-2: #7b886d;
@@ -55,6 +56,14 @@
   --color-topic-14: #905a39;
   --color-topic-15: #46764c;
   --color-topic-16: #93535c;
+  --color-topic-17: #63471c;
+  --color-topic-18: #5a3d78;
+  --color-topic-19: #085762;
+  --color-topic-20: #783246;
+  --color-topic-21: #235b28;
+  --color-topic-22: #305289;
+  --color-topic-23: #864130;
+  --color-topic-24: #575e0a;
   --color-topic-other: #6e6a63;
   --color-topic-none: #a8a5a0;
 
@@ -154,7 +163,7 @@
   --color-status-warning: #cabfb0;
   --color-status-danger: #e33a22;
 
-  /* 주제 3~8은 OKLCH L 0.72 · C 0.085, 9~16은 같은 채도에 조금 밝게(L 0.80). canvas 대비 7.3~10.5:1 */
+  /* 주제 3~8은 OKLCH L 0.72 · C 0.085, 9~16은 같은 채도에 조금 밝게(L 0.80), 17~24는 짙게(L 0.60 · C 0.1). canvas 대비 4.6~10.5:1 */
   --color-topic-1: #ddaa61;
   --color-topic-2: #849671;
   --color-topic-3: #80a7d9;
@@ -171,6 +180,14 @@
   --color-topic-14: #ebae8c;
   --color-topic-15: #9acd9e;
   --color-topic-16: #efa7af;
+  --color-topic-17: #a37734;
+  --color-topic-18: #8e70b0;
+  --color-topic-19: #1590a1;
+  --color-topic-20: #b26678;
+  --color-topic-21: #58905a;
+  --color-topic-22: #5c80bc;
+  --color-topic-23: #b46957;
+  --color-topic-24: #7e873c;
   --color-topic-other: #a8a5a0;
   --color-topic-none: #6e665c;
 
