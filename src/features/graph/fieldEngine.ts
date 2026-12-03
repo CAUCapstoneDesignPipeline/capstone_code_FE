@@ -438,6 +438,9 @@ export class FieldEngine {
     })
     this.renderer.render(this.scene, this.camera)
     this.lastRender = now
+    // 개발용 확인 도구가 그린 프레임의 확대·이동을 읽는다
+    if (fieldDebug.preserve)
+      this.canvas.dataset.view = `${this.view.x},${this.view.y},${this.view.k}`
 
     if (!this.ready) {
       this.ready = true

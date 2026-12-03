@@ -11,9 +11,13 @@ import {
   OneMinusSrcAlphaFactor,
   Points,
   ShaderMaterial,
+  Vector2,
+  type WebGLRenderTarget,
+  type WebGLRenderer,
 } from 'three'
 import { bridgePalette, fromOklch, mix, toOklch, topicRgb, type Rgb } from './bridgeSprites'
 import type { FieldBuild, FieldFrame, FieldLayer, FieldLayerContext } from './fieldEngine'
+import { bakeFloorTile, createFloor } from './sandFloor'
 import { SAND_PALETTE, buildSandfield } from './sandModel'
 import { DUNE_FRAGMENT, DUNE_VERTEX, SAND_FRAGMENT, SAND_VERTEX } from './sandShaders'
 import { MAX_TOPICS } from './starfieldModel'
@@ -63,10 +67,18 @@ export class SandLayer implements FieldLayer {
   private readonly dunes = new Float32Array(MAX_TOPICS * 4)
   private geometry: BufferGeometry | null = null
   private bodyGeometry: BufferGeometry | null = null
+  private readonly renderer: WebGLRenderer
+  private readonly tile: WebGLRenderTarget
+  private readonly floor: ReturnType<typeof createFloor>
+  private readonly buffer = new Vector2()
 
   constructor(context: FieldLayerContext) {
     const palette = bridgePalette('light')
     this.clear = palette.canvas
+    this.renderer = context.renderer
+    // 바람결 타일은 처음 한 번만 굽는다
+    this.tile = bakeFloorTile(context.renderer)
+    this.floor = createFloor(this.tile.texture, unit(palette.canvas))
     // 그림자 색: clay를 바탕 쪽으로 옅게 섞은 따뜻한 갈색
     const shadow = mix(SAND_PALETTE.clay, palette.canvas, 0.3)
     const sand = unit(mix(SAND_PALETTE.goldPale, palette.canvas, 0.55))
@@ -113,14 +125,14 @@ export class SandLayer implements FieldLayer {
       // 그래프 좌표는 y가 아래쪽이라 뒤집혀 비친다
       side: DoubleSide,
     })
-    // 그리는 순서: 둔덕의 몸(접지 그림자 포함) → 알갱이
+    // 그리는 순서: 바닥 → 둔덕의 몸(접지 그림자 포함) → 알갱이
     this.bodies = new Mesh(new BufferGeometry(), this.bodyMaterial)
     this.bodies.frustumCulled = false
     this.bodies.renderOrder = 1
     this.grains = new Points(new BufferGeometry(), this.material)
     this.grains.frustumCulled = false
     this.grains.renderOrder = 2
-    this.object.add(this.bodies, this.grains)
+    this.object.add(this.floor.mesh, this.bodies, this.grains)
   }
 
   build({ input, seed, tier, viewport }: FieldBuild) {
@@ -200,6 +212,12 @@ export class SandLayer implements FieldLayer {
     b.uK.value = f.camera.k
     b.uDim.value = f.quiet
     b.uGround.value = sandTuning.ground
+    const fl = this.floor.material.uniforms
+    this.renderer.getDrawingBufferSize(this.buffer)
+    fl.uPlane.value = [f.camera.planeLeft, f.camera.planeTop]
+    fl.uK.value = f.camera.k
+    fl.uBuffer.value = [this.buffer.x, this.buffer.y]
+    fl.uSize.value = [f.width, f.height]
   }
 
   dispose() {
@@ -207,5 +225,8 @@ export class SandLayer implements FieldLayer {
     this.bodyGeometry?.dispose()
     this.material.dispose()
     this.bodyMaterial.dispose()
+    this.floor.mesh.geometry.dispose()
+    this.floor.material.dispose()
+    this.tile.dispose()
   }
 }
