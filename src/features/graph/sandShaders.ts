@@ -2,6 +2,7 @@
 // 알갱이의 자리 계산은 sandModel의 position 뜻과 starfieldCamera의 좌표(그래프 좌표, y 아래쪽, z 화면 쪽)를 따른다.
 // 빛은 왼쪽 위에서 비스듬히 온다. 화면 좌표(y 아래쪽)와 점의 gl_PointCoord(원점 왼쪽 위)가 같은 방향이라 같은 벡터를 쓴다.
 import { LINK_STATE_GLSL } from './fieldEngine'
+import { SWEEP_READ_GLSL } from './sandSweep'
 import { MAX_LINKS, MAX_TOPICS } from './starfieldModel'
 
 /** 그림자 자리를 내려고 점을 알갱이보다 이만큼 크게 그린다 */
@@ -45,6 +46,9 @@ uniform vec3 uSand;
 uniform vec4 uDunes[${MAX_TOPICS}];
 uniform int uDuneCount;
 uniform vec2 uTilt;
+uniform sampler2D uSweep;
+uniform float uSweepCover;
+uniform float uSweepOn;
 
 attribute vec4 aRef;
 attribute vec4 aLook;
@@ -63,6 +67,7 @@ varying float vSpark;
 varying float vEdge;
 varying float vSize;
 ${LINK_STATE_GLSL}
+${SWEEP_READ_GLSL}
 vec3 toLinear(vec3 c) {
   return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
 }
@@ -171,6 +176,12 @@ void main() {
     if (aMotion.z > 0.5) show *= smoothstep(0.3, 0.42, fract(t * 6.0 + aLook.z));
     // 출발 색에서 도착 색으로 섞는다. OKLab에서 섞어 가운데가 탁해지지 않게 한다
     color = srgb(mix(oklab(aColor), oklab(aColor2), t));
+  }
+
+  if (kind < 1.5) {
+    // 쓸기 자국: 알갱이가 골에서 둑 쪽으로 밀려나고, 골에서는 가라앉고 둑에서는 솟는다
+    p.xy += sweepSlope(p.xy) * 18.0;
+    p.z += sweepAt(p.xy).x;
   }
 
   float depth = uEye.z - p.z;
@@ -335,6 +346,9 @@ uniform vec3 uShadowColor;
 uniform vec3 uSand;
 uniform float uDim;
 uniform float uGround;
+uniform sampler2D uSweep;
+uniform float uSweepCover;
+uniform float uSweepOn;
 
 varying vec2 vLocal;
 varying vec3 vColor;
@@ -348,6 +362,8 @@ varying float vReveal;
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
+
+${SWEEP_READ_GLSL}
 
 /** 바닥에 고정된 부드러운 값 잡음 (결 하나 = 1.6 그래프 px) */
 float grainNoise(vec2 world) {
@@ -372,7 +388,10 @@ void main() {
   vec2 dir = vLocal / max(r, 1e-4);
   vec3 n = normalize(vec3(dir * ${REPOSE} * flank, 1.0));
   float shade = dot(n, sun) / sun.z;
-  vec3 color = slopeLight(vColor, shade);
+  // 쓸기 자국의 비탈도 빛을 받는다
+  vec2 sw = sweepSlope(vWorld);
+  float relief = dot(normalize(vec3(-sw, 1.0)), sun) / sun.z - 1.0;
+  vec3 color = slopeLight(vColor, shade) * (1.0 + 0.3 * relief - 0.05 * sweepAt(vWorld).y);
   // 모래 결: 알갱이 사이로 보이는 면도 매끈하지 않게
   color *= 1.0 + (grainNoise(vWorld) - 0.5) * 0.1 * vGrain;
   float dim = max(-vLight, 0.0);

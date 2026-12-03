@@ -3,22 +3,46 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  Color,
   CustomBlending,
   DoubleSide,
   Group,
+  HalfFloatType,
+  LinearFilter,
   Mesh,
+  NoBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
+  OrthographicCamera,
   Points,
+  RGFormat,
+  RepeatWrapping,
+  Scene,
   ShaderMaterial,
   Vector2,
-  type WebGLRenderTarget,
+  WebGLRenderTarget,
   type WebGLRenderer,
 } from 'three'
 import { bridgePalette, fromOklch, mix, toOklch, topicRgb, type Rgb } from './bridgeSprites'
-import type { FieldBuild, FieldFrame, FieldLayer, FieldLayerContext } from './fieldEngine'
-import { bakeFloorTile, createFloor } from './sandFloor'
+import {
+  fieldDebug,
+  type FieldBuild,
+  type FieldFrame,
+  type FieldLayer,
+  type FieldLayerContext,
+} from './fieldEngine'
+import { bakeFloorTile, createFloor, floorWorld, fullScreen } from './sandFloor'
 import { SAND_PALETTE, buildSandfield } from './sandModel'
+import {
+  SWEEP_FRAGMENT,
+  SWEEP_REST,
+  SWEEP_SPREAD,
+  SWEEP_TAU,
+  SWEEP_TEXELS,
+  SWEEP_VERTEX,
+  sweepCover,
+  sweepRadius,
+} from './sandSweep'
 import { DUNE_FRAGMENT, DUNE_VERTEX, SAND_FRAGMENT, SAND_VERTEX } from './sandShaders'
 import { MAX_TOPICS } from './starfieldModel'
 
@@ -56,6 +80,105 @@ const OVER = {
   blendDstAlpha: OneMinusSrcAlphaFactor,
 } as const
 
+/**
+ * 쓸기 자국의 GPU 계산 (sandSweep의 SweepGrid와 같은 식). RG16F 텍스처 두 장을 번갈아 읽고 쓴다.
+ * 부동소수 렌더 타깃을 쓸 수 없는 기기에서는 만들지 않는다 (자국 없이 그린다)
+ */
+class SweepPass {
+  private targets: [WebGLRenderTarget, WebGLRenderTarget]
+  private readonly material: ShaderMaterial
+  private readonly scene = new Scene()
+  private readonly camera = new OrthographicCamera()
+  cover = SWEEP_TEXELS * 3
+  /** 지금 읽을 텍스처 */
+  get texture() {
+    return this.targets[0].texture
+  }
+
+  constructor() {
+    const target = () =>
+      new WebGLRenderTarget(SWEEP_TEXELS, SWEEP_TEXELS, {
+        type: HalfFloatType,
+        format: RGFormat,
+        depthBuffer: false,
+        generateMipmaps: false,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        wrapS: RepeatWrapping,
+        wrapT: RepeatWrapping,
+      })
+    this.targets = [target(), target()]
+    this.material = new ShaderMaterial({
+      vertexShader: SWEEP_VERTEX,
+      fragmentShader: SWEEP_FRAGMENT,
+      uniforms: {
+        uPrev: { value: null },
+        uTexel: { value: 1 / SWEEP_TEXELS },
+        uDecay: { value: 1 },
+        uFresh: { value: 1 },
+        uSpread: { value: 0 },
+        uCover: { value: this.cover },
+        uA: { value: [0, 0] },
+        uB: { value: [0, 0] },
+        uRadius: { value: 10 },
+        uStamp: { value: 0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+      blending: NoBlending,
+    })
+    const quad = new Mesh(fullScreen(), this.material)
+    quad.frustumCulled = false
+    this.scene.add(quad)
+  }
+
+  /** 한 걸음 메우고, a → b가 있으면 찍는다 (그래프 좌표) */
+  step(
+    renderer: WebGLRenderer,
+    dt: number,
+    stroke: { a: [number, number]; b: [number, number]; radius: number } | null,
+  ) {
+    const u = this.material.uniforms
+    u.uPrev.value = this.targets[0].texture
+    u.uDecay.value = Math.exp(-dt / SWEEP_TAU)
+    // 갓 쓸린 표시는 0.6초쯤에 사라진다
+    u.uFresh.value = Math.exp(-dt / 0.25)
+    u.uSpread.value = Math.min(0.24, SWEEP_SPREAD * dt)
+    u.uCover.value = this.cover
+    u.uStamp.value = stroke ? 1 : 0
+    if (stroke) {
+      u.uA.value = stroke.a
+      u.uB.value = stroke.b
+      u.uRadius.value = stroke.radius
+    }
+    const previous = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.targets[1])
+    renderer.render(this.scene, this.camera)
+    renderer.setRenderTarget(previous)
+    this.targets = [this.targets[1], this.targets[0]]
+  }
+
+  /** 자국을 모두 지운다 (덮는 넓이가 바뀌었을 때) */
+  clear(renderer: WebGLRenderer) {
+    const previous = renderer.getRenderTarget()
+    const color = new Color()
+    renderer.getClearColor(color)
+    const alpha = renderer.getClearAlpha()
+    renderer.setClearColor(0x000000, 0)
+    for (const t of this.targets) {
+      renderer.setRenderTarget(t)
+      renderer.clear(true, false, false)
+    }
+    renderer.setRenderTarget(previous)
+    renderer.setClearColor(color, alpha)
+  }
+
+  dispose() {
+    for (const t of this.targets) t.dispose()
+    this.material.dispose()
+  }
+}
+
 export class SandLayer implements FieldLayer {
   readonly object = new Group()
   readonly clear: Rgb
@@ -71,6 +194,13 @@ export class SandLayer implements FieldLayer {
   private readonly tile: WebGLRenderTarget
   private readonly floor: ReturnType<typeof createFloor>
   private readonly buffer = new Vector2()
+  /** 쓸기 자국. 부동소수 렌더 타깃이 없는 기기에서는 null */
+  private readonly sweep: SweepPass | null
+  /** 지난 프레임의 포인터 자리 (그래프 좌표). 끌어 옮기는 중이거나 포인터가 없으면 null */
+  private sweepFrom: [number, number] | null = null
+  private sweepScreen: { x: number; y: number } | null = null
+  private lastStamp = -Infinity
+  private clock = 0
 
   constructor(context: FieldLayerContext) {
     const palette = bridgePalette('light')
@@ -79,6 +209,13 @@ export class SandLayer implements FieldLayer {
     // 바람결 타일은 처음 한 번만 굽는다
     this.tile = bakeFloorTile(context.renderer)
     this.floor = createFloor(this.tile.texture, unit(palette.canvas))
+    const ext = context.renderer.extensions
+    this.sweep =
+      !fieldDebug.noFloat &&
+      (ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'))
+        ? new SweepPass()
+        : null
+    context.canvas.dataset.sweep = this.sweep ? 'on' : 'off'
     // 그림자 색: clay를 바탕 쪽으로 옅게 섞은 따뜻한 갈색
     const shadow = mix(SAND_PALETTE.clay, palette.canvas, 0.3)
     const sand = unit(mix(SAND_PALETTE.goldPale, palette.canvas, 0.55))
@@ -102,6 +239,9 @@ export class SandLayer implements FieldLayer {
         uDunes: { value: this.dunes },
         uDuneCount: { value: 0 },
         uTilt: { value: [0, 0] },
+        uSweep: { value: this.sweep?.texture ?? null },
+        uSweepCover: { value: 1 },
+        uSweepOn: { value: 0 },
         uShadow: { value: sandTuning.shadow },
         uHighlight: { value: sandTuning.highlight },
         uShadowColor: { value: unit(shadow) },
@@ -121,6 +261,9 @@ export class SandLayer implements FieldLayer {
         uSand: { value: sand },
         uShadowColor: { value: unit(shadow) },
         uGround: { value: sandTuning.ground },
+        uSweep: { value: this.sweep?.texture ?? null },
+        uSweepCover: { value: 1 },
+        uSweepOn: { value: 0 },
       },
       ...OVER,
       // 그래프 좌표는 y가 아래쪽이라 뒤집혀 비친다
@@ -155,6 +298,13 @@ export class SandLayer implements FieldLayer {
     geometry.setDrawRange(0, field.count)
     this.material.uniforms.uWrap.value = field.wrap
     this.material.uniforms.uDuneCount.value = field.dunes.length
+    if (this.sweep) {
+      const cover = sweepCover(viewport)
+      if (cover !== this.sweep.cover) {
+        this.sweep.cover = cover
+        this.sweep.clear(this.renderer)
+      }
+    }
     this.geometry?.dispose()
     this.geometry = geometry
     this.grains.geometry = geometry
@@ -193,10 +343,13 @@ export class SandLayer implements FieldLayer {
   }
 
   busy() {
-    return false
+    // 쓰는 동안은 초당 60프레임으로 그린다 (메우는 동안은 쉬는 빠르기로 충분하다)
+    return this.clock - this.lastStamp < 0.4
   }
 
   frame(f: FieldFrame) {
+    this.clock = f.clock
+    this.stepSweep(f)
     const u = this.material.uniforms
     u.uEye.value = [f.camera.eyeX, f.camera.eyeY, f.camera.eyeZ]
     u.uFocal.value = f.camera.focal
@@ -222,7 +375,47 @@ export class SandLayer implements FieldLayer {
     fl.uSize.value = [f.width, f.height]
   }
 
+  /**
+   * 쓸기 자국: 포인터가 지난 프레임의 자리에서 움직였으면 그 사이를 찍는다. 끌어 옮기는 중과 터치에서는 찍지 않는다.
+   * 마지막으로 찍은 뒤 SWEEP_REST초가 지나면 다 메워졌으므로 계산을 멈춘다
+   */
+  private stepSweep(f: FieldFrame) {
+    const sweep = this.sweep
+    if (!sweep) return
+    let stroke: { a: [number, number]; b: [number, number]; radius: number } | null = null
+    const pointer = f.pointer
+    if (pointer && !f.pressed && f.entered) {
+      const here = floorWorld(f.camera, pointer.x, pointer.y)
+      const moved =
+        this.sweepScreen === null ||
+        Math.hypot(pointer.x - this.sweepScreen.x, pointer.y - this.sweepScreen.y) >= 0.5
+      // 한 프레임에 160px 넘게 건너뛴 것은 포인터가 화면 밖에서 들어온 것으로 보고 잇지 않는다
+      const jump =
+        this.sweepScreen !== null &&
+        Math.hypot(pointer.x - this.sweepScreen.x, pointer.y - this.sweepScreen.y) > 160
+      if (this.sweepFrom && moved && !jump)
+        stroke = { a: this.sweepFrom, b: here, radius: sweepRadius(f.camera.k, sweep.cover) }
+      if (moved || !this.sweepFrom) {
+        this.sweepFrom = here
+        this.sweepScreen = { x: pointer.x, y: pointer.y }
+      }
+    } else {
+      this.sweepFrom = null
+      this.sweepScreen = null
+    }
+    if (stroke) this.lastStamp = f.clock
+    const active = f.clock - this.lastStamp < SWEEP_REST
+    if (active) sweep.step(this.renderer, Math.min(f.dt, 0.05), stroke)
+    const on = active ? 1 : 0
+    for (const m of [this.material, this.bodyMaterial, this.floor.material]) {
+      m.uniforms.uSweep.value = sweep.texture
+      m.uniforms.uSweepCover.value = sweep.cover
+      m.uniforms.uSweepOn.value = on
+    }
+  }
+
   dispose() {
+    this.sweep?.dispose()
     this.geometry?.dispose()
     this.bodyGeometry?.dispose()
     this.material.dispose()

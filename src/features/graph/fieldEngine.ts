@@ -77,6 +77,8 @@ export interface FieldFrame {
   pointer: { x: number; y: number } | null
   /** 포인터 기울임 (-1 … 1). 기울임이 꺼진 등급이면 0 */
   tilt: { x: number; y: number }
+  /** 마우스 단추를 누르고 있다 (화면을 끌어 옮기는 중) */
+  pressed: boolean
 }
 
 /** 엔진 위에 얹는 그림 한 벌 (별 무리, 모래알) */
@@ -127,7 +129,9 @@ export const fieldDebug: {
   gpu: number[] | null
   /** 확인 도구가 장면을 들여다볼 엔진 */
   engine: unknown
-} = { preserve: false, tier: null, gpu: null, engine: null }
+  /** 부동소수 렌더 타깃이 없는 기기처럼 군다 (쓸기 자국 없이 그린다) */
+  noFloat: boolean
+} = { preserve: false, tier: null, gpu: null, engine: null, noFloat: false }
 
 const MAX_DPR: Record<StarTier, number> = { high: 2, mid: 2, low: 1.5 }
 const LOWER: Record<StarTier, StarTier | null> = { high: 'mid', mid: 'low', low: null }
@@ -190,6 +194,7 @@ export class FieldEngine {
   private readonly pointerOn: boolean
   /** 캔버스 안의 포인터 자리 (CSS px). 캔버스 밖이거나 떠났으면 null */
   private pointer: { x: number; y: number } | null = null
+  private pressed = false
 
   private raf = 0
   private clock = 0
@@ -266,6 +271,8 @@ export class FieldEngine {
     })
     if (this.tiltOn || this.pointerOn) {
       this.listen(window, 'pointermove', (event) => this.onPointer(event as PointerEvent))
+      this.listen(window, 'pointerdown', (event) => this.onPointer(event as PointerEvent))
+      this.listen(window, 'pointerup', (event) => this.onPointer(event as PointerEvent))
       this.listen(document.documentElement, 'pointerleave', () => {
         this.tiltTarget.x = 0
         this.tiltTarget.y = 0
@@ -469,6 +476,7 @@ export class FieldEngine {
       height: this.height,
       pointer: this.pointer,
       tilt: this.tilt,
+      pressed: this.pressed,
     })
     if (fieldDebug.gpu) this.timeGpu()
     else this.renderer.render(this.scene, this.camera)
@@ -540,6 +548,7 @@ export class FieldEngine {
 
   private onPointer(event: PointerEvent) {
     if (event.pointerType === 'touch') return
+    this.pressed = event.buttons !== 0
     const rect = this.canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
     const x = event.clientX - rect.left

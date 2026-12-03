@@ -16,6 +16,7 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
+import { SWEEP_DEPTH, SWEEP_READ_GLSL } from './sandSweep'
 import type { StarCamera } from './starfieldCamera'
 
 /** 타일 한 장이 덮는 그래프 넓이 (px). 물결 22줄이 들어간다 (파장 약 23px) */
@@ -113,8 +114,12 @@ uniform vec2 uBuffer;
 uniform vec2 uSize;
 uniform vec3 uCanvas;
 uniform float uRipple;
+uniform sampler2D uSweep;
+uniform float uSweepCover;
+uniform float uSweepOn;
 
 ${NOISE}
+${SWEEP_READ_GLSL}
 
 float smoothNoise(vec2 q) {
   vec2 i = floor(q);
@@ -133,9 +138,15 @@ void main() {
   float b = texture2D(uTile, turned / ${(FLOOR_TILE * 1.37).toFixed(1)} + vec2(0.31, 0.17)).r;
   float mask = smoothstep(0.3, 0.7, smoothNoise(world / 700.0));
   float shade = mix(a, b, mask) * 2.0 - 1.0;
+  // 쓸기 자국: 골 안의 물결은 지워지고, 자국의 비탈이 빛을 받는다. 갓 쓸린 모래는 조금 어둡다
+  vec2 sweep = sweepAt(world);
+  shade *= 1.0 - clamp(-sweep.x / ${SWEEP_DEPTH.toFixed(1)}, 0.0, 1.0);
+  vec2 slope = sweepSlope(world);
+  vec3 sun = normalize(vec3(-0.45, -0.55, 0.7));
+  float relief = dot(normalize(vec3(-slope, 1.0)), sun) / sun.z - 1.0;
   // 아주 넓은 밝기 얼룩 (±1%)
   float blot = smoothNoise(world / 1300.0 + 7.3) - 0.5;
-  gl_FragColor = vec4(uCanvas * (1.0 + uRipple * shade + 0.02 * blot), 1.0);
+  gl_FragColor = vec4(uCanvas * (1.0 + uRipple * shade + 0.02 * blot + 0.3 * relief - 0.05 * sweep.y), 1.0);
 }
 `
 
@@ -170,7 +181,7 @@ export function bakeFloorTile(renderer: WebGLRenderer): WebGLRenderTarget {
 }
 
 /** 화면 전체를 덮는 삼각형 하나 */
-function fullScreen() {
+export function fullScreen() {
   const geometry = new BufferGeometry()
   geometry.setAttribute(
     'position',
@@ -192,6 +203,9 @@ export function createFloor(tile: Texture, canvas: readonly [number, number, num
       uSize: { value: [1, 1] },
       uCanvas: { value: canvas },
       uRipple: { value: FLOOR_RIPPLE },
+      uSweep: { value: null },
+      uSweepCover: { value: 1 },
+      uSweepOn: { value: 0 },
     },
     depthTest: false,
     depthWrite: false,
