@@ -43,7 +43,7 @@ import {
   type Point,
 } from './bridgeGeometry'
 import { useReducedMotion } from './bridgeMotion'
-import type { BridgeStarfieldHandle } from './BridgeStarfield'
+import type { BridgeFieldHandle } from './BridgeField'
 import type { BridgeLink, BridgeModel, BridgeNode, BridgeSelection } from './bridges'
 import {
   blendStops,
@@ -57,7 +57,7 @@ import {
 import { starfieldSupported } from './starfieldSupport'
 
 // three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
-const BridgeStarfield = lazy(() => import('./BridgeStarfield'))
+const BridgeField = lazy(() => import('./BridgeField'))
 
 export interface BridgeCanvasHandle {
   /** 화면 가운데를 기준으로 확대(>1)·축소(<1) */
@@ -1192,7 +1192,7 @@ export function BridgeCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const tipRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<BridgeBackdropHandle>(null)
-  const starRef = useRef<BridgeStarfieldHandle>(null)
+  const starRef = useRef<BridgeFieldHandle>(null)
   // 별 무리: loading(불러오는 중, 2D 배경이 보인다) → ready(첫 프레임, 2D 위로 나타나는 중) → settled(2D 배경을 내린다)
   const [star, setStar] = useState<'loading' | 'ready' | 'settled' | 'failed'>('loading')
   const stars =
@@ -1276,7 +1276,7 @@ export function BridgeCanvas({
       )}
       {stars && (
         <Suspense fallback={null}>
-          <BridgeStarfield
+          <BridgeField
             ref={starRef}
             model={model}
             seed={seed}

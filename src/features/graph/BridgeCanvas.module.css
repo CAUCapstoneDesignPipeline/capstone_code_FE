@@ -84,7 +84,7 @@
   }
 }
 
-/* 다크 모드의 3D 별 무리 배경 (BridgeStarfield). 첫 프레임을 그리면 2D 배경 위로 천천히 나타난다 */
+/* 다크 모드의 3D 별 무리 배경 (BridgeField). 첫 프레임을 그리면 2D 배경 위로 천천히 나타난다 */
 .starLayer {
   position: absolute;
   inset: 0;

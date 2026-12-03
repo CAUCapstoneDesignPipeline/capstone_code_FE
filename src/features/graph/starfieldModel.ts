@@ -150,6 +150,20 @@ export function clusterRadius(topic: StarTopic, most: number, compact: boolean):
   return (topic.connected ? r : r * 0.7) * (compact ? 0.72 : 1)
 }
 
+/**
+ * 셰이더의 주제·선 자리. 앞에서부터 MAX_TOPICS개의 주제와, 양 끝이 자리를 가진 선 MAX_LINKS개까지 자리를 준다.
+ * 별 무리와 모래알이 같은 자리를 쓴다
+ */
+export function fieldSlots(input: StarfieldInput) {
+  const topics = input.topics.slice(0, MAX_TOPICS)
+  const topicSlots: ReadonlyMap<string, number> = new Map(topics.map((t, i) => [t.id, i]))
+  const links = input.links
+    .filter((l) => topicSlots.has(l.sourceId) && topicSlots.has(l.targetId))
+    .slice(0, MAX_LINKS)
+  const linkSlots: ReadonlyMap<string, number> = new Map(links.map((l, i) => [l.id, i]))
+  return { topics, links, topicSlots, linkSlots }
+}
+
 /** 별 목록을 만든다. 같은 입력이면 같은 하늘이다 */
 export function buildStarfield(input: StarfieldInput, options: StarfieldOptions): Starfield {
   const { viewport } = options
@@ -157,13 +171,8 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
   const focal = focalLength(viewport)
   const budget = TIER_BUDGET[options.tier]
 
-  const topics = input.topics.slice(0, MAX_TOPICS)
-  const topicSlots = new Map(topics.map((t, i) => [t.id, i]))
+  const { topics, links, topicSlots, linkSlots } = fieldSlots(input)
   const byId = new Map(topics.map((t) => [t.id, t]))
-  const links = input.links
-    .filter((l) => topicSlots.has(l.sourceId) && topicSlots.has(l.targetId))
-    .slice(0, MAX_LINKS)
-  const linkSlots = new Map(links.map((l, i) => [l.id, i]))
   const most = topics.reduce((m, t) => Math.max(m, t.noteCount), 0)
 
   // 데이터 별(성단·흐름)이 쓸 몫을 먼저 정하고, 나머지를 먼 별로 채운다
