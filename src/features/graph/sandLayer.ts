@@ -26,12 +26,13 @@ import {
 import { bridgePalette, fromOklch, mix, toOklch, topicRgb, type Rgb } from './bridgeSprites'
 import {
   fieldDebug,
+  fullScreen,
   type FieldBuild,
   type FieldFrame,
   type FieldLayer,
   type FieldLayerContext,
 } from './fieldEngine'
-import { bakeFloorTile, createFloor, floorWorld, fullScreen } from './sandFloor'
+import { bakeFloorTile, createFloor, floorWorld } from './sandFloor'
 import { SAND_PALETTE, buildSandfield } from './sandModel'
 import {
   SWEEP_FRAGMENT,
@@ -184,9 +185,12 @@ export class SandLayer implements FieldLayer {
   readonly clear: Rgb
   private readonly grains: Points
   private readonly bodies: Mesh
+  private readonly grounds: Mesh
   private readonly material: ShaderMaterial
   private readonly bodyMaterial: ShaderMaterial
-  /** 주제마다 둔덕의 (밑면 반지름, 꼭대기 높이, 0, 0) */
+  /** 접지 그림자만 그리는 재질. 모든 둔덕의 몸보다 먼저 그려 이웃 둔덕 위에 그림자가 얹히지 않게 한다 */
+  private readonly groundMaterial: ShaderMaterial
+  /** 주제마다 둔덕의 (밑면 반지름, 꼭대기 높이, 생김새, 팔을 돌린 각) */
   private readonly dunes = new Float32Array(MAX_TOPICS * 4)
   private geometry: BufferGeometry | null = null
   private bodyGeometry: BufferGeometry | null = null
@@ -246,37 +250,47 @@ export class SandLayer implements FieldLayer {
         uHighlight: { value: sandTuning.highlight },
         uShadowColor: { value: unit(shadow) },
         uRaised: { value: unit(palette.raised) },
+        uFade: { value: 1 },
       },
       ...OVER,
     })
-    this.bodyMaterial = new ShaderMaterial({
-      vertexShader: DUNE_VERTEX,
-      fragmentShader: DUNE_FRAGMENT,
-      uniforms: {
-        uTopics: { value: context.topics },
-        uDunes: { value: this.dunes },
-        uEnter: { value: 0 },
-        uK: { value: 1 },
-        uDim: { value: 0 },
-        uSand: { value: sand },
-        uShadowColor: { value: unit(shadow) },
-        uGround: { value: sandTuning.ground },
-        uSweep: { value: this.sweep?.texture ?? null },
-        uSweepCover: { value: 1 },
-        uSweepOn: { value: 0 },
-      },
-      ...OVER,
-      // 그래프 좌표는 y가 아래쪽이라 뒤집혀 비친다
-      side: DoubleSide,
-    })
-    // 그리는 순서: 바닥 → 둔덕의 몸(접지 그림자 포함) → 알갱이
+    const duneMaterial = (pass: number) =>
+      new ShaderMaterial({
+        vertexShader: DUNE_VERTEX,
+        fragmentShader: DUNE_FRAGMENT,
+        uniforms: {
+          uTopics: { value: context.topics },
+          uDunes: { value: this.dunes },
+          uEnter: { value: 0 },
+          uK: { value: 1 },
+          uDim: { value: 0 },
+          uSand: { value: sand },
+          uShadowColor: { value: unit(shadow) },
+          uGround: { value: sandTuning.ground },
+          uSweep: { value: this.sweep?.texture ?? null },
+          uSweepCover: { value: 1 },
+          uSweepOn: { value: 0 },
+          uFade: { value: 1 },
+          // 0: 접지 그림자만, 1: 둔덕의 몸만
+          uPass: { value: pass },
+        },
+        ...OVER,
+        // 그래프 좌표는 y가 아래쪽이라 뒤집혀 비친다
+        side: DoubleSide,
+      })
+    this.groundMaterial = duneMaterial(0)
+    this.bodyMaterial = duneMaterial(1)
+    // 그리는 순서: 바닥 → 모든 둔덕의 접지 그림자 → 둔덕의 몸 → 알갱이
+    this.grounds = new Mesh(new BufferGeometry(), this.groundMaterial)
+    this.grounds.frustumCulled = false
+    this.grounds.renderOrder = 1
     this.bodies = new Mesh(new BufferGeometry(), this.bodyMaterial)
     this.bodies.frustumCulled = false
-    this.bodies.renderOrder = 1
+    this.bodies.renderOrder = 2
     this.grains = new Points(new BufferGeometry(), this.material)
     this.grains.frustumCulled = false
-    this.grains.renderOrder = 2
-    this.object.add(this.floor.mesh, this.bodies, this.grains)
+    this.grains.renderOrder = 3
+    this.object.add(this.floor.mesh, this.grounds, this.bodies, this.grains)
   }
 
   build({ input, seed, tier, viewport }: FieldBuild) {
@@ -317,7 +331,7 @@ export class SandLayer implements FieldLayer {
     const colors = new Float32Array(n * 4 * 3)
     const index: number[] = []
     field.dunes.forEach((dune, i) => {
-      this.dunes.set([dune.radius, dune.height, 0, 0], dune.slot * 4)
+      this.dunes.set([dune.radius, dune.height, dune.form, dune.phase], dune.slot * 4)
       const [L, C, h] = toOklch(dune.color)
       const base = unit(fromOklch(L, C * 0.6, h))
       ;[
@@ -340,6 +354,12 @@ export class SandLayer implements FieldLayer {
     this.bodyGeometry?.dispose()
     this.bodyGeometry = body
     this.bodies.geometry = body
+    this.grounds.geometry = body
+  }
+
+  setFade(fade: number) {
+    for (const m of [this.material, this.bodyMaterial, this.groundMaterial, this.floor.material])
+      m.uniforms.uFade.value = fade
   }
 
   busy() {
@@ -362,11 +382,13 @@ export class SandLayer implements FieldLayer {
     u.uShadow.value = sandTuning.shadow
     u.uHighlight.value = sandTuning.highlight
     u.uBlur.value = sandTuning.blur
-    const b = this.bodyMaterial.uniforms
-    b.uEnter.value = f.enter
-    b.uK.value = f.camera.k
-    b.uDim.value = f.quiet
-    b.uGround.value = sandTuning.ground
+    for (const m of [this.groundMaterial, this.bodyMaterial]) {
+      const b = m.uniforms
+      b.uEnter.value = f.enter
+      b.uK.value = f.camera.k
+      b.uDim.value = f.quiet
+      b.uGround.value = sandTuning.ground
+    }
     const fl = this.floor.material.uniforms
     this.renderer.getDrawingBufferSize(this.buffer)
     fl.uPlane.value = [f.camera.planeLeft, f.camera.planeTop]
@@ -407,7 +429,7 @@ export class SandLayer implements FieldLayer {
     const active = f.clock - this.lastStamp < SWEEP_REST
     if (active) sweep.step(this.renderer, Math.min(f.dt, 0.05), stroke)
     const on = active ? 1 : 0
-    for (const m of [this.material, this.bodyMaterial, this.floor.material]) {
+    for (const m of [this.material, this.bodyMaterial, this.groundMaterial, this.floor.material]) {
       m.uniforms.uSweep.value = sweep.texture
       m.uniforms.uSweepCover.value = sweep.cover
       m.uniforms.uSweepOn.value = on
@@ -420,6 +442,7 @@ export class SandLayer implements FieldLayer {
     this.bodyGeometry?.dispose()
     this.material.dispose()
     this.bodyMaterial.dispose()
+    this.groundMaterial.dispose()
     this.floor.mesh.geometry.dispose()
     this.floor.material.dispose()
     this.tile.dispose()

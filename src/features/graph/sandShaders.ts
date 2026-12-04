@@ -3,19 +3,55 @@
 // 빛은 왼쪽 위에서 비스듬히 온다. 화면 좌표(y 아래쪽)와 점의 gl_PointCoord(원점 왼쪽 위)가 같은 방향이라 같은 벡터를 쓴다.
 import { LINK_STATE_GLSL } from './fieldEngine'
 import { SWEEP_READ_GLSL } from './sandSweep'
+import {
+  CRESCENT_BITE,
+  CRESCENT_OFFSET,
+  STAR_ARMS,
+  STAR_DEPTH,
+  WIND as WIND_DIR,
+} from './sandModel'
 import { MAX_LINKS, MAX_TOPICS } from './starfieldModel'
 
 /** 그림자 자리를 내려고 점을 알갱이보다 이만큼 크게 그린다 */
 export const GRAIN_PAD = 1.35
 
 const LIGHT = 'normalize(vec3(-0.45, -0.55, 0.7))'
-/** 바람 방향 (그래프 좌표, 단위 벡터). 바닥 물결 줄(22, 5)에 수직으로 분다 */
-const WIND = 'vec2(0.975, 0.222)'
+const REPOSE = Math.tan((34 * Math.PI) / 180).toFixed(4)
+/** 바람 방향 (그래프 좌표, 단위 벡터). 바닥 물결 줄(22, 5)에 수직으로 분다 (sandModel의 WIND) */
+const WIND = `vec2(${WIND_DIR[0]}, ${WIND_DIR[1]})`
+
+/**
+ * 둔덕의 생김새 (sandModel의 duneSdf, duneHeightAt와 같은 식). dune = (밑면 반지름, 꼭대기 높이, 생김새, 팔을 돌린 각).
+ * 생김새 0 돔, 1 성사구(팔 다섯), 2 바르한(바람 아래쪽이 파인 초승달)
+ */
+const DUNE_SHAPE = /* glsl */ `
+float duneSdf(vec2 p, vec4 dune) {
+  float R = max(1.0, dune.x);
+  float r = length(p);
+  if (dune.z > 0.5 && dune.z < 1.5) {
+    float edge = R * (0.86 + ${STAR_DEPTH.toFixed(3)} * cos(${STAR_ARMS.toFixed(1)} * atan(p.y, p.x) + dune.w));
+    return (r - edge) * 0.8;
+  }
+  if (dune.z > 1.5) {
+    vec2 c = ${WIND} * ${CRESCENT_OFFSET.toFixed(3)} * R;
+    return max(r - R, ${CRESCENT_BITE.toFixed(3)} * R - length(p - c));
+  }
+  return r - R;
+}
+float duneHeightAt(vec2 p, vec4 dune) {
+  float inside = -duneSdf(p, dune);
+  if (inside <= 0.0) return 0.0;
+  float H = dune.y;
+  float a = ${REPOSE} * inside;
+  float k = 0.6 * H;
+  float hh = max(k - abs(a - H), 0.0) / max(k, 1e-4);
+  return max(0.0, min(a, H) - hh * hh * k / 4.0);
+}
+`
 /** 바람에 밀리는 바닥 알갱이가 한 번에 가는 거리 (px) */
 const DRIFT = '36.0'
 /** 들어올 때 알갱이가 떨어지기 시작하는 높이 (px) */
 const FALL = '90.0'
-const REPOSE = Math.tan((34 * Math.PI) / 180).toFixed(4)
 
 /**
  * 둔덕 비탈의 명암. shade는 평평한 면을 1로 둔 빛의 세기다. 빛을 향한 비탈(> 1)만 밝은 면 색 쪽으로 밝히고
@@ -46,6 +82,7 @@ uniform vec3 uSand;
 uniform vec4 uDunes[${MAX_TOPICS}];
 uniform int uDuneCount;
 uniform vec2 uTilt;
+${DUNE_SHAPE}
 uniform sampler2D uSweep;
 uniform float uSweepCover;
 uniform float uSweepOn;
@@ -131,8 +168,8 @@ void main() {
       if (i >= uDuneCount) break;
       vec4 topic = uTopics[i];
       if (topic.w <= 0.0) continue;
-      float r = distance(p.xy, topic.xy) / max(1.0, uDunes[i].x);
-      presence = min(presence, mix(1.0, smoothstep(0.82, 1.0, r), topic.w));
+      float d = duneSdf(p.xy - topic.xy, uDunes[i]) / max(1.0, uDunes[i].x);
+      presence = min(presence, mix(1.0, smoothstep(-0.18, 0.0, d), topic.w));
     }
     p.z += drop * ${FALL};
   } else if (kind < 1.5) {
@@ -238,6 +275,8 @@ void main() {
 `
 
 export const SAND_FRAGMENT = /* glsl */ `
+// 테마를 바꿀 때 겹쳐 나타나는 정도 (평소 1)
+uniform float uFade;
 uniform float uShadow;
 uniform float uHighlight;
 uniform vec3 uShadowColor;
@@ -286,8 +325,8 @@ void main() {
   float spec = pow(max(dot(facet, normalize(sun + vec3(0.0, 0.0, 1.0))), 0.0), 28.0);
   color = mix(color, uRaised, clamp(spec * uHighlight * (0.45 + vSpark), 0.0, 1.0));
 
-  float a = body * vAlpha;
-  float sa = shade * vAlpha;
+  float a = body * vAlpha * uFade;
+  float sa = shade * vAlpha * uFade;
   // 미리 곱한 색: 알갱이를 그림자 위에 얹는다
   gl_FragColor = vec4(color * a + uShadowColor * sa * (1.0 - a), a + sa * (1.0 - a));
 }
@@ -309,7 +348,7 @@ attribute vec3 aColor;
 varying vec2 vLocal;
 varying vec3 vColor;
 varying float vAlpha;
-varying float vShoulder;
+varying vec4 vDune;
 varying float vLight;
 varying vec2 vWorld;
 varying float vGrain;
@@ -334,8 +373,7 @@ void main() {
   vAlpha = topic.w * smoothstep(0.0, 0.3, e);
   vReveal = e;
   vColor = aColor;
-  // 꼭대기 평평한 곳의 반지름 (밑면 반지름 1의 단위)
-  vShoulder = max(0.0, 1.0 - dune.y / (${REPOSE} * R));
+  vDune = dune;
   vLight = topic.z;
 }
 `
@@ -346,6 +384,8 @@ uniform vec3 uShadowColor;
 uniform vec3 uSand;
 uniform float uDim;
 uniform float uGround;
+uniform float uFade;
+uniform float uPass;
 uniform sampler2D uSweep;
 uniform float uSweepCover;
 uniform float uSweepOn;
@@ -353,11 +393,12 @@ uniform float uSweepOn;
 varying vec2 vLocal;
 varying vec3 vColor;
 varying float vAlpha;
-varying float vShoulder;
+varying vec4 vDune;
 varying float vLight;
 varying vec2 vWorld;
 varying float vGrain;
 varying float vReveal;
+${DUNE_SHAPE}
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -377,16 +418,18 @@ float grainNoise(vec2 world) {
 void main() {
   if (vAlpha <= 0.0) discard;
   vec3 sun = ${LIGHT};
-  // 접지 그림자: 빛 반대쪽(오른쪽 아래)으로 비킨 넓은 얼룩
-  vec2 sp = (vLocal - vec2(0.1, 0.13)) / 1.25;
-  float s2 = dot(sp, sp);
-  float ground = s2 < 1.0 ? exp(-s2 * 2.4) * (1.0 - s2) * uGround : 0.0;
+  float R = max(1.0, vDune.x);
+  // 들어올 때 가운데부터 넓어진다 (생김새를 작게 줄였다가 편다)
+  vec2 p = vLocal * R / max(0.001, vReveal);
+  // 접지 그림자: 빛 반대쪽(오른쪽 아래)으로 비킨, 같은 생김새의 넓고 흐린 얼룩
+  float gd = duneSdf((p - vec2(0.1, 0.13) * R) / 1.2, vDune) / R;
+  float ground = (1.0 - smoothstep(-0.55, 0.15, gd)) * uGround;
 
-  // 둔덕 면: 꼭대기 가장자리에서 밑면까지 비탈. 비탈의 법선은 바깥·위쪽을 본다
-  float r = length(vLocal);
-  float flank = smoothstep(vShoulder - 0.08, vShoulder + 0.08, r);
-  vec2 dir = vLocal / max(r, 1e-4);
-  vec3 n = normalize(vec3(dir * ${REPOSE} * flank, 1.0));
+  // 둔덕 면: 높이의 기울기로 법선을 구한다 (비탈은 바깥·위쪽을 본다)
+  float e = 1.0;
+  float gx = duneHeightAt(p + vec2(e, 0.0), vDune) - duneHeightAt(p - vec2(e, 0.0), vDune);
+  float gy = duneHeightAt(p + vec2(0.0, e), vDune) - duneHeightAt(p - vec2(0.0, e), vDune);
+  vec3 n = normalize(vec3(-gx / (2.0 * e), -gy / (2.0 * e), 1.0));
   float shade = dot(n, sun) / sun.z;
   // 쓸기 자국의 비탈도 빛을 받는다
   vec2 sw = sweepSlope(vWorld);
@@ -398,9 +441,16 @@ void main() {
   color = mix(color, uSand, 0.55 * dim + 0.3 * uDim);
   // 밑면 가장자리는 알갱이가 흩어지며 바닥으로 사라진다
   // 들어올 때 가운데부터 넓어진다
-  float body = 1.0 - smoothstep(0.86, 1.0, r / max(0.001, vReveal));
-  float a = body * 0.9 * vAlpha;
-  float ga = ground * vAlpha * (1.0 - 0.4 * dim);
-  gl_FragColor = vec4(color * a + uShadowColor * ga * (1.0 - a), a + ga * (1.0 - a));
+  float body = 1.0 - smoothstep(-0.14, 0.0, duneSdf(p, vDune) / R);
+  float a = body * 0.9 * vAlpha * uFade;
+  float ga = ground * vAlpha * (1.0 - 0.4 * dim) * uFade;
+  // 접지 그림자와 몸을 따로 그린다 (그림자를 먼저 모두 깔아 이웃 둔덕의 몸 위로 그림자가 얹히지 않게)
+  if (uPass < 0.5) {
+    if (ga <= 0.0) discard;
+    gl_FragColor = vec4(uShadowColor * ga, ga);
+  } else {
+    if (a <= 0.0) discard;
+    gl_FragColor = vec4(color * a, a);
+  }
 }
 `

@@ -5,20 +5,32 @@ import {
   BufferGeometry,
   CustomBlending,
   DynamicDrawUsage,
+  Group,
+  Mesh,
   OneFactor,
+  OneMinusSrcAlphaFactor,
   Points,
   ShaderMaterial,
 } from 'three'
 import { bridgePalette, topicRgb } from './bridgeSprites'
-import type { FieldBuild, FieldFrame, FieldLayer, FieldLayerContext } from './fieldEngine'
+import {
+  fullScreen,
+  type FieldBuild,
+  type FieldFrame,
+  type FieldLayer,
+  type FieldLayerContext,
+} from './fieldEngine'
 import { projectStar, type StarCamera } from './starfieldCamera'
 import { gravityTuning, stepGravity, type StarGravity } from './starfieldGravity'
 import { STAR_KIND, buildStarfield } from './starfieldModel'
-import { STAR_FRAGMENT, STAR_VERTEX } from './starfieldShaders'
+import { STAR_FRAGMENT, STAR_VERTEX, VEIL_FRAGMENT, VEIL_VERTEX } from './starfieldShaders'
 
 export class StarLayer implements FieldLayer {
-  readonly object: Points
+  readonly object = new Group()
   readonly clear = bridgePalette('dark').canvas
+  private readonly points: Points
+  private readonly veil: Mesh
+  private readonly veilMaterial: ShaderMaterial
   private readonly material: ShaderMaterial
   private readonly canvas: HTMLCanvasElement
   private readonly topics: Float32Array
@@ -52,6 +64,7 @@ export class StarLayer implements FieldLayer {
         uDpr: { value: 1 },
         uMaxPoint: { value: context.maxPoint },
         uViewport: { value: [1, 1] },
+        uFade: { value: 1 },
       },
       transparent: true,
       depthTest: false,
@@ -60,8 +73,38 @@ export class StarLayer implements FieldLayer {
       blendSrc: OneFactor,
       blendDst: OneFactor,
     })
-    this.object = new Points(new BufferGeometry(), this.material)
-    this.object.frustumCulled = false
+    this.points = new Points(new BufferGeometry(), this.material)
+    this.points.frustumCulled = false
+    this.points.renderOrder = 1
+    // 테마 전환 때만 보이는 바탕 막. 평소에는 렌더러의 바탕색이 같은 일을 한다
+    const clear = this.clear
+    this.veilMaterial = new ShaderMaterial({
+      vertexShader: VEIL_VERTEX,
+      fragmentShader: VEIL_FRAGMENT,
+      uniforms: {
+        uColor: { value: [clear[0] / 255, clear[1] / 255, clear[2] / 255] },
+        uFade: { value: 1 },
+      },
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      blending: CustomBlending,
+      blendSrc: OneFactor,
+      blendDst: OneMinusSrcAlphaFactor,
+      blendSrcAlpha: OneFactor,
+      blendDstAlpha: OneMinusSrcAlphaFactor,
+    })
+    this.veil = new Mesh(fullScreen(), this.veilMaterial)
+    this.veil.frustumCulled = false
+    this.veil.renderOrder = 0
+    this.veil.visible = false
+    this.object.add(this.veil, this.points)
+  }
+
+  setFade(fade: number) {
+    this.material.uniforms.uFade.value = fade
+    this.veilMaterial.uniforms.uFade.value = fade
+    this.veil.visible = fade < 1
   }
 
   build({ input, seed, tier, viewport }: FieldBuild) {
@@ -107,7 +150,7 @@ export class StarLayer implements FieldLayer {
     this.gravityMoving = false
     this.geometry?.dispose()
     this.geometry = geometry
-    this.object.geometry = geometry
+    this.points.geometry = geometry
   }
 
   busy({ entered, pointer }: { entered: boolean; pointer: boolean }) {
@@ -191,5 +234,7 @@ export class StarLayer implements FieldLayer {
   dispose() {
     this.geometry?.dispose()
     this.material.dispose()
+    this.veil.geometry.dispose()
+    this.veilMaterial.dispose()
   }
 }
