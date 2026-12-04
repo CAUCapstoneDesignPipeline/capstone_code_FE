@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Recommendation } from '../api'
 import {
-  isAnswerable,
-  leaveRecommendation,
-  markStale,
   mergeToast,
   REFRESHED_TOAST,
-  FRESHNESS_NOTICE,
   viewingIndex,
   cardAfterAnswer,
   closeCard,
@@ -86,22 +82,39 @@ describe('mergeRecommendations (11/04 회의)', () => {
     expect(added).toBe(0)
   })
 
-  it('보고 있는 카드와 그 앞 카드는 자리와 순서를 그대로 두고, 새 결과에 없어도 남긴다', () => {
+  it('보고 있는 카드와 그 앞 카드는 자리와 순서를 그대로 둔다', () => {
     const before = [rec('a'), rec('b'), rec('c'), rec('d')]
-    // c를 보는 중. 새 결과는 순서가 바뀌었고 a·b가 없다
-    const { cards } = mergeRecommendations(before, 'c', [rec('d'), rec('c'), rec('x')], {})
+    // c를 보는 중. 새 목록은 순서가 바뀌었다
+    const { cards } = mergeRecommendations(
+      before,
+      'c',
+      [rec('d'), rec('c'), rec('b'), rec('a'), rec('x')],
+      {},
+    )
     expect(ids(cards)).toEqual(['a', 'b', 'c', 'd', 'x'])
+  })
+
+  it('새 목록에 없는 카드는 보고 있는 카드여도 뺀다 (근거를 잃어 거둠). 그 자리의 다음 카드를 본다', () => {
+    const before = [rec('a'), rec('b'), rec('c'), rec('d')]
+    const merged = mergeRecommendations(before, 'c', [rec('a'), rec('d'), rec('x')], {})
+    expect(ids(merged.cards)).toEqual(['a', 'd', 'x'])
+    expect(merged.currentId).toBe('d')
   })
 
   it('뒤쪽은 새 결과의 BE 순서대로 다시 채운다', () => {
     const before = [rec('a'), rec('b'), rec('c'), rec('d')]
-    const { cards } = mergeRecommendations(before, 'a', [rec('d'), rec('x'), rec('b')], {})
+    const { cards } = mergeRecommendations(
+      before,
+      'a',
+      [rec('d'), rec('x'), rec('b'), rec('a')],
+      {},
+    )
     expect(ids(cards)).toEqual(['a', 'd', 'x', 'b'])
   })
 
   it('새 결과에 없는 뒤쪽 카드는 뺀다 (대기 카드도)', () => {
     const before = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => rec(id))
-    const { cards } = mergeRecommendations(before, 'a', [rec('b'), rec('e')], {})
+    const { cards } = mergeRecommendations(before, 'a', [rec('b'), rec('e'), rec('a')], {})
     expect(ids(cards)).toEqual(['a', 'b', 'e'])
   })
 
@@ -111,7 +124,7 @@ describe('mergeRecommendations (11/04 회의)', () => {
     const { cards } = mergeRecommendations(
       before,
       'a',
-      [rec('b'), rec('c'), rec('d'), rec('x')],
+      [rec('b'), rec('c'), rec('d'), rec('x'), rec('a')],
       answers,
     )
     expect(ids(cards)).toEqual(['a', 'd', 'x'])
@@ -120,7 +133,9 @@ describe('mergeRecommendations (11/04 회의)', () => {
   it('답해서 빠진 카드는 고정 범위를 셀 때 빼고 본다', () => {
     // a에 답해 빠짐 → b를 보는 중. 고정은 b까지 (a는 다시 넣지 않는다)
     const before = [rec('a'), rec('b'), rec('c')]
-    const { cards } = mergeRecommendations(before, 'b', [rec('a'), rec('c')], { a: 'known' })
+    const { cards } = mergeRecommendations(before, 'b', [rec('a'), rec('c'), rec('b')], {
+      a: 'known',
+    })
     expect(ids(cards)).toEqual(['b', 'c'])
   })
 
@@ -194,7 +209,7 @@ describe('mergeRecommendations (11/04 회의)', () => {
     const before = ['a', 'b', 'c', 'd'].map((id) => rec(id))
     const sending = new Set(['b'])
     const answered = { b: 'understood' } as const
-    const incoming = [rec('d'), rec('b', 'b 새 결론'), rec('x')]
+    const incoming = [rec('d'), rec('b', 'b 새 결론'), rec('x'), rec('a'), rec('c')]
 
     it('전송 중인 답의 카드는 덱에 남고, 화면에서는 숨긴다', () => {
       const { cards } = mergeRecommendations(before, 'c', incoming, answered, sending)
@@ -230,7 +245,7 @@ describe('mergeRecommendations (11/04 회의)', () => {
       const { cards } = mergeRecommendations(
         before,
         'c',
-        [rec('x'), rec('a')],
+        [rec('x'), rec('a'), rec('b'), rec('c')],
         { d: 'known' },
         new Set(['d']),
       )
@@ -239,8 +254,8 @@ describe('mergeRecommendations (11/04 회의)', () => {
     })
   })
 
-  it('합친 결과의 보고 있는 카드는 넘겨받은 카드 그대로다', () => {
-    const merged = mergeRecommendations([rec('a'), rec('b')], 'b', [rec('x')], {})
+  it('보고 있던 카드가 새 목록에 있으면 그 카드를 그대로 본다', () => {
+    const merged = mergeRecommendations([rec('a'), rec('b')], 'b', [rec('x'), rec('b')], {})
     expect(merged.currentId).toBe('b')
   })
 })
@@ -274,123 +289,37 @@ describe('viewingIndex', () => {
 
   it('합칠 때도 같은 규칙으로 보고 있는 카드를 정해 고정한다', () => {
     // 위와 같은 상태(6을 보는 중인데 6이 대기)에서 합치면 5까지 고정
-    const merged = mergeRecommendations(cards, '6', [rec('x')], {})
-    expect(ids(merged.cards)).toEqual(['1', '2', '3', '4', '5', 'x'])
+    const merged = mergeRecommendations(cards, '6', [rec('x'), ...cards], {})
+    expect(ids(merged.cards)).toEqual(['1', '2', '3', '4', '5', 'x', '6'])
     expect(merged.currentId).toBe('5')
   })
 })
 
-describe('근거가 바뀐 카드 (stale · evidence_lost, 11/04 회의)', () => {
-  const card = (
-    id: string,
-    freshness: Recommendation['freshness'] = 'current',
-    revision = 1,
-    conclusion = `${id} 결론`,
-  ) => ({ id, conclusion, freshness, revision }) as Recommendation
-  const statuses = (list: readonly Recommendation[]) => list.map((r) => r.freshness)
+describe('같은 id로 다시 온 카드 (revision)', () => {
+  const card = (id: string, revision = 1, conclusion = `${id} 결론`) =>
+    ({ id, conclusion, freshness: 'current', revision }) as Recommendation
 
-  it('freshness가 current인 카드만 답할 수 있다', () => {
-    expect(isAnswerable(rec('a'))).toBe(true)
-    expect(isAnswerable(card('a', 'stale'))).toBe(false)
-    expect(isAnswerable(card('a', 'evidence_lost'))).toBe(false)
-  })
-
-  it('stale·evidence_lost로 오면 내용은 그대로 두고 상태만 바꾼다', () => {
+  it('새 revision으로 오면 내용을 바꾸고 갱신으로 센다 (보고 있지 않은 카드도)', () => {
     const before = [card('a'), card('b'), card('c')]
     const merged = mergeRecommendations(
       before,
       'a',
-      [
-        card('b', 'stale', 0, 'b 바뀐 결론'),
-        card('c', 'evidence_lost', 0, 'c 바뀐 결론'),
-        card('a'),
-      ],
+      [card('a'), card('b', 2, 'b 새 결론'), card('c', 1, 'c 같은 revision 새 문장')],
       {},
     )
-    expect(ids(merged.cards)).toEqual(['a', 'b', 'c'])
-    expect(statuses(merged.cards)).toEqual(['current', 'stale', 'evidence_lost'])
-    expect(merged.cards.map((r) => r.conclusion)).toEqual(['a 결론', 'b 결론', 'c 결론'])
-    expect(merged.refreshed).toBe(0)
-  })
-
-  it('새 revision의 current로 오면 내용을 바꾸고 current로 되돌린다 (보고 있지 않은 카드도 센다)', () => {
-    const before = [card('a'), card('b', 'stale', 0), card('c', 'evidence_lost', 1)]
-    const merged = mergeRecommendations(
-      before,
-      'a',
-      [card('a'), card('b', 'current', 1, 'b 새 결론'), card('c', 'current', 2, 'c 새 결론')],
-      {},
-    )
-    expect(statuses(merged.cards)).toEqual(['current', 'current', 'current'])
-    expect(merged.cards.map((r) => r.conclusion)).toEqual(['a 결론', 'b 새 결론', 'c 새 결론'])
-    expect(merged.cards.every(isAnswerable)).toBe(true)
-    expect(merged.refreshed).toBe(2)
-  })
-
-  it('revision이 같거나 작은 current로 오면 막힌 카드는 그대로 둔다 (새 revision이 올 때까지)', () => {
-    const before = [card('a'), card('b', 'stale', 1)]
-    const merged = mergeRecommendations(before, 'a', [card('a'), card('b', 'current', 1)], {})
-    expect(statuses(merged.cards)).toEqual(['current', 'stale'])
-    expect(merged.refreshed).toBe(0)
-  })
-
-  it('고정된 카드(보고 있는 카드와 그 앞)도 상태가 바뀌고, 자리는 그대로다', () => {
-    const before = [card('a'), card('b'), card('c'), card('d')]
-    // c를 보는 중. 새 결과는 순서가 다르고 a는 evidence_lost, c는 stale, b는 새 revision
-    const merged = mergeRecommendations(
-      before,
-      'c',
-      [
-        card('d'),
-        card('c', 'stale'),
-        card('x'),
-        card('a', 'evidence_lost'),
-        card('b', 'current', 2, 'b 새 결론'),
-      ],
-      {},
-    )
-    expect(ids(merged.cards)).toEqual(['a', 'b', 'c', 'd', 'x'])
-    expect(statuses(merged.cards)).toEqual([
-      'evidence_lost',
-      'current',
-      'stale',
-      'current',
-      'current',
+    expect(merged.cards.map((r) => r.conclusion)).toEqual([
+      'a 결론',
+      'b 새 결론',
+      'c 같은 revision 새 문장',
     ])
-    expect(merged.cards[1].conclusion).toBe('b 새 결론')
-    expect(merged.currentId).toBe('c')
     expect(merged.refreshed).toBe(1)
   })
 
-  it('처음 보는 id가 막힌 상태로 오면 넣지 않는다 (새 추천으로 세지 않는다)', () => {
-    const merged = mergeRecommendations([card('a')], 'a', [card('a'), card('y', 'stale')], {})
-    expect(ids(merged.cards)).toEqual(['a'])
+  it('근거를 잃어 목록에서 빠진 카드는 조용히 빠진다 (새 추천으로 세지 않는다)', () => {
+    const merged = mergeRecommendations([card('a'), card('b'), card('c')], 'a', [card('c')], {})
+    expect(ids(merged.cards)).toEqual(['c'])
+    expect(merged.currentId).toBe('c')
     expect(merged.added).toBe(0)
-  })
-
-  it('막힌 카드에서 다른 카드로 넘어가면 빠지고, 빈 자리는 대기 카드가 채운다', () => {
-    const cards = [card('1'), card('2', 'stale'), card('3'), card('4'), card('5'), card('6')]
-    expect(ids(splitRecommendations(cards, {}).visible)).toEqual(['1', '2', '3', '4', '5'])
-    const after = leaveRecommendation(cards, '2')
-    const { visible, waiting } = splitRecommendations(after, {})
-    expect(ids(visible)).toEqual(['1', '3', '4', '5', '6'])
-    expect(waiting).toEqual([])
-    // evidence_lost도 같다
-    expect(ids(leaveRecommendation([card('a', 'evidence_lost'), card('b')], 'a'))).toEqual(['b'])
-  })
-
-  it('current 카드(새 revision으로 돌아온 카드 포함)에서 넘어가면 빼지 않는다', () => {
-    const cards = [card('a', 'current', 1), card('b')]
-    expect(ids(leaveRecommendation(cards, 'a'))).toEqual(['a', 'b'])
-    expect(ids(leaveRecommendation(cards, 'x'))).toEqual(['a', 'b'])
-  })
-
-  it('409면 그 카드를 stale로 바꾼다. 내용과 자리는 그대로', () => {
-    const cards = [card('a'), card('b'), card('c')]
-    const after = markStale(cards, 'b')
-    expect(ids(after)).toEqual(['a', 'b', 'c'])
-    expect(statuses(after)).toEqual(['current', 'stale', 'current'])
-    expect(after[1].conclusion).toBe('b 결론')
   })
 
   it('합친 뒤 알림: 새 추천과 내용 갱신을 한 문장으로, 없으면 null', () => {
@@ -398,12 +327,6 @@ describe('근거가 바뀐 카드 (stale · evidence_lost, 11/04 회의)', () =>
     expect(mergeToast(0, 1)).toBe(REFRESHED_TOAST)
     expect(mergeToast(2, 1)).toBe(`새 추천 2개 · ${REFRESHED_TOAST}`)
     expect(mergeToast(0, 0)).toBeNull()
-  })
-
-  it('상태 표시 문구', () => {
-    expect(FRESHNESS_NOTICE.stale?.title).toBe('근거가 바뀌었습니다')
-    expect(FRESHNESS_NOTICE.evidence_lost?.title).toBe('근거 문장이 삭제되었습니다')
-    expect(FRESHNESS_NOTICE.current).toBeUndefined()
   })
 })
 

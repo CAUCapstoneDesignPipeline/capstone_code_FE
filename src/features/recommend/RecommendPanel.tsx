@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   useEffect,
   useId,
+  useMemo,
   useLayoutEffect,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import {
   type Recommendation,
   type RecommendationEvidence,
 } from '../../api'
+import { cardsForNote } from '../../lib/openRecommendations'
 import { Banner } from '../../components/Banner'
 import { Button, PanelToggleButton } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
@@ -27,6 +29,7 @@ import {
   keys,
   useCapabilities,
   useNote,
+  useOpenRecommendations,
   useRecommendationAnswers,
   useRecommendationDeck,
   useRecommendations,
@@ -34,6 +37,7 @@ import {
 } from '../../data/queries'
 import {
   ALREADY_ANSWERED_TOAST,
+  ANSWER_BUTTONS,
   ANSWER_FAILED_TOAST,
   ANSWER_TOAST,
   closeCard,
@@ -51,12 +55,8 @@ import {
   UNRECORDED_NOTICE,
   UNSAVED_NOTICE,
   mergeRecommendations,
-  isAnswerable,
-  leaveRecommendation,
-  markStale,
   mergeToast,
   STALE_ANSWER_TOAST,
-  FRESHNESS_NOTICE,
   splitRecommendations,
   viewAfterAnswer,
   viewingIndex,
@@ -92,16 +92,9 @@ interface Props {
 }
 
 /**
- * 추천을 읽고 고르는 답 (Figma W3-22a Recommend/Actions).
- * '이해함'은 버튼이 없다. 카드를 노트에 끌어다 놓으면(또는 키보드로 넣으면) 이해함이다 (Issue #43, 11/18 회의).
- */
-const RESPONSES: { id: RecommendationAnswer; label: string; variant: 'primary' | 'secondary' }[] = [
-  { id: 'known', label: '알고 있던 내용', variant: 'secondary' },
-  { id: 'confused', label: '이해가 안 됨', variant: 'secondary' },
-]
-
-/**
- * 3단 레이아웃의 오른쪽 칸. 열린 노트의 추천(사용자가 모르는 지식)을 보인다.
+ * 3단 레이아웃의 오른쪽 칸. 열린 노트가 근거인 답할 수 있는 추천(사용자가 모르는 지식)을 보인다.
+ * 카드의 출처는 노트의 최신 작업이 아니라 답할 수 있는 추천 목록이다 (docs api/rules.md "추천 노출과 답", #106).
+ * 재분석에서 다시 나오지 않아도 근거 문장이 본문에 있으면 남고, 근거 노트 두 쪽 어디를 열어도 보인다.
  * 분석 중(W3-07) · 없음(W3-08) · 여러 개면 한 장씩 넘김(W3-09). 근거를 누르면 그 노트를 열고 문장을 강조한다(W3-12).
  * 카드는 노트별로 쌓인다 (11/04 회의). 다시 분석하는 동안에도 쌓인 카드를 그대로 두고 헤더 아래에 "분석 중"을 띄우며(W3-16),
  * 끝나면 새 추천을 합친다. 순서는 기본은 BE 순서, 단 지금 보고 있는 카드와 그 앞은 고정, 최대 5장 (mergeRecommendations).
@@ -113,21 +106,32 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
   const capabilities = useCapabilities()
   const off = capabilities?.discoveriesEnabled === false
   const job = useRecommendations(off ? null : noteId)
+  const open = useOpenRecommendations(!off && noteId !== null)
   const noteTitle = useNote(noteId ?? '', noteId !== null).data?.title ?? ''
   const { answers, sending, answer, readAnswers } = useRecommendationAnswers()
   const toast = useToast()
   const { deck, update, read } = useRecommendationDeck(off ? null : noteId)
-  const completedJob = job.data?.status === 'completed' ? job.data : null
-  // 끝난 작업을 아직 합치지 않았으면 합칠 때까지 분석 중으로 본다 (빈 화면이 잠깐 보이지 않게)
+  // 이 노트가 근거인 카드 (근거 A가 이 노트가 되게 돌려 둔다)
+  const incoming = useMemo(
+    () => (noteId !== null && open.data ? cardsForNote(open.data.recommendations, noteId) : null),
+    [open.data, noteId],
+  )
+  const loadedAt = open.dataUpdatedAt
+  // 분석 중이거나, 받은 목록을 아직 합치지 않았으면 분석 중으로 본다 (빈 화면이 잠깐 보이지 않게)
   const pending =
-    job.data?.status === 'pending' || (completedJob !== null && completedJob.id !== deck.jobId)
+    job.data?.status === 'pending' ||
+    (noteId !== null && !off && open.isPending) ||
+    (incoming !== null && loadedAt !== deck.mergedAt)
 
   // 답한 카드는 빼고(W3-10·11) 앞 5장만 보인다. 나머지는 대기하다 카드가 빠지면 끝에 붙는다.
   const { visible: list, waiting } = splitRecommendations(deck.cards, answers)
-  // 마지막으로 합친 추천이 있었는데 남은 카드가 없으면 모두 답한 것이다 (W3-11)
+  // 들어온 카드가 있었는데 남은 카드가 없으면 모두 답한 것이다 (W3-11)
   const allAnswered = list.length === 0 && deck.offered > 0
   // 마지막 작업이 분석 실패로 끝났다. 남은 카드가 없으면 "추천 없음"과 다른 실패 화면을 보인다 (11/04 회의)
-  const failed = list.length === 0 && deck.failed
+  const failed =
+    list.length === 0 &&
+    job.data?.status === 'completed' &&
+    job.data.outcome === 'RECOMMENDATION_FAILED'
 
   // 여러 개면 한 장씩 (W3-09). 기본은 BE 순서, 단 지금 보고 있는 카드와 그 앞은 고정, 최대 5장.
   // 보고 있는 카드는 노트별로 id로 기억한다. 앞의 카드가 빠지거나(답함) 원래 자리로 돌아와도(전송 실패),
@@ -135,52 +139,30 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
   const index = viewingIndex(list, waiting, deck.currentId)
   const current = list[index] ?? null
   const show = (currentId: string | null) => update((d) => ({ ...d, currentId }))
-  // 근거가 바뀌었거나 지워진 카드(stale·evidence_lost)를 보다가 다른 카드로 가면 그 카드를 뺀다 (11/04 회의).
-  // 빈 자리는 대기 카드가 채운다.
-  const goTo = (i: number) => {
-    const target = list[i]?.id ?? null
-    const leaving = current?.id ?? null
-    update((d) => ({
-      ...d,
-      cards: leaving === null ? d.cards : leaveRecommendation(d.cards, leaving),
-      currentId: target,
-    }))
-  }
+  const goTo = (i: number) => show(list[i]?.id ?? null)
 
-  // 작업이 끝나면 쌓인 카드와 합친다. 처음 받으면 BE 순서대로 앞 5장을 보이고 첫 카드를 본다.
-  // 분석 실패로 끝난 작업은 합치지 않는다(쌓인 카드는 그대로). 추천 없음은 빈 결과로 합친다.
+  // 목록이 새로 오면(분석이 끝났거나, 다른 화면에서 답했거나, 다시 받을 때) 쌓인 카드와 합친다.
+  // 처음 받으면 목록 순서대로 앞 5장을 보이고 첫 카드를 본다. 근거를 잃은 카드는 목록에서 빠지므로 뒤쪽에서 조용히 빠진다.
   useEffect(() => {
-    if (!completedJob) return
+    if (incoming === null) return
     const before = read()
-    if (before.jobId === completedJob.id) return
-    if (completedJob.outcome === 'RECOMMENDATION_FAILED') {
-      // 남은 카드가 있으면 카드를 계속 보이고 실패 화면은 띄우지 않는다
-      const remaining = splitRecommendations(before.cards, answers).visible.length
-      update((d) => ({ ...d, jobId: completedJob.id, failed: remaining === 0 }))
-      return
-    }
-    const merged = mergeRecommendations(
-      before.cards,
-      before.currentId,
-      completedJob.recommendations,
-      answers,
-      sending,
-    )
+    if (before.mergedAt === loadedAt) return
+    const merged = mergeRecommendations(before.cards, before.currentId, incoming, answers, sending)
     update(() => ({
       cards: merged.cards,
       currentId: merged.currentId,
-      jobId: completedJob.id,
-      offered: merged.offered,
-      failed: false,
+      mergedAt: loadedAt,
+      offered: before.offered + merged.added,
     }))
     // 처음 받을 때(합친 적이 없을 때)는 카드가 곧 보이므로 알리지 않는다.
     // 패널이 숨어 있으면 펴기 버튼의 배지(W3-14b)가 알린다.
     // 새 revision으로 내용이 바뀐 카드가 있으면, 보고 있는 카드가 아니어도 "내용이 갱신되었습니다"를 함께 알린다.
     const message = mergeToast(merged.added, merged.refreshed)
-    if (before.jobId !== null && message && !hidden) toast('info', message)
-  }, [completedJob, answers, sending, hidden, read, update, toast])
+    if (before.mergedAt !== 0 && message && !hidden) toast('info', message)
+  }, [incoming, loadedAt, answers, sending, hidden, read, update, toast])
 
   const [view, setView] = useState<'recommend' | 'chat'>('recommend')
+
   // 카드별 챗봇 대화. 추천으로 돌아갔다 와도 같은 카드면 대화를 이어 간다. 다른 카드로 열면 새 대화다.
   // BE가 대화를 저장하지 않아 새로 고치면 사라진다 (docs PR #22).
   const chat = useChatSession()
@@ -197,8 +179,8 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
 
   /** 답하면 이 카드는 빠지고 같은 자리에 다음 카드가 온다. '이해가 안 됨'은 카드를 남기고 챗봇으로 */
   function respond(id: RecommendationAnswer) {
-    // 막힌 카드(stale·evidence_lost)와 노트에 넣는 중인 카드에는 답하지 않는다 (버튼도 막혀 있다)
-    if (!current || !isAnswerable(current) || flow.isWorking(current.id)) return
+    // 노트에 넣는 중인 카드에는 답하지 않는다 (버튼도 막혀 있다)
+    if (!current || flow.isWorking(current.id)) return
     const message = ANSWER_TOAST[id]
     const answeredId = current.id
     // 카드가 빠지면 같은 자리에 오는 다음 카드를 본다 (W3-10)
@@ -213,12 +195,12 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
         if (message) toast('info', message)
       },
       (e: unknown) => {
-        // 409 RECOMMENDATION_STALE: 근거가 바뀌었거나 사라진 추천에는 답할 수 없다 (11/04 회의). 답은 이미 되돌려졌다.
-        // 카드를 빼지 않고 stale로 바꿔 그 카드를 다시 보여 이유를 알린다. 챗봇으로 넘어갔으면 추천으로 돌아온다.
+        // 409 RECOMMENDATION_STALE: 그 사이 근거 문장이 본문에서 사라졌다. 답은 기록되지 않았고 이미 되돌려졌다.
+        // 답할 수 없는 카드는 두지 않으므로 거두고 이유를 알린다. 챗봇으로 넘어갔으면 추천으로 돌아온다.
         if (isRecommendationStale(e)) {
-          update((d) => ({ ...d, cards: markStale(d.cards, answeredId), currentId: answeredId }))
+          update((d) => closeCard(d, answeredId, readAnswers()))
           if (id === 'confused') setView('recommend')
-          toast('error', STALE_ANSWER_TOAST)
+          toast('info', STALE_ANSWER_TOAST)
           return
         }
         // 409 REVIEW_CONFLICT: 다른 창 등에서 이미 최종 답을 남긴 추천이다. 답한 카드로 보고 뺀다.
@@ -294,7 +276,7 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
   /** 카드를 노트의 자리 pos에 넣고 저장한 뒤, 성공하면 '이해함'으로 남긴다. 이 패널의 노트에만 넣는다 */
   async function insertCard(id: string, pos: number) {
     const card = list.find((r) => r.id === id)
-    if (!card || !isAnswerable(card)) return
+    if (!card) return
     notify(await flow.insert(id, insertedKnowledgeMarkdown(card), pos, noteId))
   }
   /** 열린 노트가 이 패널의 노트인지 (카드는 그 노트에만 넣는다) */
@@ -611,20 +593,13 @@ function RecommendView({
   onOpenEvidence: (side: 'a' | 'b', evidence: RecommendationEvidence) => void
 }) {
   const { evidenceA, evidenceB, externalKnowledge } = recommendation
-  // 근거가 바뀌었거나(stale) 지워진(evidence_lost) 카드: 카드 위에 알리고 답 버튼을 모두 막는다 (11/04 회의)
-  const notice = FRESHNESS_NOTICE[recommendation.freshness]
-  const locked = !isAnswerable(recommendation)
-  const draggable = !locked && insert.available
+  const draggable = insert.available
   const helpId = useId()
   // 노트에 넣었지만 끝나지 않은 카드: 카드 위에 알리고 "다시 시도"만 할 수 있다
   const stuck = insert.pending === 'unsaved' || insert.pending === 'unanswered'
   // 넣기·저장·'이해함'이 진행 중이면 다른 답 버튼도 막는다 (known이 먼저 기록되지 않게)
   const working = insert.pending === 'working'
-  const bodyClass = [
-    styles.body,
-    !locked && !stuck ? styles.card : '',
-    insert.dragging ? styles.dragging : '',
-  ]
+  const bodyClass = [styles.body, !stuck ? styles.card : '', insert.dragging ? styles.dragging : '']
     .filter(Boolean)
     .join(' ')
   return (
@@ -636,8 +611,7 @@ function RecommendView({
         onDragStart={draggable ? insert.onDragStart : undefined}
         onDragEnd={insert.onDragEnd}
       >
-        {notice && <Banner kind="alert" title={notice.title} description={notice.description} />}
-        {!locked && stuck && (
+        {stuck && (
           <Banner
             kind="alert"
             title={(insert.pending === 'unsaved' ? UNSAVED_NOTICE : UNRECORDED_NOTICE).title}
@@ -651,7 +625,7 @@ function RecommendView({
             }
           />
         )}
-        {!locked && !stuck && (
+        {!stuck && (
           <>
             {/* W3-22a Recommend/DragHint. 키보드로는 여기서 집어 넣는다 */}
             <button
@@ -707,12 +681,12 @@ function RecommendView({
 
       <div className={styles.footer}>
         <div className={styles.actions} role="group" aria-label="이 추천에 대한 답">
-          {RESPONSES.map((r) => (
+          {ANSWER_BUTTONS.map((r) => (
             <Button
               key={r.id}
               variant={r.variant}
               className={styles.action}
-              disabled={locked || working}
+              disabled={working}
               onClick={() => onRespond(r.id)}
             >
               {r.label}

@@ -612,7 +612,7 @@ describe('추천 (v0.4.0-draft)', () => {
     )
   })
 
-  it('다시 분석하면 같은 추천은 같은 id(결론은 조금 바뀜), 그대로인 카드 하나는 빠지고, 새 id가 더해진다', async () => {
+  it('다시 분석하면 같은 추천은 같은 id(결론은 조금 바뀜)이고, 이번에 안 나온 추천도 근거가 남아 있으면 남는다', async () => {
     const a = (await call('POST', '/notes', { title: 'A', body: '**가** **나** **다** **라**' }))
       .data
     await call('POST', '/notes', { title: 'B', body: '**가** **나** **다** **라**' })
@@ -628,51 +628,49 @@ describe('추천 (v0.4.0-draft)', () => {
     expect(first.every((r) => r.freshness === 'current' && r.revision === 1)).toBe(true)
     const firstIds = first.map((r) => r.id)
 
-    const second = await run()
-    const kept = second.filter((r) => firstIds.includes(r.id))
-    expect(kept).toHaveLength(3)
-    expect(kept.every((r) => r.conclusion.includes('2번째 분석'))).toBe(true)
-    expect(second.filter((r) => !firstIds.includes(r.id))).toHaveLength(3)
+    // 2회차는 하나를 빼고 새 id 셋을 더한다. 작업 응답은 노트의 답할 수 있는 추천 가운데 5개다
+    await run()
+    const open = (await call('GET', '/recommendations')).data.recommendations as (Rec & {
+      status: string
+    })[]
+    expect(open).toHaveLength(7)
+    expect(firstIds.every((id) => open.some((r) => r.id === id))).toBe(true)
+    expect(open.every((r) => r.freshness === 'current' && r.status === 'pending')).toBe(true)
+    const revised = open.find((r) => r.revision === 2)
+    expect(revised?.conclusion).toContain('근거 갱신 rev 2')
 
-    // 2회차 역할: stale · evidence_lost · 새 revision의 current · 그대로(빠짐)
-    const byId = new Map(second.map((r) => [r.id, r]))
-    const stale = byId.get(firstIds[0])!
-    const lost = byId.get(firstIds[1])!
-    const revised = byId.get(firstIds[2])!
-    expect(stale.freshness).toBe('stale')
-    expect(lost.freshness).toBe('evidence_lost')
-    expect(revised).toMatchObject({ freshness: 'current', revision: 2 })
-    expect(byId.has(firstIds[3])).toBe(false)
-
-    // current가 아닌 추천에 답하면 409, current면 204 (같은 id로 다시 와도 답을 받는다)
-    const feedback = (id: string) =>
-      call('POST', `/recommendations/${id}/feedback`, { action: 'known' })
-    for (const blocked of [stale, lost]) {
-      const conflict = await feedback(blocked.id)
-      expect(conflict.status).toBe(409)
-      expect(errorCode(conflict)).toBe('RECOMMENDATION_STALE')
-    }
-    expect((await feedback(revised.id)).status).toBe(204)
+    // 이번에 안 나온 추천에도 답할 수 있다
+    const dropped = firstIds.find(
+      (id) => !open.find((r) => r.id === id)?.conclusion.includes('2번째'),
+    )
+    expect(dropped).toBeDefined()
+    expect(
+      (await call('POST', `/recommendations/${dropped}/feedback`, { action: 'known' })).status,
+    ).toBe(204)
+    expect(
+      (await call('GET', '/recommendations')).data.recommendations.some(
+        (r: { id: string }) => r.id === dropped,
+      ),
+    ).toBe(false)
   })
 
-  it('stale이던 추천은 다음 회차에 같은 id의 새 revision(current)으로 온다', async () => {
-    const a = (await call('POST', '/notes', { title: 'A', body: '**가** **나** **다** **라**' }))
-      .data
-    await call('POST', '/notes', { title: 'B', body: '**가** **나** **다** **라**' })
-    const run = async () =>
-      (
-        await settledRecommendation(
-          (await call('POST', `/notes/${a.id}/recommendation-jobs`)).data.id,
-        )
-      ).recommendations as { id: string; freshness: string; revision: number }[]
-    await run()
-    const second = await run()
-    const third = await run()
-    const staleIds = second.filter((r) => r.freshness === 'stale').map((r) => r.id)
-    expect(staleIds.length).toBeGreaterThan(0)
-    for (const id of staleIds) {
-      expect(third.find((r) => r.id === id)).toMatchObject({ freshness: 'current', revision: 2 })
-    }
+  it('근거 노트 두 쪽 어디서 받아도 같은 추천이고, 근거 A는 받은 노트다', async () => {
+    const a = (await call('POST', '/notes', { title: 'A', body: '**공유**한다.' })).data
+    const b = (await call('POST', '/notes', { title: 'B', body: '**공유**된다.' })).data
+    const fromA = (
+      await settledRecommendation(
+        (await call('POST', `/notes/${a.id}/recommendation-jobs`)).data.id,
+      )
+    ).recommendations
+    // B는 따로 분석하지 않았지만, B의 작업도 같은 추천을 B 쪽으로 돌려 준다
+    const fromB = (
+      await settledRecommendation(
+        (await call('POST', `/notes/${b.id}/recommendation-jobs`)).data.id,
+      )
+    ).recommendations
+    expect(fromB.map((r: { id: string }) => r.id)).toEqual(fromA.map((r: { id: string }) => r.id))
+    expect(fromB[0].evidenceA.noteId).toBe(b.id)
+    expect(fromB[0].evidenceB.noteId).toBe(a.id)
   })
 
   it('이어질 노트가 없으면 NO_RECOMMENDATIONS + 빈 배열, 없는 작업·노트는 404', async () => {
@@ -1218,7 +1216,7 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect((await level()).unassigned?.hasConfused).toBe(false)
     })
 
-    it('근거를 지웠다 되돌려도 같은 추천의 이해 안 됨 표시가 되살아나지 않는다', async () => {
+    it('근거를 지우면 이해 안 됨 표시가 사라지고, 되돌리면 같은 추천의 표시가 되살아난다', async () => {
       const notes = []
       const body = '**WAL**을 기록한다.'
       for (const title of ['복원 A', '복원 B']) {
@@ -1239,23 +1237,14 @@ describe('Galaxy 그래프 (계약 TopicGraph · BE #143, --galaxy-demo)', () =>
       expect(cardId).not.toBe('')
       await call('POST', `/recommendations/${cardId}/feedback`, { action: 'confused' })
       await call('PUT', `/notes/${notes[0].id}`, { title: notes[0].title, body: '', version: 1 })
+      expect((await call('GET', '/graph/search?q=WAL')).data.results[0].confused).toBe(false)
+      const lost = await call('POST', `/recommendations/${cardId}/feedback`, { action: 'known' })
+      expect(errorCode(lost)).toBe('RECOMMENDATION_STALE')
       await call('PUT', `/notes/${notes[0].id}`, { title: notes[0].title, body, version: 2 })
-      expect((await call('GET', '/graph/search?q=WAL')).data.results[0].confused).toBe(false)
+      expect((await call('GET', '/graph/search?q=WAL')).data.results[0].confused).toBe(true)
       expect(
-        errorCode(await call('POST', `/recommendations/${cardId}/feedback`, { action: 'known' })),
-      ).toBe('RECOMMENDATION_STALE')
-      const replay = (await call('POST', `/notes/${notes[0].id}/recommendation-jobs`)).data
-      let replayed: { id: string; freshness: string; revision: number } | undefined
-      for (let i = 0; i < 100; i++) {
-        const job = (await call('GET', `/recommendation-jobs/${replay.id}`)).data
-        if (job.status === 'completed') {
-          replayed = job.recommendations.find((r: { id: string }) => r.id === cardId)
-          break
-        }
-        await new Promise((r) => setTimeout(r, 10))
-      }
-      expect(replayed).toMatchObject({ revision: 1, freshness: 'evidence_lost' })
-      expect((await call('GET', '/graph/search?q=WAL')).data.results[0].confused).toBe(false)
+        (await call('POST', `/recommendations/${cardId}/feedback`, { action: 'known' })).status,
+      ).toBe(204)
     })
 
     it('같은 키워드의 다른 confused 추천은 유지하고 근거 노트가 삭제되면 해제한다', async () => {

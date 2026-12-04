@@ -2,13 +2,12 @@
 // 사용자가 모르는 지식 추천(v0.4.0-draft)을 흉내 낸다. 실제 BE·AI는 키워드 그래프와 LLM으로 만든다.
 // 규칙: 본문에서 **굵게** 쓴 말을 키워드로 본다. 요청한 노트와 다른 노트가 같은 키워드를 쓰면,
 // 그 키워드가 들어간 문장을 두 노트에서 하나씩 골라 근거 A·B로 삼는다. 외부 지식과 결론은 정해 둔 예시 문장이다.
-// 같은 추천(같은 두 노트 + 같은 키워드)은 다시 분석해도 같은 id다 (BE가 지문으로 묶는 것을 흉내 낸다).
+// 같은 추천(같은 두 노트 + 같은 키워드)은 어느 노트에서 분석해도 같은 id다 (BE가 지문으로 묶는 것을 흉내 낸다).
 // 같은 노트를 다시 분석하면(2회차부터) 패널의 합치기(11/04 회의)를 확인할 수 있게 일부러 결과를 흔든다:
 // 같은 id 카드는 결론을 조금 바꾸고, 역할이 '그대로'인 카드 하나는 빼고, 새 id 카드 3개를 더하고, 순서를 섞는다.
-// 또 근거가 바뀐 카드 처리(11/04 회의)를 확인할 수 있게, 같은 id 카드에 회차마다 돌아가며 역할을 준다
-// (statusRole): stale · evidence_lost · 새 revision(current) · 그대로(current).
-// 이번 회차에 stale이던 카드는 다음 회차에 새 revision으로 돌아온다. evidence_lost였던 카드는 다음 회차에도
-// 같은 revision이면 evidence_lost를 유지한다. freshness·revision·outcome은 docs PR #22를 따른다.
+// 같은 id 카드에는 회차마다 돌아가며 역할을 준다(statusRole). 'revised'면 새 revision으로 결론이 바뀐다.
+// 추천은 작업이 아니라 지문 단위다(docs api/rules.md "추천 노출과 답"). 이번 회차에 빠진 카드도 근거 문장이 본문에 있으면
+// 답 대기로 남는다. 근거 상태는 요청할 때마다 지금 본문과 대조한다(문장을 되돌리면 다시 나온다).
 // 외부 지식은 지금 AI가 만들지 않아 기본은 null이다 (AI #19). external 옵션을 켜면 예시 외부 지식을 준다.
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -34,7 +33,7 @@ export function statusRole(i, round) {
   return ROLES[(i + 2 * round) % ROLES.length]
 }
 
-/** 지문 → UUID 모양의 고정 id. 같은 지문이면 늘 같은 id다 */
+/** 지문 → UUID 모양의 고정 id. 같은 지문이면 늘 같은 id다. 노트 쌍은 순서와 관계없이 같은 지문이 되게 정렬해 넣는다 */
 function fingerprintId(/** @type {string} */ text) {
   const h = createHash('sha1').update(text).digest('hex')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
@@ -118,11 +117,10 @@ export function buildRecommendations(
     /** @type {(typeof pairs)[number]} */ p,
     /** @type {string} */ id,
     /** @type {string} */ conclusion,
-    /** @type {'current' | 'stale' | 'evidence_lost'} */ freshness = 'current',
   ) => ({
     id,
     revision: revisions.get(id) ?? 1,
-    freshness,
+    freshness: /** @type {const} */ ('current'),
     evidenceA: p.A,
     evidenceB: p.B,
     externalKnowledge: external ? EXTERNAL : null,
@@ -130,7 +128,7 @@ export function buildRecommendations(
     relatedKeywords: p.shared,
   })
   let out = pairs.map((p, i) => {
-    const id = fingerprintId(`${note.id}|${p.other.id}|${p.key}`)
+    const id = fingerprintId(`${[note.id, p.other.id].sort().join('|')}|${p.key}`)
     const conclusion = `'${note.title}'와 '${p.other.title}'는 '${p.label}'로 이어집니다. (가짜 서버의 예시 결론)${again}`
     if (round === 1) return card(p, id, conclusion)
     const role = statusRole(i, round)
@@ -139,7 +137,7 @@ export function buildRecommendations(
       revisions.set(id, revision)
       return card(p, id, `${conclusion} [근거 갱신 rev ${revision}]`)
     }
-    return card(p, id, conclusion, role === 'current' ? 'current' : role)
+    return card(p, id, conclusion)
   })
   if (round > 1 && pairs.length > 0) {
     // 역할이 '그대로'(current)인 카드 하나는 이번 결과에서 빠진다 (막힌 카드·갱신 카드는 늘 보이게)
@@ -166,11 +164,15 @@ export function buildRecommendations(
 /** 최종 답. 이 답 뒤 다른 답은 409 REVIEW_CONFLICT다 (docs PR #22) */
 const FINAL = new Set(['understood', 'known'])
 
+/** 노트별 추천 작업이 돌려주는 카드 수 (계약: 한 작업에 최대 5개) */
+const JOB_CARD_LIMIT = 5
+
 /**
  * 추천 작업. 같은 노트에 끝나지 않은 작업이 있으면 그 작업을 돌려준다. runMs 뒤에 끝난다.
- * 끝나면 outcome으로 이유를 구분한다 (11/4 결정, BE #74): 추천 있음 RECOMMENDED · 없음 NO_RECOMMENDATIONS.
- * fail이면 AI 서버가 꺼진 것처럼 RECOMMENDATION_FAILED + 빈 배열로 끝난다 (--fail-analysis).
- * @param {{ getNote: (id: string) => NoteLike | undefined, allNotes: () => NoteLike[], now: () => string }} deps
+ * 끝난 작업의 recommendations는 조회할 때 그 노트가 근거인 답할 수 있는 추천이다 (docs api/rules.md "추천 노출과 답").
+ * outcome은 추천 있음 RECOMMENDED · 없음 NO_RECOMMENDATIONS. fail이면 RECOMMENDATION_FAILED + 빈 배열로 끝난다 (--fail-analysis).
+ * @param {{ getNote: (id: string) => NoteLike | undefined, allNotes: () => NoteLike[], now: () => string,
+ *   topicOf?: (noteId: string) => { id: string, name: string } }} deps topicOf는 노트의 지금 최상위 주제 (미분류는 none)
  * @param {{ runMs?: number, fail?: boolean, external?: boolean }} [options]
  */
 export function createRecommendationQueue(deps, options = {}) {
@@ -181,36 +183,86 @@ export function createRecommendationQueue(deps, options = {}) {
   const active = new Map()
   /** @type {Map<string, string | null>} 추천 id → 받은 답 (아직 없으면 null) */
   const feedback = new Map()
+  /** @type {Map<string, string>} 추천 id → 상태를 정한 답의 시각 (최종 답은 처음 것, 아니면 최근 것) */
+  const answeredAt = new Map()
   /** @type {Map<string, number>} 노트 → 끝난 추천 작업 수 (다시 분석한 회차) */
   const rounds = new Map()
   /** @type {Map<string, number>} 추천 id → 마지막으로 준 revision */
   const revisions = new Map()
-  /** @type {Map<string, string>} 추천 id → 마지막으로 준 freshness. current가 아니면 답에 409 */
-  const freshness = new Map()
-  /** @type {Map<string, any>} 추천 id → 마지막으로 준 카드 */
+  /** @type {Map<string, any>} 추천 id → 가장 새 카드 (evidenceA는 그 카드를 낸 작업이 요청한 노트) */
   const cards = new Map()
+  /** @type {Map<string, string>} 추천 id → 가장 새 카드가 나온 시각 */
+  const createdAt = new Map()
+  const unassigned = { id: 'none', name: '미분류' }
 
-  // 소실된 근거는 같은 revision에서 본문을 되돌려도 되살리지 않는다.
-  function refreshEvidence() {
-    for (const [id, card] of cards) {
-      const intact = [card.evidenceA, card.evidenceB].every((e) => {
-        const note = deps.getNote(e.noteId)
-        return note && note.body.includes(e.quote)
-      })
-      if (!intact) {
-        card.freshness = 'evidence_lost'
-        freshness.set(id, 'evidence_lost')
-      }
+  /** 근거 문장이 모두 지금 본문에 그대로 있는지 (노트가 지워졌으면 false) @param {any} card */
+  function intact(card) {
+    return [card.evidenceA, card.evidenceB].every((/** @type {Evidence} */ e) => {
+      const note = deps.getNote(e.noteId)
+      return note !== undefined && note.body.includes(e.quote)
+    })
+  }
+
+  /** 카드의 근거 offset·제목·version을 지금 노트에 맞춘다 @param {Evidence} e */
+  function current(e) {
+    const note = deps.getNote(e.noteId)
+    if (!note) return e
+    const start = note.body.indexOf(e.quote)
+    return {
+      ...e,
+      noteTitle: note.title,
+      noteVersion: note.version,
+      startOffset: start < 0 ? e.startOffset : start,
+      endOffset: start < 0 ? e.endOffset : start + e.quote.length,
     }
   }
 
-  return {
-    refreshEvidence,
+  /** 답할 수 있는 추천: 최종 답이 없고 근거가 살아 있다. 새로 나온 순 */
+  function open() {
+    const out = []
+    for (const [id, card] of cards) {
+      const action = feedback.get(id) ?? null
+      if (action !== null && action !== 'confused') continue
+      if (!intact(card)) continue
+      const evidenceA = current(card.evidenceA)
+      const evidenceB = current(card.evidenceB)
+      out.push({
+        ...card,
+        freshness: 'current',
+        evidenceA,
+        evidenceB,
+        status: action === 'confused' ? 'confused' : 'pending',
+        topicA: deps.topicOf?.(evidenceA.noteId) ?? unassigned,
+        topicB: deps.topicOf?.(evidenceB.noteId) ?? unassigned,
+        createdAt: createdAt.get(id) ?? deps.now(),
+      })
+    }
+    return out.sort((x, y) => y.createdAt.localeCompare(x.createdAt) || x.id.localeCompare(y.id))
+  }
 
+  /** 이 노트가 근거인 카드. evidenceA가 이 노트가 되게 돌린다 @param {string} noteId */
+  function cardsFor(noteId) {
+    return open()
+      .filter((r) => r.evidenceA.noteId === noteId || r.evidenceB.noteId === noteId)
+      .map(({ status: _s, topicA: _a, topicB: _b, createdAt: _c, ...card }) =>
+        card.evidenceA.noteId === noteId
+          ? card
+          : { ...card, evidenceA: card.evidenceB, evidenceB: card.evidenceA },
+      )
+  }
+
+  /** @param {string} id @param {any} card */
+  function remember(id, card) {
+    cards.set(id, card)
+    createdAt.set(id, deps.now())
+    if (!feedback.has(id)) feedback.set(id, null)
+  }
+
+  return {
     /** @param {NoteLike} note */
     request(note) {
       const running = active.get(note.id)
-      if (running) return { ...jobs.get(running) }
+      if (running) return { ...jobs.get(running), recommendations: [] }
       const job = {
         id: randomUUID(),
         noteId: note.id,
@@ -224,30 +276,19 @@ export function createRecommendationQueue(deps, options = {}) {
       active.set(note.id, job.id)
       setTimeout(() => {
         active.delete(note.id)
-        const current = deps.getNote(note.id)
+        const now = deps.getNote(note.id)
         const round = (rounds.get(note.id) ?? 0) + 1
         rounds.set(note.id, round)
         const recommendations =
-          current && !options.fail
-            ? buildRecommendations(current, deps.allNotes(), round, revisions, options.external)
+          now && !options.fail
+            ? buildRecommendations(now, deps.allNotes(), round, revisions, options.external)
             : []
-        for (const r of recommendations) {
-          // 같은 id로 다시 온 추천은 이미 받은 답을 지우지 않는다
-          if (!feedback.has(r.id)) feedback.set(r.id, null)
-          if (freshness.get(r.id) === 'evidence_lost' && cards.get(r.id)?.revision === r.revision)
-            r.freshness = 'evidence_lost'
-          freshness.set(r.id, r.freshness)
-          cards.set(r.id, r)
-        }
+        // 같은 id로 다시 온 추천은 이미 받은 답을 지우지 않는다. 이번에 안 나온 추천도 지우지 않는다
+        for (const r of recommendations) remember(r.id, r)
         jobs.set(job.id, {
           ...job,
           status: 'completed',
-          outcome: options.fail
-            ? 'RECOMMENDATION_FAILED'
-            : recommendations.length > 0
-              ? 'RECOMMENDED'
-              : 'NO_RECOMMENDATIONS',
-          recommendations,
+          outcome: options.fail ? 'RECOMMENDATION_FAILED' : null,
           completedAt: deps.now(),
         })
       }, runMs).unref?.()
@@ -255,19 +296,21 @@ export function createRecommendationQueue(deps, options = {}) {
     },
 
     /**
-     * 추천 카드의 답 (docs PR #22). 없는 추천이면 'missing'.
-     * 마지막으로 준 freshness가 current가 아니면(stale·evidence_lost) 어떤 답이든 'stale'(409 RECOMMENDATION_STALE).
+     * 추천 카드의 답. 없는 추천이면 'missing'.
+     * 근거 문장이 지금 본문에 없으면 어떤 답이든 'stale'(409 RECOMMENDATION_STALE).
      * 같은 답 재전송·confused 뒤 최종 답은 'ok'(204). 최종 답(understood·known) 뒤 다른 답은 'conflict'(409 REVIEW_CONFLICT).
      * Galaxy 데모는 이 최신 답을 읽어 이해 안 됨 표시를 계산한다 (#49).
      * @param {string} recommendationId @param {string} action
      * @returns {'ok' | 'missing' | 'stale' | 'conflict'}
      */
     feedback(recommendationId, action) {
-      if (!feedback.has(recommendationId)) return 'missing'
-      if ((freshness.get(recommendationId) ?? 'current') !== 'current') return 'stale'
+      const card = cards.get(recommendationId)
+      if (!feedback.has(recommendationId) || !card) return 'missing'
+      if (!intact(card)) return 'stale'
       const before = feedback.get(recommendationId)
-      if (before && FINAL.has(before) && before !== action) return 'conflict'
+      if (before && FINAL.has(before)) return before === action ? 'ok' : 'conflict'
       feedback.set(recommendationId, action)
+      answeredAt.set(recommendationId, deps.now())
       return 'ok'
     },
 
@@ -277,7 +320,6 @@ export function createRecommendationQueue(deps, options = {}) {
      * @returns {boolean | undefined}
      */
     isKeywordConfused(label) {
-      refreshEvidence()
       const key = keyOf(label)
       let answered = false
       for (const [id, card] of cards) {
@@ -286,22 +328,24 @@ export function createRecommendationQueue(deps, options = {}) {
         const action = feedback.get(id)
         if (!action) continue
         answered = true
-        if (action !== 'confused' || freshness.get(id) === 'evidence_lost') continue
+        if (action !== 'confused' || !intact(card)) continue
         return true
       }
       return answered ? false : undefined
     },
 
     /**
-     * 작업 없이 만든 추천 카드를 등록한다 (Galaxy 데모의 "이해 안 됨" 지식 노드, 12/01 결정 4).
-     * 등록하면 답(feedback)·챗봇·answeredKnowledge가 다른 카드와 같이 동작한다. 이미 받은 답은 action으로 둔다
+     * 작업 없이 만든 추천 카드를 등록한다 (Galaxy·그래프 v2 데모의 추천).
+     * 등록하면 답(feedback)·챗봇·목록이 다른 카드와 같이 동작한다. 이미 받은 답은 action으로 둔다
      * @param {any} card @param {string | null} [action]
      */
     register(card, action = null) {
-      cards.set(card.id, card)
+      remember(card.id, card)
       revisions.set(card.id, card.revision)
-      freshness.set(card.id, card.freshness)
-      if (!feedback.has(card.id)) feedback.set(card.id, action)
+      if (action !== null && feedback.get(card.id) === null) {
+        feedback.set(card.id, action)
+        answeredAt.set(card.id, deps.now())
+      }
     },
 
     /**
@@ -310,14 +354,39 @@ export function createRecommendationQueue(deps, options = {}) {
      * @returns {{ card: any, understanding: 'confused' | 'understood' }[]}
      */
     answeredKnowledge() {
-      refreshEvidence()
       /** @type {{ card: any, understanding: 'confused' | 'understood' }[]} */
       const out = []
       for (const [id, card] of cards) {
         const action = feedback.get(id)
         if (action !== 'confused' && action !== 'understood') continue
-        if (freshness.get(id) === 'evidence_lost') continue
+        if (!intact(card)) continue
         out.push({ card, understanding: action })
+      }
+      return out
+    },
+
+    /** GET /recommendations의 목록 */
+    open,
+
+    /**
+     * 답한 추천 (그래프 v2의 연결). 근거가 살아 있는지(intact)와 근거 노트가 남아 있는지(exists)를 함께 준다
+     * @returns {{ card: any, action: string, answeredAt: string, intact: boolean, exists: boolean }[]}
+     */
+    answered() {
+      const out = []
+      for (const [id, card] of cards) {
+        const action = feedback.get(id)
+        if (!action) continue
+        const exists = [card.evidenceA, card.evidenceB].every(
+          (/** @type {Evidence} */ e) => deps.getNote(e.noteId) !== undefined,
+        )
+        out.push({
+          card: { ...card, evidenceA: current(card.evidenceA), evidenceB: current(card.evidenceB) },
+          action,
+          answeredAt: answeredAt.get(id) ?? deps.now(),
+          intact: intact(card),
+          exists,
+        })
       }
       return out
     },
@@ -330,7 +399,14 @@ export function createRecommendationQueue(deps, options = {}) {
     /** @param {string} jobId */
     get(jobId) {
       const job = jobs.get(jobId)
-      return job ? { ...job } : undefined
+      if (!job) return undefined
+      if (job.status !== 'completed' || job.outcome === 'RECOMMENDATION_FAILED') return { ...job }
+      const recommendations = cardsFor(job.noteId).slice(0, JOB_CARD_LIMIT)
+      return {
+        ...job,
+        outcome: recommendations.length > 0 ? 'RECOMMENDED' : 'NO_RECOMMENDATIONS',
+        recommendations,
+      }
     },
   }
 }

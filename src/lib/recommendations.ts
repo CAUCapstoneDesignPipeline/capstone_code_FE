@@ -1,7 +1,22 @@
-import type { Recommendation, RecommendationFreshness } from '../api'
+import type { Recommendation } from '../api'
 
 /** 추천 카드의 답 (Figma W3-02 버튼 3개, POST /recommendations/{id}/feedback의 action) */
 export type RecommendationAnswer = 'understood' | 'known' | 'confused'
+
+/**
+ * 추천을 읽고 고르는 답 (Figma W3-22a Recommend/Actions). 버튼 세 개다 (#106).
+ * 카드를 노트에 끌어다 놓아도(또는 키보드로 넣어도) 이해함으로 함께 기록된다 (Issue #43).
+ * 노트 패널, 그래프 v2 패널, "발견"에서 연 카드가 같은 버튼을 쓴다.
+ */
+export const ANSWER_BUTTONS: readonly {
+  id: RecommendationAnswer
+  label: string
+  variant: 'primary' | 'secondary'
+}[] = [
+  { id: 'understood', label: '이해함', variant: 'primary' },
+  { id: 'known', label: '알고 있던 내용', variant: 'secondary' },
+  { id: 'confused', label: '이해가 안 됨', variant: 'secondary' },
+]
 
 /**
  * 패널에 남는 추천 (W3-10·11). '이해함'·'알고 있던 내용'으로 답하면 빠지고 다음 카드로 넘어간다.
@@ -57,39 +72,28 @@ export function viewingIndex(
   return 0
 }
 
-/** 답할 수 있는 카드인지. stale·evidence_lost는 목록에 남기되 버튼을 막는다 (11/04 회의) */
-export function isAnswerable(r: Recommendation): boolean {
-  return r.freshness === 'current'
-}
-
 /**
- * 쌓인 카드와 같은 id로 새로 온 추천을 맞춘다 (11/04 회의).
- * - 새 결과가 stale·evidence_lost: 내용은 그대로 두고 상태만 바꾼다.
- * - 새 결과가 current이고 revision이 더 크다: 근거만 바뀌고 여전히 성립한다. 내용을 바꾸고 current로 되돌린다 (refreshed).
- * - 새 결과가 current이고 revision이 같거나 작다: 내 카드가 이미 막혀 있으면(stale·evidence_lost, 409로 막은 것 포함)
- *   새 revision이 올 때까지 그대로 둔다. 막혀 있지 않으면 내용만 새 것으로 바꾼다 (2번 작업의 규칙).
+ * 쌓인 카드와 같은 id로 새로 온 추천을 맞춘다 (11/04 회의). 새로 오는 카드는 모두 답할 수 있다 (근거가 살아 있다).
+ * - revision이 더 크다: 결론이나 근거가 바뀌었다. 내용을 바꾸고 알린다 (refreshed).
+ * - 그 밖에는 내용만 새 것으로 바꾼다 (근거 offset·제목이 지금 노트를 따른다).
  */
 function reconcile(
   old: Recommendation,
   next: Recommendation | undefined,
 ): { card: Recommendation; refreshed: boolean } {
   if (!next) return { card: old, refreshed: false }
-  const { freshness } = next
-  if (freshness !== 'current') return { card: { ...old, freshness }, refreshed: false }
-  if (next.revision > old.revision) return { card: next, refreshed: true }
-  if (!isAnswerable(old)) return { card: old, refreshed: false }
-  return { card: next, refreshed: false }
+  return { card: next, refreshed: next.revision > old.revision }
 }
 
 /**
- * 새 추천 작업이 끝났을 때 쌓인 카드와 새 결과를 합친다 (11/04 회의).
+ * 답할 수 있는 추천 목록이 새로 왔을 때 쌓인 카드와 합친다 (11/04 회의).
  * - 앞부분 고정: 보고 있는 카드와 그 앞(이미 넘겨 본 카드)은 자리와 순서를 그대로 둔다.
- *   같은 id가 새 결과에 있으면 내용(결론·근거 등)만 새 것으로 바꾸고, 없어도 남긴다.
+ *   같은 id가 새 목록에 있으면 내용(결론·근거 등)만 새 것으로 바꾼다. 새 목록은 이 노트의 답할 수 있는 추천 전부라,
+ *   없으면(근거를 잃어 거뒀거나 다른 곳에서 답함) 고정 구간이어도 뺀다. 보고 있던 카드가 빠지면 그 자리의 다음 카드를 본다.
  *   보고 있는 카드는 currentId로 viewingIndex처럼 정한다 (정하지 않았으면 첫 카드).
- * - 뒤쪽: 나머지는 새 결과의 BE 순서(점수 순)대로 다시 채운다. 답이 확정된 카드('이해가 안 됨' 제외)는 넣지 않는다.
- *   그래서 새 결과에 없는 뒤쪽 카드는 빠진다. 같은 추천은 BE가 같은 id로 주므로 id로 중복을 거른다.
- * - 같은 id의 카드는 상태·revision 규칙(reconcile)으로 맞춘다. 고정된 카드도 같다. 자리는 바꾸지 않는다.
- *   처음 보는 id인데 stale·evidence_lost로 온 추천은 답할 수 없으므로 넣지 않는다.
+ * - 뒤쪽: 나머지는 새 목록의 순서대로 다시 채운다. 답이 확정된 카드('이해가 안 됨' 제외)는 넣지 않는다.
+ *   그래서 새 목록에 없는 뒤쪽 카드(근거를 잃어 거둔 추천 등)는 빠진다. 같은 추천은 같은 id로 오므로 id로 중복을 거른다.
+ * - 같은 id의 카드는 revision 규칙(reconcile)으로 맞춘다. 고정된 카드도 같다. 자리는 바꾸지 않는다.
  * - 전송 중인 답(sending)의 카드는 확정되지 않았으므로 원래 자리에 남긴다 (화면에서는 답으로 숨긴다).
  *   고정 구간 안에 있으면 그 자리에, 보고 있는 카드 뒤에 있었으면 바로 뒤에 둔다. 전송이 실패해 답이 되돌려지면
  *   그 자리에 다시 보이고("카드를 다시 넣었습니다"), 성공하면 removeRecommendation으로 뺀다.
@@ -127,20 +131,22 @@ export function mergeRecommendations(
   const push = (r: Recommendation) => {
     if (ids.has(r.id)) return
     const mine = old.get(r.id)
-    // 처음 보는 추천이 이미 막혀 있으면 넣지 않는다
-    if (!mine && !isAnswerable(r)) return
     ids.add(r.id)
     if (!mine) return void out.push(r)
     const next = reconcile(mine, fresh.get(r.id))
     if (next.refreshed) refreshed++
     out.push(next.card)
   }
-  for (const r of cards.slice(0, end)) if (!confirmed(r.id)) push(r)
+  const listed = (id: string) => fresh.has(id) || sending.has(id)
+  for (const r of cards.slice(0, end)) if (!confirmed(r.id) && listed(r.id)) push(r)
+  // 보고 있던 카드가 빠졌으면 고정 구간 바로 뒤, 곧 그 자리에 오는 카드를 본다
+  const kept = out.length
   for (const r of cards.slice(end)) if (sending.has(r.id)) push(r)
   for (const r of incoming) if (!confirmed(r.id)) push(r)
+  const stillViewing = viewing !== null && ids.has(viewing) ? viewing : null
   return {
     cards: out,
-    currentId: viewing ?? out[0]?.id ?? null,
+    currentId: stillViewing ?? (viewing !== null ? out[kept]?.id : undefined) ?? out[0]?.id ?? null,
     added: out.filter((r) => !old.has(r.id)).length,
     offered: new Set([...ids, ...fresh.keys()]).size,
     refreshed,
@@ -153,27 +159,6 @@ export function removeRecommendation(
   id: string,
 ): Recommendation[] {
   return cards.filter((r) => r.id !== id)
-}
-
-/**
- * 보고 있던 카드에서 이전·다음으로 다른 카드로 갈 때 (11/04 회의).
- * 떠나는 카드가 stale·evidence_lost이면 목록에서 뺀다. 빈 자리는 대기 카드가 채운다 (splitRecommendations).
- * 새 revision이 와서 current로 돌아온 카드는 빼지 않는다.
- */
-export function leaveRecommendation(
-  cards: readonly Recommendation[],
-  leavingId: string,
-): Recommendation[] {
-  const leaving = cards.find((r) => r.id === leavingId)
-  return leaving && !isAnswerable(leaving) ? removeRecommendation(cards, leavingId) : [...cards]
-}
-
-/**
- * 답이 409 RECOMMENDATION_STALE로 막혔을 때: 그 카드를 stale로 바꾼다. 내용과 자리는 그대로다.
- * BE는 stale·evidence_lost 중 어느 쪽인지 알려 주지 않으므로, 이미 막혀 있던 카드는 그 상태를 둔다.
- */
-export function markStale(cards: readonly Recommendation[], id: string): Recommendation[] {
-  return cards.map((r) => (r.id === id && isAnswerable(r) ? { ...r, freshness: 'stale' } : r))
 }
 
 /** 새 카드가 들어왔을 때 알림 (11/04 회의) */
@@ -198,24 +183,8 @@ export function mergeToast(added: number, refreshed: number): string | null {
 /** 답이 409 REVIEW_CONFLICT일 때: 다른 창 등에서 이미 최종 답을 남긴 추천이라 카드를 뺀다 */
 export const ALREADY_ANSWERED_TOAST = '이미 답한 추천입니다.'
 
-/** 답이 409 RECOMMENDATION_STALE로 막혔을 때 (근거가 바뀐 추천) */
-export const STALE_ANSWER_TOAST = '근거가 바뀌어 답할 수 없습니다'
-
-/** 카드 위에 보이는 상태 (11/04 회의). current면 없다 */
-export const FRESHNESS_NOTICE: Partial<
-  Record<RecommendationFreshness, { title: string; description: string }>
-> = {
-  stale: {
-    title: '근거가 바뀌었습니다',
-    description:
-      '다시 분석한 뒤 이 추천의 근거가 달라져 답할 수 없습니다. 다른 카드로 넘어가면 목록에서 빠집니다.',
-  },
-  evidence_lost: {
-    title: '근거 문장이 삭제되었습니다',
-    description:
-      '근거 문장이 노트에서 지워져 답할 수 없습니다. 다른 카드로 넘어가면 목록에서 빠집니다.',
-  },
-}
+/** 답이 409 RECOMMENDATION_STALE로 막혔을 때: 그 사이 근거 문장이 본문에서 사라져 카드를 거둔다 */
+export const STALE_ANSWER_TOAST = '근거 문장이 노트에서 사라져 이 추천을 거뒀습니다.'
 
 /** 답한 뒤 알림 (W3-10·11). '이해가 안 됨'은 챗봇으로 넘어가 알리지 않는다 */
 export const ANSWER_TOAST: Partial<Record<RecommendationAnswer, string>> = {
@@ -301,7 +270,7 @@ export const INSERT_SAVE_FAILED_TOAST = "노트를 저장하지 못해 '이해�
 
 /** 노트에는 넣었지만 '이해함'이 409 RECOMMENDATION_STALE로 막혀 카드를 닫을 때 */
 export const INSERTED_STALE_TOAST =
-  "노트에는 넣었지만 근거가 바뀐 추천이라 '이해함'으로 남기지 못했습니다."
+  "노트에는 넣었지만 근거 문장이 사라진 추천이라 '이해함'으로 남기지 못했습니다."
 
 /** 노트에는 넣었지만 '이해함'을 끝내 보내지 못했을 때 카드 위에 보인다 */
 export const UNRECORDED_NOTICE = {

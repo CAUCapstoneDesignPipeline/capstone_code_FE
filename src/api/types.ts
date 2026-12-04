@@ -40,12 +40,16 @@ export type GraphEdge = Schemas['GraphEdge']
  */
 export type Recommendation = Schemas['Recommendation']
 /**
- * 추천 카드의 근거 상태 (11/04 회의, docs PR #22).
- * - current: 인용한 근거 문장이 페이지에 그대로 있다
- * - stale: 문장은 있지만 더 새 분석에서 다시 나오지 않았다. 답하면 409 RECOMMENDATION_STALE
- * - evidence_lost: 근거 문장이 사라졌거나 페이지가 지워졌다. 답하면 409 RECOMMENDATION_STALE
+ * 추천 카드의 근거 상태. 근거 문장이 모두 지금 본문에 있는 추천만 오므로 응답은 항상 current다
+ * (docs api/rules.md "추천 노출과 답"). stale·evidence_lost는 예전 응답과 맞추려고 계약 enum에만 남았다.
  */
 export type RecommendationFreshness = Recommendation['freshness']
+/**
+ * 답할 수 있는 추천 하나 (GET /recommendations). 카드 + status(pending 답 대기 · confused 이해가 안 됨만 남김)
+ * + 두 근거 노트의 지금 최상위 주제(topicA·topicB) + 가장 새 결과가 나온 시각
+ */
+export type OpenRecommendation = Schemas['RecommendationListItem']
+export type OpenRecommendationList = Schemas['RecommendationList']
 export type RecommendationJob = Schemas['RecommendationJob']
 /** 끝난 추천 작업의 결과 (11/04 결정, BE #74). pending이면 null */
 export type RecommendationOutcome = NonNullable<RecommendationJob['outcome']>

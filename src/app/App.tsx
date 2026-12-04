@@ -12,7 +12,6 @@ import {
   useFeatures,
   useRecommendationAnswers,
   useRecommendationDeck,
-  useRecommendations,
 } from '../data/queries'
 import type { LeaveGuard } from '../features/editor/NoteEditor'
 import { NotePane, type EvidenceRequest } from '../features/note/NotePane'
@@ -97,24 +96,18 @@ export function App() {
   /** 오른쪽 패널이 추천을 보이는 노트. 보통은 연 노트지만, 근거로 이동하면 바꾸지 않는다 (카드가 패널에 그대로 남는다) */
   const [panelNoteId, setPanelNoteId] = useState<string | null>(null)
 
-  // W3-14b: 패널이 접힌 동안 새 추천이 오면 펴기 버튼에 답하지 않은 추천 수 배지. 펴면 본 것으로 하고 배지를 지운다.
-  // 패널이 저절로 열리지는 않는다.
-  const panelJob = useRecommendations(graphOpen ? null : panelNoteId)
+  // W3-14b: 패널이 접힌 동안 새 추천이 오면 펴기 버튼에 새 카드 수 배지. 펴면 본 것으로 하고 배지를 지운다.
+  // 패널이 저절로 열리지는 않는다. 패널이 펴져 있는 동안 보인 카드를 기억해 두고, 그 뒤에 새로 보이는 카드만 센다.
   const { answers } = useRecommendationAnswers()
-  // 배지 수는 패널에 보이는 카드 수(최대 5)와 같다
   const { deck: panelDeck } = useRecommendationDeck(graphOpen ? null : panelNoteId)
-  const finishedJob = panelJob.data?.status === 'completed' ? panelJob.data : null
-  const [seenJobId, setSeenJobId] = useState<string | null>(null)
-  if (!panelCollapsed && !graphOpen && finishedJob && finishedJob.id !== seenJobId) {
-    setSeenJobId(finishedJob.id)
-  }
+  const visibleIds = splitRecommendations(panelDeck.cards, answers).visible.map((r) => r.id)
+  const visibleKey = `${panelNoteId}:${visibleIds.join(',')}`
+  const [seenKey, setSeenKey] = useState('')
+  if (!panelCollapsed && !graphOpen && seenKey !== visibleKey) setSeenKey(visibleKey)
+  const seen = new Set(seenKey.slice(seenKey.indexOf(':') + 1).split(','))
+  const sameNote = seenKey.startsWith(`${panelNoteId}:`)
   const newRecommendations =
-    panelCollapsed && finishedJob && finishedJob.id !== seenJobId
-      ? // 패널이 합친 뒤의 카드만 센다 (합치기 전에는 배지를 띄우지 않는다)
-        panelDeck.jobId === finishedJob.id
-        ? splitRecommendations(panelDeck.cards, answers).visible.length
-        : 0
-      : 0
+    panelCollapsed && !graphOpen ? visibleIds.filter((id) => !sameNote || !seen.has(id)).length : 0
 
   function show(target: Target) {
     if (target.kind === 'graph') {

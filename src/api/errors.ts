@@ -37,8 +37,8 @@ export function isErrorBody(value: unknown): value is ErrorBody {
 }
 
 /**
- * 추천 답(POST /recommendations/{id}/feedback)이 409 RECOMMENDATION_STALE: 근거가 바뀌었거나(stale)
- * 사라진(evidence_lost) 추천에는 답할 수 없다. 답은 기록되지 않는다 (11/04 회의, docs PR #22).
+ * 추천 답(POST /recommendations/{id}/feedback)이 409 RECOMMENDATION_STALE: 근거 문장이 지금 본문에서 사라진 추천에는
+ * 답할 수 없다. 답은 기록되지 않는다 (docs api/rules.md "추천 노출과 답").
  */
 export function isRecommendationStale(e: unknown): e is ApiError {
   return isApiError(e, 'RECOMMENDATION_STALE')
