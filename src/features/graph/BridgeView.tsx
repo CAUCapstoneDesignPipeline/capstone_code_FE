@@ -56,7 +56,9 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
   const capabilities = useCapabilities()
   const graphOn = capabilities?.graphEnabled === true
   // 받지 못했으면 2D 배경 (꺼진 것으로 본다)
-  const starfield = useFeatures().data?.graphV2StarfieldEnabled === true
+  const features = useFeatures().data
+  const starfield = features?.graphV2StarfieldEnabled === true
+  const sand = features?.graphV2SandEnabled === true
   const bridges = useBridgeGraph(graphOn)
   const topics = useTopics()
   const loadedKeys = useTopicColorKeys(topics.data?.topics)
@@ -91,6 +93,7 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
       seenAt={seenAt}
       onOpenEvidence={onOpenEvidence}
       starfield={starfield}
+      sand={sand}
       seed={user.id}
     />
   )
@@ -112,7 +115,9 @@ interface BridgeScreenProps {
   initialConfusedOnly?: boolean
   /** 다크 모드의 배경을 3D 별 무리로 그린다 (기능 플래그 graph_v2_starfield) */
   starfield?: boolean
-  /** 별 배치의 씨앗 (사용자 id) */
+  /** 라이트 모드의 배경을 모래알로 그린다 (기능 플래그 graph_v2_sand) */
+  sand?: boolean
+  /** 별·알갱이 배치의 씨앗 (사용자 id) */
   seed?: string
 }
 
@@ -177,6 +182,7 @@ function BridgeContent({
   initialSelection = null,
   initialConfusedOnly = false,
   starfield = false,
+  sand = false,
   seed,
 }: BridgeScreenProps & { graph: BridgeGraph; colorKeys: ReadonlyMap<string, TopicColorKey> }) {
   const [selection, setSelection] = useState<BridgeSelection>(initialSelection)
@@ -226,6 +232,7 @@ function BridgeContent({
               onSelect={setSelection}
               seenAt={seenAt}
               starfield={starfield}
+              sand={sand}
               seed={seed}
               className={styles.canvas}
             />

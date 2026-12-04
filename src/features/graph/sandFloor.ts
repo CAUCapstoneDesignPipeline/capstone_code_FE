@@ -2,12 +2,13 @@
 // 물결은 처음 한 번 1024² 타일에 구워 두고, 바닥은 화면의 각 픽셀을 그래프 좌표(z = 0 평면)로 되돌려 타일을 읽는다.
 // z = 0 평면은 카메라가 d3-zoom과 꼭 같게 비추므로(starfieldCamera) 바닥은 확대·이동·기울임에도 그래프에서 미끄러지지 않는다.
 import {
-  BufferAttribute,
-  BufferGeometry,
+  CustomBlending,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
   NoBlending,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   OrthographicCamera,
   RepeatWrapping,
   Scene,
@@ -16,6 +17,8 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three'
+import { SWEEP_DEPTH, SWEEP_READ_GLSL } from './sandSweep'
+import { fullScreen } from './fieldEngine'
 import type { StarCamera } from './starfieldCamera'
 
 /** 타일 한 장이 덮는 그래프 넓이 (px). 물결 22줄이 들어간다 (파장 약 23px) */
@@ -113,8 +116,14 @@ uniform vec2 uBuffer;
 uniform vec2 uSize;
 uniform vec3 uCanvas;
 uniform float uRipple;
+uniform sampler2D uSweep;
+uniform float uSweepCover;
+uniform float uSweepOn;
+// 테마를 바꿀 때 앞 층 위로 깔리는 정도 (평소 1이라 불투명하다)
+uniform float uFade;
 
 ${NOISE}
+${SWEEP_READ_GLSL}
 
 float smoothNoise(vec2 q) {
   vec2 i = floor(q);
@@ -133,9 +142,16 @@ void main() {
   float b = texture2D(uTile, turned / ${(FLOOR_TILE * 1.37).toFixed(1)} + vec2(0.31, 0.17)).r;
   float mask = smoothstep(0.3, 0.7, smoothNoise(world / 700.0));
   float shade = mix(a, b, mask) * 2.0 - 1.0;
+  // 쓸기 자국: 골 안의 물결은 지워지고, 자국의 비탈이 빛을 받는다. 갓 쓸린 모래는 조금 어둡다
+  vec2 sweep = sweepAt(world);
+  shade *= 1.0 - clamp(-sweep.x / ${SWEEP_DEPTH.toFixed(1)}, 0.0, 1.0);
+  vec2 slope = sweepSlope(world);
+  vec3 sun = normalize(vec3(-0.45, -0.55, 0.7));
+  float relief = dot(normalize(vec3(-slope, 1.0)), sun) / sun.z - 1.0;
   // 아주 넓은 밝기 얼룩 (±1%)
   float blot = smoothNoise(world / 1300.0 + 7.3) - 0.5;
-  gl_FragColor = vec4(uCanvas * (1.0 + uRipple * shade + 0.02 * blot), 1.0);
+  vec3 color = uCanvas * (1.0 + uRipple * shade + 0.02 * blot + 0.3 * relief - 0.05 * sweep.y);
+  gl_FragColor = vec4(color * uFade, uFade);
 }
 `
 
@@ -169,17 +185,7 @@ export function bakeFloorTile(renderer: WebGLRenderer): WebGLRenderTarget {
   return target
 }
 
-/** 화면 전체를 덮는 삼각형 하나 */
-function fullScreen() {
-  const geometry = new BufferGeometry()
-  geometry.setAttribute(
-    'position',
-    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
-  )
-  return geometry
-}
-
-/** 바닥을 그리는 물체. 불투명하게 맨 먼저 그린다 */
+/** 바닥을 그리는 물체. 맨 먼저 그린다 (평소 불투명, 테마 전환 때는 uFade만큼) */
 export function createFloor(tile: Texture, canvas: readonly [number, number, number]) {
   const material = new ShaderMaterial({
     vertexShader: FLOOR_VERTEX,
@@ -192,10 +198,20 @@ export function createFloor(tile: Texture, canvas: readonly [number, number, num
       uSize: { value: [1, 1] },
       uCanvas: { value: canvas },
       uRipple: { value: FLOOR_RIPPLE },
+      uSweep: { value: null },
+      uSweepCover: { value: 1 },
+      uSweepOn: { value: 0 },
+      uFade: { value: 1 },
     },
+    transparent: true,
     depthTest: false,
     depthWrite: false,
-    blending: NoBlending,
+    // 미리 곱한 색의 over. 평소에는 불투명이라 그냥 덮는다
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: OneFactor,
+    blendDstAlpha: OneMinusSrcAlphaFactor,
   })
   const mesh = new Mesh(fullScreen(), material)
   mesh.frustumCulled = false

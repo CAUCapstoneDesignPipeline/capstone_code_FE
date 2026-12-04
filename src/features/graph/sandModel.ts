@@ -10,7 +10,7 @@
 // 배치는 씨앗(사용자 id)과 주제 id로 만든 난수라 열 때마다 같은 모래밭이 나온다.
 import type { TopicColorKey } from '../../lib/topicColors'
 import { fromOklch, toOklch, type Rgb } from './bridgeSprites'
-import { luminance } from './sandColor'
+import { deltaE00, luminance } from './sandColor'
 import {
   flowWant,
   fieldSlots,
@@ -40,6 +40,93 @@ export const GRAIN_SIZES = [
   { share: 0.3, min: 2.5, max: 3.3 },
   { share: 0.12, min: 4.0, max: 5.0 },
 ] as const
+
+/**
+ * 둔덕의 생김새. 색 칸 묶음(1~8, 9~16, 17~24)마다 다르다. 같은 색상 계열의 주제(i, i+8, i+16)는 원래 밝기로 나뉘는데,
+ * 라벨과 선이 읽히게 둔덕을 밝게 올리면 그 차이가 사라진다. 그래서 묶음마다 사구의 종류를 달리해 생김새로 구분한다:
+ * 돔 사구(둥근 둔덕), 성사구(팔이 다섯인 별 모양), 바르한(바람 아래쪽이 파인 초승달 모양)
+ */
+export const DUNE_FORM = { dome: 0, star: 1, crescent: 2 } as const
+export type DuneForm = (typeof DUNE_FORM)[keyof typeof DUNE_FORM]
+
+/** 바람 방향 (그래프 좌표, 단위 벡터). 셰이더의 WIND와 같다. 바르한의 뿔이 이쪽을 향한다 */
+export const WIND: readonly [number, number] = [0.975, 0.222]
+/** 성사구: 팔의 수, 팔 길이의 흔들림 (밑면 반지름의 배수) */
+export const STAR_ARMS = 5
+export const STAR_DEPTH = 0.3
+/** 바르한: 바람 아래쪽을 파낸 원의 반지름과 중심의 거리 (밑면 반지름의 배수) */
+export const CRESCENT_BITE = 0.78
+export const CRESCENT_OFFSET = 0.62
+
+/** 색 칸으로 생김새를 정한다. 기타·미분류는 돔이다 */
+export function duneForm(key: TopicColorKey): DuneForm {
+  const match = /^topic-(\d+)$/.exec(key)
+  const n = match ? Number(match[1]) : 0
+  if (n < 1 || n > 24) return DUNE_FORM.dome
+  return Math.floor((n - 1) / 8) as DuneForm
+}
+
+/**
+ * 둔덕 중심에서 (x, y)만큼 떨어진 곳의 밑면 경계까지 부호 있는 거리 (px, 안쪽이 −). 셰이더의 duneSdf와 같다.
+ * 성사구는 팔 쪽으로 늘어난 반지름에서 잰 근사 거리다
+ */
+export function duneSdf(x: number, y: number, radius: number, form: DuneForm, phase: number) {
+  const r = Math.hypot(x, y)
+  if (form === DUNE_FORM.star) {
+    const edge = radius * (0.86 + STAR_DEPTH * Math.cos(STAR_ARMS * Math.atan2(y, x) + phase))
+    return (r - edge) * 0.8
+  }
+  if (form === DUNE_FORM.crescent) {
+    const cx = WIND[0] * CRESCENT_OFFSET * radius
+    const cy = WIND[1] * CRESCENT_OFFSET * radius
+    return Math.max(r - radius, CRESCENT_BITE * radius - Math.hypot(x - cx, y - cy))
+  }
+  return r - radius
+}
+
+/** (x, y)의 둔덕 높이. 경계에서 안쪽으로 tan34°로 오르고 꼭대기 H에서 둥글게 평평해진다 */
+export function duneHeightAt(
+  x: number,
+  y: number,
+  radius: number,
+  height: number,
+  form: DuneForm,
+  phase: number,
+) {
+  const inside = -duneSdf(x, y, radius, form, phase)
+  if (inside <= 0) return 0
+  return Math.max(0, smoothMin(height, REPOSE * inside, height * 0.6))
+}
+
+const formAreas = new Map<DuneForm, number>()
+/** 생김새의 밑면 넓이 (반지름 1의 원 넓이에 대한 비) */
+export function formArea(form: DuneForm): number {
+  const cached = formAreas.get(form)
+  if (cached !== undefined) return cached
+  let inside = 0
+  const n = 96
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) / n) * 3 - 1.5
+      const y = ((j + 0.5) / n) * 3 - 1.5
+      if (duneSdf(x, y, 1, form, 0) < 0) inside += 1
+    }
+  const area = (inside * (3 / n) ** 2) / Math.PI
+  formAreas.set(form, area)
+  return area
+}
+
+/** 묶음마다 다른 알갱이 결: 성사구는 굵은 알갱이가 많고, 바르한은 밝은 광물 알갱이가 많다 */
+const FORM_GRAINS: Record<DuneForm, readonly [number, number, number]> = {
+  0: [0.58, 0.3, 0.12],
+  1: [0.42, 0.36, 0.22],
+  2: [0.58, 0.3, 0.12],
+}
+const FORM_MINERAL: Record<DuneForm, { share: number; dark: number }> = {
+  0: { share: 0.06, dark: 0.15 },
+  1: { share: 0.06, dark: 0.15 },
+  2: { share: 0.16, dark: 0.05 },
+}
 
 /** 모래 팔레트 (DESIGN.md의 Oura 흙빛 계열). 화면 토큰이 아니라 알갱이 색을 만드는 재료다 */
 export const SAND_PALETTE = {
@@ -89,6 +176,10 @@ export interface Dune {
   radius: number
   /** 꼭대기 높이 (px) */
   height: number
+  /** 생김새 (색 칸 묶음) */
+  form: DuneForm
+  /** 성사구의 팔을 돌린 각 (라디안) */
+  phase: number
   /** 둔덕 알갱이의 대표 색 (광물 알갱이 제외) */
   color: Rgb
 }
@@ -171,13 +262,21 @@ export function duneProfile(r: number, radius: number, height: number): number {
 }
 
 /** 크기 갈래를 정해진 비율로 고른다. 크기와 갈래(0 고움, 1 중간, 2 굵음) */
-export function pickGrain(random: Random, scale = 1): [number, 0 | 1 | 2] {
+export function pickGrain(
+  random: Random,
+  scale = 1,
+  shares: readonly [number, number, number] = [
+    GRAIN_SIZES[0].share,
+    GRAIN_SIZES[1].share,
+    GRAIN_SIZES[2].share,
+  ],
+): [number, 0 | 1 | 2] {
   const roll = random()
   const t = random()
   let acc = 0
   for (let g = 0; g < GRAIN_SIZES.length; g++) {
     const size = GRAIN_SIZES[g]
-    acc += size.share
+    acc += shares[g]
     if (roll < acc || g === GRAIN_SIZES.length - 1)
       return [(size.min + t * (size.max - size.min)) * scale, g as 0 | 1 | 2]
   }
@@ -188,8 +287,9 @@ export function pickGrain(random: Random, scale = 1): [number, 0 | 1 | 2] {
  * 주제 색을 밝은 모래 쪽으로 옮긴 둔덕 색 (OKLCH). 색상은 주제 그대로 두고, 밝기는 DUNE_L로 올린다.
  * 채도는 주제의 DUNE_CHROMA배이되 sRGB 안에 들 만큼만 쓴다
  */
-export function duneTone(topic: Rgb): [number, number, number] {
-  const [, C0, h] = toOklch(topic)
+export function duneTone(topic: Rgb, turn = 0): [number, number, number] {
+  const [, C0, h0] = toOklch(topic)
+  const h = h0 + turn
   // 색상마다 같은 OKLab 밝기라도 상대 휘도가 다르다 (붉은 쪽이 어둡다). 휘도가 DUNE_Y가 되는 밝기를 찾는다
   const at = (L: number): [number, number, number] => [
     L,
@@ -206,8 +306,57 @@ export function duneTone(topic: Rgb): [number, number, number] {
   return at(Math.max(DUNE_L, hi))
 }
 
+/** 같은 묶음(같은 생김새) 안에서 둔덕 색 차이를 벌리는 기준 (ΔE00). 묶음이 다르면 생김새로 구분된다 */
+export const DUNE_SEPARATION = 10.4
+/** 색상을 벌릴 수 있는 최대 각 (라디안). 완료 기준 2의 색상각 차 15° 안에 알갱이 흔들림까지 들어가게 둔다 */
+const MAX_TURN = (6 * Math.PI) / 180
+
+/**
+ * 색 칸 24개의 둔덕 색. 같은 묶음 안에서 ΔE00이 DUNE_SEPARATION보다 가까운 쌍은 색상을 조금씩 반대로 돌려 벌린다.
+ * 주제가 있든 없든 24칸 전체로 정하므로 주제가 늘거나 줄어도 색이 바뀌지 않는다
+ */
+export function duneToneTable(color: (key: TopicColorKey) => Rgb) {
+  const keys = Array.from({ length: 24 }, (_, i) => `topic-${i + 1}` as TopicColorKey)
+  const base = keys.map((k) => color(k))
+  const turns = new Float64Array(24)
+  const tones = base.map((c) => duneTone(c))
+  const step = (0.25 * Math.PI) / 180
+  for (let round = 0; round < 40; round++) {
+    let moved = false
+    for (let a = 0; a < 24; a++)
+      for (let b = a + 1; b < 24; b++) {
+        if (Math.floor(a / 8) !== Math.floor(b / 8)) continue
+        if (deltaE00(fromOklch(...tones[a]), fromOklch(...tones[b])) >= DUNE_SEPARATION) continue
+        let gap = tones[b][2] - tones[a][2]
+        gap = Math.atan2(Math.sin(gap), Math.cos(gap))
+        const dir = gap >= 0 ? 1 : -1
+        turns[a] = Math.max(-MAX_TURN, Math.min(MAX_TURN, turns[a] - dir * step))
+        turns[b] = Math.max(-MAX_TURN, Math.min(MAX_TURN, turns[b] + dir * step))
+        tones[a] = duneTone(base[a], turns[a])
+        tones[b] = duneTone(base[b], turns[b])
+        moved = true
+      }
+    if (!moved) break
+  }
+  const table = new Map(keys.map((k, i) => [k, tones[i]] as const))
+  return (key: TopicColorKey) => table.get(key) ?? duneTone(color(key))
+}
+
 /** 밝기 L, 색상 h에서 sRGB 안에 드는 가장 큰 채도. 밖으로 나간 색을 자르면 색상이 틀어지므로 채도를 줄여 맞춘다 */
+const gamutCache = new Map<number, number>()
+
 export function gamutChroma(L: number, h: number): number {
+  // 알갱이마다 부르므로 밝기 0.002, 색상 0.5° 단위로 기억해 둔다 (그 차이의 채도 변화는 보이지 않는다)
+  const key =
+    Math.round(L * 500) * 1000 + Math.round((((((h * 180) / Math.PI) % 360) + 360) % 360) * 2)
+  const cached = gamutCache.get(key)
+  if (cached !== undefined) return cached
+  const value = searchGamut(Math.round(L * 500) / 500, h)
+  gamutCache.set(key, value)
+  return value
+}
+
+function searchGamut(L: number, h: number): number {
   const inside = (C: number) => {
     const A = C * Math.cos(h)
     const B = C * Math.sin(h)
@@ -257,8 +406,8 @@ function grainShape(random: Random): [number, number, number, number] {
 }
 
 /** 둔덕 하나의 바라는 알갱이 수. 밑면 넓이를 따른다 */
-export function duneWant(radius: number): number {
-  return Math.round(Math.PI * radius * radius * DUNE_DENSITY)
+export function duneWant(radius: number, form: DuneForm = DUNE_FORM.dome): number {
+  return Math.round(Math.PI * radius * radius * formArea(form) * DUNE_DENSITY)
 }
 
 /** 알갱이 목록을 만든다. 같은 입력이면 같은 모래밭이다 */
@@ -271,17 +420,20 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
   const most = topics.reduce((m, t) => Math.max(m, t.noteCount), 0)
   const root = seedOf(options.seed)
 
+  const toneOf = duneToneTable(options.color)
   const dunes: Dune[] = topics.map((topic, slot) => ({
     slot,
     id: topic.id,
     radius: duneRadius(topic, most, compact),
     height: duneHeight(topic, most, compact),
-    color: fromOklch(...duneTone(options.color(topic.colorKey))),
+    form: duneForm(topic.colorKey),
+    phase: mulberry32(root ^ seedOf(topic.id) ^ 0x51a7)() * Math.PI * 2,
+    color: fromOklch(...toneOf(topic.colorKey)),
   }))
 
   // 데이터 알갱이(둔덕·띠)의 몫을 먼저 정하고 나머지를 바닥 알갱이로 채운다
-  const duneWants = dunes.map((d) => duneWant(d.radius))
-  const flowWants = links.map((l) => Math.round(flowWant(l) * 0.8))
+  const duneWants = dunes.map((d) => duneWant(d.radius, d.form))
+  const flowWants = links.map((l) => Math.round(flowWant(l) * 1.8))
   const wanted = duneWants.reduce((a, b) => a + b, 0) + flowWants.reduce((a, b) => a + b, 0)
   const dataCap = Math.round(budget * 0.66)
   const scale = wanted > dataCap ? dataCap / wanted : 1
@@ -378,33 +530,50 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
     dunes.forEach((dune) => {
       const topic = topics[dune.slot]
       const random = mulberry32(root ^ seedOf(topic.id))
-      const tone = duneTone(options.color(topic.colorKey))
-      const { radius: R, height: H } = dune
-      // 꼭대기 평평한 곳의 가장자리. 여기서부터 비탈이다
-      const shoulder = Math.max(0, R - H / REPOSE)
+      const tone = toneOf(topic.colorKey)
+      const { radius: R, height: H, form, phase } = dune
+      const heightAt = (x: number, y: number) => duneHeightAt(x, y, R, H, form, phase)
+      const sdf = (x: number, y: number) => duneSdf(x, y, R, form, phase)
+      const grains = FORM_GRAINS[form]
+      const minerals = FORM_MINERAL[form]
       for (let n = 0; n < duneCounts[dune.slot]; n++) {
+        // 밑면 안에서 고르게 고른다 (생김새가 원이 아니어서 둘레 원에서 뽑아 안쪽만 받는다).
         // 8%는 밑면 밖으로 흘러내려 바닥과 경계를 흐린다
         const spill = random() < 0.08
-        const r = spill ? R * (1 + 0.25 * random() ** 1.5) : R * Math.sqrt(random())
-        const theta = random() * Math.PI * 2
-        const cos = Math.cos(theta)
-        const sin = Math.sin(theta)
-        const h = duneProfile(r, R, H)
-        const dh = (duneProfile(r + 0.5, R, H) - duneProfile(r - 0.5, R, H)) / 1
-        const [size, grade] = pickGrain(random)
-        const special = random() < 0.06 ? mineral(random, 0.15) : null
+        let x = 0
+        let y = 0
+        for (let attempt = 0; attempt < 64; attempt++) {
+          const rr = R * 1.3 * Math.sqrt(random())
+          const th = random() * Math.PI * 2
+          x = rr * Math.cos(th)
+          y = rr * Math.sin(th)
+          const d = sdf(x, y)
+          if (spill ? d >= 0 && d < 0.25 * R * random() ** 1.5 + 0.5 : d < 0) break
+        }
+        const h = heightAt(x, y)
+        const gx = (heightAt(x + 0.5, y) - heightAt(x - 0.5, y)) / 1
+        const gy = (heightAt(x, y + 0.5) - heightAt(x, y - 0.5)) / 1
+        const [size, grade] = pickGrain(random, 1, grains)
+        const special = random() < minerals.share ? mineral(random, minerals.dark) : null
         const c = special ? special.color : jitterTone(random, tone, tone[0] - 0.012)
         const s = special?.dark ? Math.min(size, GRAIN_SIZES[0].max) : size
         const alpha = (grade === 0 ? 0.78 : 0.88) + random() * 0.12
-        // 약 5%는 비탈을 굴러 내린다 (5단계). 꼭대기 가장자리에서 밑면까지
-        const rolls = !spill && random() < 0.05 && H > 4
-        const run = rolls ? R - shoulder : 0
-        const start = rolls ? shoulder + random() * 2 : r
+        // 비탈의 알갱이 일부는 밑면까지 굴러 내린다 (5단계). 경계 쪽(sdf가 커지는 쪽)으로 경계까지
+        const inside = -sdf(x, y)
+        const flank = !spill && inside > 0 && REPOSE * inside < H * 0.95
+        const rolls = flank && random() < 0.1 && H > 4
+        let runX = 0
+        let runY = 0
+        if (rolls) {
+          const nx = sdf(x + 0.5, y) - sdf(x - 0.5, y)
+          const ny = sdf(x, y + 0.5) - sdf(x, y - 0.5)
+          const len = Math.hypot(nx, ny) || 1
+          runX = (nx / len) * inside
+          runY = (ny / len) * inside
+        }
         // 가운데부터 쌓인다
-        const delay = 0.15 + 0.55 * Math.min(1, r / R) + random() * 0.12
-        const x = start * cos
-        const y = start * sin
-        const z = (rolls ? duneProfile(start, R, H) : h) + random() * 0.6
+        const delay = 0.15 + 0.55 * Math.min(1, Math.hypot(x, y) / R) + random() * 0.12
+        const z = h + random() * 0.6
         temp.position.set([x, y, z], j * 3)
         temp.ref.set([SAND_KIND.dune, dune.slot, -1, -1], j * 4)
         temp.look.set(
@@ -418,8 +587,8 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
         )
         temp.shape.set(grainShape(random), j * 4)
         temp.color.set([c[0] / 255, c[1] / 255, c[2] / 255], j * 3)
-        temp.motion.set([rolls ? 0.08 + random() * 0.1 : 0, delay, run * cos, run * sin], j * 4)
-        temp.slope.set([dh * cos, dh * sin], j * 2)
+        temp.motion.set([rolls ? 0.08 + random() * 0.1 : 0, delay, runX, runY], j * 4)
+        temp.slope.set([gx, gy], j * 2)
         order.push(j)
         j += 1
       }
@@ -445,8 +614,8 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
     const a = topicSlots.get(link.sourceId)!
     const b = topicSlots.get(link.targetId)!
     const random = mulberry32(root ^ seedOf(link.id))
-    const from = duneTone(options.color(byId.get(link.sourceId)!.colorKey))
-    const to = duneTone(options.color(byId.get(link.targetId)!.colorKey))
+    const from = toneOf(byId.get(link.sourceId)!.colorKey)
+    const to = toneOf(byId.get(link.targetId)!.colorKey)
     const confusedShare = link.count > 0 ? Math.min(1, link.confusedCount / link.count) : 0
     const width = (5 + 2.4 * Math.sqrt(link.count)) * (compact ? 0.75 : 1)
     for (let n = 0; n < flowCounts[slot]; n++) {
@@ -454,8 +623,8 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
       const lateral = gauss(random) * width
       const z = Math.abs(gauss(random)) * 2.5
       const confused = random() < confusedShare
-      const [size] = pickGrain(random, 0.8)
-      const alpha = confused ? 0.4 + random() * 0.25 : 0.62 + random() * 0.33
+      const [size] = pickGrain(random)
+      const alpha = confused ? 0.5 + random() * 0.3 : 0.75 + random() * 0.25
       const speed = 16 + random() * 18
       // 띠의 두 끝 색을 같은 흔들림으로 만들어 섞여도 알갱이 하나의 결이 유지되게 한다
       const seed = random()
