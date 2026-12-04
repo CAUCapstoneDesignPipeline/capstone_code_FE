@@ -10,10 +10,12 @@ export interface Features {
   graphV2Enabled: boolean
   /** 전체 그래프 v2의 다크 모드 3D 별 무리 배경 (기능 플래그 graph_v2_starfield). graph_v2와 따로 켜고 끈다 */
   graphV2StarfieldEnabled: boolean
+  /** 전체 그래프 v2의 라이트 모드 모래알 배경 (기능 플래그 graph_v2_sand). graph_v2·graph_v2_starfield와 따로 켜고 끈다 */
+  graphV2SandEnabled: boolean
 }
 
 /** 개발자 대시보드가 다루는 기능 플래그 이름 */
-export type FeatureKey = 'graph_v2' | 'graph_v2_starfield'
+export type FeatureKey = 'graph_v2' | 'graph_v2_sand' | 'graph_v2_starfield'
 
 /** 기능 플래그 하나 (개발자용) */
 export interface DeveloperFeature {

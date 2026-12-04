@@ -49,7 +49,11 @@ function render(features: Features | 'pending' | 'error', graphMode: null | 'v1'
 
 describe('사이드바의 전체 그래프 v2 항목', () => {
   it('기능 플래그가 켜진 때만 "전체 그래프" 아래에 보인다', () => {
-    const html = render({ graphV2Enabled: true, graphV2StarfieldEnabled: false })
+    const html = render({
+      graphV2Enabled: true,
+      graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: false,
+    })
     expect(html).toContain('전체 그래프 v2')
     expect(html.indexOf('>전체 그래프<')).toBeLessThan(html.indexOf('>전체 그래프 v2<'))
     expect(html).toContain('--depth:1')
@@ -57,7 +61,7 @@ describe('사이드바의 전체 그래프 v2 항목', () => {
 
   it('꺼져 있거나, 받는 중이거나, 받지 못했으면 항목이 없다', () => {
     for (const state of [
-      { graphV2Enabled: false, graphV2StarfieldEnabled: false },
+      { graphV2Enabled: false, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
       'pending',
       'error',
     ] as const) {
@@ -70,14 +74,27 @@ describe('사이드바의 전체 그래프 v2 항목', () => {
   it('보고 있는 그래프 항목만 현재 위치로 표시한다', () => {
     const current = (html: string) =>
       html.match(/aria-current="true"[^>]*>.*?<span[^>]*>([^<]+)</)?.[1]
-    expect(current(render({ graphV2Enabled: true, graphV2StarfieldEnabled: false }, 'v1'))).toBe(
-      '전체 그래프',
-    )
-    expect(current(render({ graphV2Enabled: true, graphV2StarfieldEnabled: false }, 'v2'))).toBe(
-      '전체 그래프 v2',
-    )
-    expect(render({ graphV2Enabled: true, graphV2StarfieldEnabled: false }, null)).not.toContain(
-      'aria-current="true"',
-    )
+    expect(
+      current(
+        render(
+          { graphV2Enabled: true, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
+          'v1',
+        ),
+      ),
+    ).toBe('전체 그래프')
+    expect(
+      current(
+        render(
+          { graphV2Enabled: true, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
+          'v2',
+        ),
+      ),
+    ).toBe('전체 그래프 v2')
+    expect(
+      render(
+        { graphV2Enabled: true, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
+        null,
+      ),
+    ).not.toContain('aria-current="true"')
   })
 })

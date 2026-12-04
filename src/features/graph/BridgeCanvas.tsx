@@ -43,7 +43,7 @@ import {
   type Point,
 } from './bridgeGeometry'
 import { useReducedMotion } from './bridgeMotion'
-import type { BridgeStarfieldHandle } from './BridgeStarfield'
+import type { BridgeFieldHandle } from './BridgeField'
 import type { BridgeLink, BridgeModel, BridgeNode, BridgeSelection } from './bridges'
 import {
   blendStops,
@@ -57,7 +57,7 @@ import {
 import { starfieldSupported } from './starfieldSupport'
 
 // three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
-const BridgeStarfield = lazy(() => import('./BridgeStarfield'))
+const BridgeField = lazy(() => import('./BridgeField'))
 
 export interface BridgeCanvasHandle {
   /** 화면 가운데를 기준으로 확대(>1)·축소(<1) */
@@ -85,6 +85,11 @@ export interface BridgeCanvasProps {
    * WebGL2가 없거나 실패한 경우에는 2D 배경을 그린다. 기본 false
    */
   starfield?: boolean
+  /**
+   * 라이트 모드의 배경을 모래알로 그린다 (기능 플래그 graph_v2_sand).
+   * 움직임 줄이기에서는 멈춘 그림 한 장을 그리고, WebGL2가 없거나 실패한 경우에는 2D 모래 배경을 그린다. 기본 false
+   */
+  sand?: boolean
   /** 별 배치의 씨앗 (사용자 id). 같은 씨앗이면 열 때마다 같은 하늘이다 */
   seed?: string
   className?: string
@@ -1182,6 +1187,7 @@ export function BridgeCanvas({
   seenAt,
   wheelZoom = true,
   starfield = false,
+  sand = false,
   seed = 'capstone',
   className,
   ref,
@@ -1192,11 +1198,13 @@ export function BridgeCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const tipRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<BridgeBackdropHandle>(null)
-  const starRef = useRef<BridgeStarfieldHandle>(null)
-  // 별 무리: loading(불러오는 중, 2D 배경이 보인다) → ready(첫 프레임, 2D 위로 나타나는 중) → settled(2D 배경을 내린다)
+  const starRef = useRef<BridgeFieldHandle>(null)
+  // WebGL 배경: loading(불러오는 중, 2D 배경이 보인다) → ready(첫 프레임, 2D 위로 나타나는 중) → settled(2D 배경을 내린다)
   const [star, setStar] = useState<'loading' | 'ready' | 'settled' | 'failed'>('loading')
+  const fieldKind = theme === 'dark' ? 'stars' : 'sand'
+  // 별 무리는 움직임 줄이기에서 2D 배경으로 돌아가고, 모래알은 멈춘 그림 한 장으로 남는다
   const stars =
-    starfield && theme === 'dark' && !reduced && star !== 'failed' && starfieldSupported()
+    (theme === 'dark' ? starfield && !reduced : sand) && star !== 'failed' && starfieldSupported()
   const engineRef = useRef<BridgeEngine | null>(null)
   const onSelectRef = useRef(onSelect)
   // 들어올 때의 반짝임은 화면에 들어온 순간의 seenAt으로 정한다. 보는 중에 바뀌어도 다시 반짝이지 않는다
@@ -1272,12 +1280,19 @@ export function BridgeCanvas({
   return (
     <div ref={rootRef} className={className ? `${styles.root} ${className}` : styles.root}>
       {(!stars || star !== 'settled') && (
-        <BridgeBackdrop ref={backdropRef} theme={theme} still={reduced} />
+        <BridgeBackdrop
+          ref={backdropRef}
+          theme={theme}
+          still={reduced}
+          sand={sand && theme === 'light'}
+        />
       )}
       {stars && (
         <Suspense fallback={null}>
-          <BridgeStarfield
+          <BridgeField
             ref={starRef}
+            kind={fieldKind}
+            still={reduced}
             model={model}
             seed={seed}
             onReady={onStarReady}
