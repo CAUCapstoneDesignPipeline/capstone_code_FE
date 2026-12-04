@@ -1,7 +1,7 @@
 // 답할 수 있는 추천 목록(GET /recommendations)을 화면별로 나누는 순수 함수 (docs api/rules.md "추천 노출과 답").
 // 노트 패널의 카드, 사이드바 노트 줄의 답 대기 수, "발견" 목록, 그래프 v2 패널의 카드가 같은 목록을 쓴다.
 import type { OpenRecommendation, Recommendation } from '../api'
-import type { RecommendationAnswer } from './recommendations'
+import { groupByNotePair, notePairKey, type RecommendationAnswer } from './recommendations'
 
 /** 미분류를 가리키는 주제 id (BridgeTopicRef와 같다) */
 const UNASSIGNED_ID = 'none'
@@ -22,7 +22,8 @@ function toCard(r: OpenRecommendation): Recommendation {
 
 /**
  * 이 노트가 근거(A·B 어느 쪽이든)인 카드. 근거 A가 이 노트가 되게 돌린다 (카드는 A 쪽 노트에 넣는다).
- * 순서는 목록 그대로(새로 나온 순)다. 이해가 안 됨만 남긴 카드도 넣는다 (패널에 남아 최종 답을 받는다).
+ * 같은 두 노트의 카드는 붙여 둔다(묶음은 처음 나온 자리에, #110). 그 밖의 순서는 목록 그대로(새로 나온 순)다.
+ * 이해가 안 됨만 남긴 카드도 넣는다 (패널에 남아 최종 답을 받는다).
  */
 export function cardsForNote(
   list: readonly OpenRecommendation[],
@@ -34,7 +35,7 @@ export function cardsForNote(
     else if (r.evidenceB.noteId === noteId)
       out.push({ ...toCard(r), evidenceA: r.evidenceB, evidenceB: r.evidenceA })
   }
-  return out
+  return groupByNotePair(out).flat()
 }
 
 /** 아직 답하지 않은 추천인지. 이 화면에서 이미 답했으면(전송 중 포함) 답 대기가 아니다 */
@@ -67,6 +68,14 @@ export function waitingCountsByNote(
   return counts
 }
 
+/** 같은 두 노트의 답 대기 추천 묶음. 대표는 그 가운데 가장 새 것(첫 항목)이다 (#110) */
+export interface NotePairGroup {
+  key: string
+  items: OpenRecommendation[]
+  /** 같은 두 노트에서 이미 최종 답을 받은 추천 수 (BE answeredSameNotes) */
+  answered: number
+}
+
 /** "발견" 목록의 한 묶음: 주제 쌍과 그 쌍의 답 대기 추천 */
 export interface DiscoveryGroup {
   /** 두 주제 id를 정렬해 이은 값 (그래프 v2의 선 id와 같다: bridgeLinkId) */
@@ -76,6 +85,8 @@ export interface DiscoveryGroup {
   /** 같은 주제 안의 연결인지 */
   internal: boolean
   items: OpenRecommendation[]
+  /** items를 같은 두 노트로 다시 묶은 것. 화면은 대표 하나와 "비슷한 연결 n"으로 접는다 */
+  pairs: NotePairGroup[]
 }
 
 /** 두 주제 id로 만든 쌍 id. 순서와 관계없이 같다 */
@@ -105,11 +116,18 @@ export function discoveryGroups(
         title: internal ? `${first.name} 안` : `${first.name} – ${second.name}`,
         internal,
         items: [],
+        pairs: [],
       }
       groups.set(id, group)
     }
     group.items.push(r)
   }
+  for (const g of groups.values())
+    g.pairs = groupByNotePair(g.items).map((items) => ({
+      key: notePairKey(items[0]),
+      items,
+      answered: Math.max(...items.map((r) => r.answeredSameNotes)),
+    }))
   const newest = (g: DiscoveryGroup) => g.items[0]?.createdAt ?? ''
   return [...groups.values()].sort(
     (x, y) =>

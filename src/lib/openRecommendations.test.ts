@@ -42,6 +42,7 @@ function rec(
     topicA,
     topicB,
     createdAt: '2026-12-01T00:00:00Z',
+    answeredSameNotes: 0,
     ...extra,
   }
 }
@@ -143,6 +144,27 @@ describe('그래프 v2 패널의 카드 (waitingForSelection)', () => {
     expect(picked.map((r) => [r.id, r.topicA.id, r.evidenceA.noteId])).toEqual([
       ['r1', 'db', 'q'],
       ['r2', 'db', 'p'],
+    ])
+  })
+})
+
+describe('같은 두 노트 묶음 (#110)', () => {
+  it('노트 패널의 카드는 같은 두 노트끼리 붙여 둔다 (묶음은 처음 나온 자리)', () => {
+    const list = [rec('r1', 'p', 'q'), rec('r2', 'p', 'r'), rec('r3', 'q', 'p')]
+    expect(cardsForNote(list, 'p').map((c) => c.id)).toEqual(['r1', 'r3', 'r2'])
+  })
+
+  it('"발견"은 주제 쌍 안에서 같은 두 노트를 접고, 이미 답한 수를 함께 준다', () => {
+    const list = [
+      rec('r1', 'p', 'q', OS, DB, { answeredSameNotes: 2 }),
+      rec('r2', 'p', 'r', OS, DB),
+      rec('r3', 'q', 'p', DB, OS, { answeredSameNotes: 2 }),
+    ]
+    const [group] = discoveryGroups(list, {})
+    expect(group.items).toHaveLength(3)
+    expect(group.pairs.map((p) => [p.items.map((r) => r.id), p.answered])).toEqual([
+      [['r1', 'r3'], 2],
+      [['r2'], 0],
     ])
   })
 })

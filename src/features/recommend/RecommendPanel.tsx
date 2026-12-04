@@ -58,6 +58,7 @@ import {
   mergeRecommendations,
   mergeToast,
   STALE_ANSWER_TOAST,
+  groupByNotePair,
   splitRecommendations,
   viewAfterAnswer,
   viewingIndex,
@@ -152,10 +153,19 @@ export function RecommendPanel({
   // 여러 개면 한 장씩 (W3-09). 기본은 BE 순서, 단 지금 보고 있는 카드와 그 앞은 고정, 최대 5장.
   // 보고 있는 카드는 노트별로 id로 기억한다. 앞의 카드가 빠지거나(답함) 원래 자리로 돌아와도(전송 실패),
   // 새 추천이 합쳐져도 같은 카드를 보인다. 보던 카드가 대기로 밀리면 제자리로 돌아온 카드를 본다.
-  const index = viewingIndex(list, waiting, deck.currentId)
-  const current = list[index] ?? null
+  // 같은 두 노트의 카드는 한 묶음이다 (#110). 넘기기는 묶음 단위이고, 묶음 안의 다른 카드는 "비슷한 연결"로 펼쳐 본다
+  const groups = groupByNotePair(list)
+  const current = list[viewingIndex(list, waiting, deck.currentId)] ?? null
+  const found = current === null ? -1 : groups.findIndex((g) => g.some((r) => r.id === current.id))
+  const index = found < 0 ? 0 : found
+  const siblings = current ? (groups[index] ?? []).filter((r) => r.id !== current.id) : []
+  // 같은 두 노트에서 이미 최종 답을 받은 추천 수 (BE answeredSameNotes)
+  const answeredSameNotes = useMemo(
+    () => new Map(open.data?.recommendations.map((r) => [r.id, r.answeredSameNotes]) ?? []),
+    [open.data],
+  )
   const show = (currentId: string | null) => update((d) => ({ ...d, currentId }))
-  const goTo = (i: number) => show(list[i]?.id ?? null)
+  const goTo = (i: number) => show(groups[i]?.[0]?.id ?? null)
 
   // 목록이 새로 오면(분석이 끝났거나, 다른 화면에서 답했거나, 다시 받을 때) 쌓인 카드와 합친다.
   // 처음 받으면 목록 순서대로 앞 5장을 보이고 첫 카드를 본다. 근거를 잃은 카드는 목록에서 빠지므로 뒤쪽에서 조용히 빠진다.
@@ -402,7 +412,7 @@ export function RecommendPanel({
             분석 중
           </span>
         )}
-        {!chatting && list.length > 1 && (
+        {!chatting && groups.length > 1 && (
           <nav className={styles.pager} aria-label="추천 넘기기">
             <button
               type="button"
@@ -418,14 +428,14 @@ export function RecommendPanel({
                 {index + 1}
               </span>
               {' / '}
-              <span key={`total-${list.length}`} className={styles.pagerNumber}>
-                {list.length}
+              <span key={`total-${groups.length}`} className={styles.pagerNumber}>
+                {groups.length}
               </span>
             </span>
             <button
               type="button"
               className={styles.pagerButton}
-              disabled={index >= list.length - 1}
+              disabled={index >= groups.length - 1}
               onClick={() => goTo(index + 1)}
             >
               다음
@@ -484,6 +494,11 @@ export function RecommendPanel({
           onOpenEvidence={(side, evidence) => {
             setShownEvidence(`${current.id}:${side}`)
             onOpenEvidence(evidence)
+          }}
+          similar={{
+            siblings,
+            answered: answeredSameNotes.get(current.id) ?? 0,
+            onShow: (id) => show(id),
           }}
         />
       ) : pending ? (
@@ -606,6 +621,58 @@ function setDragImage(e: DragEvent<HTMLDivElement>) {
   setTimeout(() => ghost.remove(), 0)
 }
 
+/** 같은 두 노트의 다른 카드와 이미 답한 수 (#110) */
+interface SimilarLinks {
+  /** 같은 묶음의 다른 답 대기 카드 (보고 있는 카드 제외) */
+  siblings: readonly Recommendation[]
+  /** 같은 두 노트에서 이미 최종 답을 받은 추천 수 */
+  answered: number
+  /** 그 카드를 본다 */
+  onShow: (id: string) => void
+}
+
+/**
+ * "비슷한 연결 n": 같은 두 노트에서 나온 다른 결론을 펼쳐 하나씩 고른다. 자동으로 합치지 않고 접어만 둔다.
+ * 같은 두 노트에서 이미 답한 추천이 있으면 한 줄로 알린다
+ */
+function SimilarLinksView({ siblings, answered, onShow }: SimilarLinks) {
+  const [open, setOpen] = useState(false)
+  const listId = useId()
+  if (siblings.length === 0 && answered === 0) return null
+  return (
+    <section className={styles.similar} aria-label="같은 두 노트의 다른 연결">
+      {answered > 0 && (
+        <p className={styles.similarNote}>이 두 노트에서 이미 답한 연결 {answered}개</p>
+      )}
+      {siblings.length > 0 && (
+        <>
+          <button
+            type="button"
+            className={styles.similarToggle}
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setOpen((v) => !v)}
+          >
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+            비슷한 연결 {siblings.length}
+          </button>
+          {open && (
+            <ul id={listId} className={styles.similarList}>
+              {siblings.map((r) => (
+                <li key={r.id}>
+                  <button type="button" className={styles.similarItem} onClick={() => onShow(r.id)}>
+                    {r.conclusion}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 /** Figma W3-02 Recommend/Body + Actions: 근거 A·B와 외부 지식을 이어 결론을 보이고 답을 받는다 */
 function RecommendView({
   recommendation,
@@ -613,12 +680,14 @@ function RecommendView({
   insert,
   shownEvidence,
   onOpenEvidence,
+  similar,
 }: {
   recommendation: Recommendation
   onRespond: (id: RecommendationAnswer) => void
   insert: InsertControls
   shownEvidence: string | null
   onOpenEvidence: (side: 'a' | 'b', evidence: RecommendationEvidence) => void
+  similar: SimilarLinks
 }) {
   const { evidenceA, evidenceB, externalKnowledge } = recommendation
   const draggable = insert.available
@@ -705,6 +774,7 @@ function RecommendView({
           </h3>
           <p className={styles.conclusionText}>{recommendation.conclusion}</p>
         </section>
+        <SimilarLinksView key={recommendation.id} {...similar} />
       </div>
 
       <div className={styles.footer}>

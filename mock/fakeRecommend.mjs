@@ -217,8 +217,17 @@ export function createRecommendationQueue(deps, options = {}) {
     }
   }
 
+  /** 두 근거 노트 (순서 없이) @param {any} card */
+  const pairOf = (card) => [card.evidenceA.noteId, card.evidenceB.noteId].sort().join('|')
+
   /** 답할 수 있는 추천: 최종 답이 없고 근거가 살아 있다. 새로 나온 순 */
   function open() {
+    /** @type {Map<string, number>} 두 근거 노트 → 이미 최종 답을 받은 추천 수 (answeredSameNotes) */
+    const answeredPairs = new Map()
+    for (const [id, card] of cards) {
+      if (!FINAL.has(feedback.get(id) ?? '')) continue
+      answeredPairs.set(pairOf(card), (answeredPairs.get(pairOf(card)) ?? 0) + 1)
+    }
     const out = []
     for (const [id, card] of cards) {
       const action = feedback.get(id) ?? null
@@ -235,6 +244,7 @@ export function createRecommendationQueue(deps, options = {}) {
         topicA: deps.topicOf?.(evidenceA.noteId) ?? unassigned,
         topicB: deps.topicOf?.(evidenceB.noteId) ?? unassigned,
         createdAt: createdAt.get(id) ?? deps.now(),
+        answeredSameNotes: answeredPairs.get(pairOf(card)) ?? 0,
       })
     }
     return out.sort((x, y) => y.createdAt.localeCompare(x.createdAt) || x.id.localeCompare(y.id))
@@ -244,10 +254,11 @@ export function createRecommendationQueue(deps, options = {}) {
   function cardsFor(noteId) {
     return open()
       .filter((r) => r.evidenceA.noteId === noteId || r.evidenceB.noteId === noteId)
-      .map(({ status: _s, topicA: _a, topicB: _b, createdAt: _c, ...card }) =>
-        card.evidenceA.noteId === noteId
-          ? card
-          : { ...card, evidenceA: card.evidenceB, evidenceB: card.evidenceA },
+      .map(
+        ({ status: _s, topicA: _a, topicB: _b, createdAt: _c, answeredSameNotes: _n, ...card }) =>
+          card.evidenceA.noteId === noteId
+            ? card
+            : { ...card, evidenceA: card.evidenceB, evidenceB: card.evidenceA },
       )
   }
 

@@ -898,7 +898,7 @@ export interface paths {
          * 답할 수 있는 추천 목록 (사이드바 개수·"발견")
          * @description 최종 답(이해함·알고 있던 내용)이 없고 근거 문장이 모두 지금 페이지 본문에 있는 추천 전체를 준다. 규칙은 api/rules.md "추천 노출과 답"을 따른다.
          *     status는 pending(답 대기) 또는 confused(이해가 안 됨만 남김)다. 페이지별 상한은 없고 전체 최대 500개다.
-         *     가장 새 결과가 나온 순(createdAt 최신순, 같으면 id 순)이다. evidenceA는 가장 새 결과를 낸 작업이 요청한 페이지의 근거다.
+         *     가장 새 결과가 나온 순(createdAt 최신순, 같으면 id 순)이다. evidenceA·evidenceB는 가장 새 결과의 전제 근거 페이지 두 개이며, 그 결과를 낸 작업의 요청 페이지가 근거면 그쪽이 evidenceA다. 도출은 작업의 모든 문서를 받으므로 요청 페이지가 근거에 없는 추천도 있다.
          *     앱은 이 목록에서 사이드바 노트 줄의 답 대기 수(evidenceA·evidenceB의 페이지마다 하나)와 "발견" 목록, 열린 페이지의 추천 패널을 만든다. 응답은 Cache-Control: no-store다.
          */
         get: operations["listRecommendations"];
@@ -930,6 +930,7 @@ export interface paths {
          *     - known ("알고 있던 내용"): 이미 알던 지식으로 받아들인다(검토 이벤트 accept + learning=already_known). 같은 후보 지문은 다시 추천하지 않고, 전체 그래프 v2에 가는 실선으로 남는다.
          *     - confused ("이해가 안 됨"): 지식은 그래프에 넣지 않고, 그 추천의 경로 키워드(relatedKeywords)를 주제 그래프·검색에서 "이해 안 됨"으로 표시한다(TopicGraph의 confused 설명 참고). FE는 챗봇 화면(POST /recommendations/{recommendationId}/chat)으로 넘어간다.
          *     매핑과 revision·멱등 키 관리는 BE가 맡는다. FE는 보내지 않는다.
+         *     recommendationId는 주장 id다. 예전 응답의 지문 id도 받아 그 주장으로 바꾼다. 답은 주장에 묶인 지문 전부에 적용되고, 같은 주장의 결과가 새로 나와도 다시 추천하지 않는다.
          *     다시 보낼 때 (BE 결정 11/11, 팀 회의 확인 전): 같은 action 재전송은 204. confused 뒤 understood·known은 204.
          *     understood·known 뒤 다른 action은 409 REVIEW_CONFLICT. 근거 문장이 지금 페이지 본문에 하나라도 없는 추천에는 어떤 action이든 409 RECOMMENDATION_STALE(details.freshness=evidence_lost)이며 답을 기록하지 않는다.
          *     재분석에서 다시 나오지 않았을 뿐(예전의 stale) 문장이 남아 있으면 답할 수 있다.
@@ -1971,8 +1972,9 @@ export interface components {
          * @description 추천 카드 하나. "A의 문장(페이지 P) + B의 문장(페이지 Q) + 외부 지식 → 결론" (10/30, Figma W3-02).
          *     TBD: 결과가 "새 키워드"인지 "기존 키워드의 새 개념"인지 구분하는 방식(다음 주 결정). 결정 전에는 구분 필드를 넣지 않는다.
          *     TBD: 새 키워드의 source에 인터넷 URL을 넣을지. externalKnowledge.sourceUrl을 카드에 보여 주는 것과는 별개다.
-         *     id는 후보 지문(사용자 + 근거 페이지 쌍 + 경로 키워드 이름 A-B-C, LLM 결론 제외)으로 정해져 재분석해도 유지된다.
-         *     같은 지문이 다시 나오면 결론·근거가 바뀌었을 때만 revision이 오른다. FE는 id로 중복을 거르고 같은 id면 카드 내용을 바꾼다 (BE 결정 11/11, 팀 회의 확인 전).
+         *     id는 주장 id다. 주장은 사용자 + 전제 근거 페이지 + 정규화한 결론 문장(NFC, ASCII 공백·대소문자 정리)이고, 지문(사용자 + 근거 페이지 + 경로 키워드 이름)
+         *     여럿을 묶는다. 같은 페이지 쌍에서 같은 결론이 다른 경로로 여러 번 나와도 카드는 하나다. 결론 문장이 바뀌면 새 주장이 된다(api/rules.md "추천 노출과 답").
+         *     revision은 묶인 지문의 가장 큰 revision이며 근거가 바뀌면 오른다. FE는 id로 중복을 거르고 같은 id면 카드 내용을 바꾼다.
          * @example {
          *       "id": "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e",
          *       "revision": 1,
@@ -2448,7 +2450,7 @@ export interface components {
             topic: components["schemas"]["BridgeTopicRef"];
             evidence: components["schemas"]["RecommendationEvidence"];
         };
-        /** @description 답한 추천 하나. a는 가장 새 결과를 낸 작업이 요청한 노트의 근거, b는 다른 노트의 근거다(Recommendation의 evidenceA·evidenceB와 같은 기준) */
+        /** @description 답한 추천 하나. a·b는 가장 새 결과의 전제 근거 노트 두 개이며, 그 결과를 낸 작업의 요청 노트가 근거면 그쪽이 a다(RecommendationListItem의 evidenceA·evidenceB와 같은 기준) */
         Bridge: {
             /**
              * Format: uuid
@@ -2498,6 +2500,8 @@ export interface components {
              * @description 가장 새 결과가 나온 시각
              */
             createdAt: string;
+            /** @description 같은 두 근거 페이지에서 이미 최종 답(이해함·알고 있던 내용)을 받은 다른 주장 수. 앱이 같은 페이지 쌍 묶음에 한 줄로 알린다 */
+            answeredSameNotes: number;
         };
     };
     responses: {

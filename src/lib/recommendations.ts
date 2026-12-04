@@ -37,12 +37,38 @@ function isDone(answer: RecommendationAnswer | undefined): boolean {
   return answer !== undefined && answer !== 'confused'
 }
 
-/** 패널에 한 번에 보이는 카드 수 (11/04 회의). 나머지는 대기 목록에서 차례를 기다린다 */
+/** 패널에 한 번에 보이는 묶음 수 (11/04 회의, #110). 나머지는 대기 목록에서 차례를 기다린다 */
 export const MAX_VISIBLE_RECOMMENDATIONS = 5
 
 /**
+ * 카드의 묶음 key: 두 근거 노트 (순서 없이). 같은 두 노트의 추천은 패널·"발견"에서 한 묶음으로 접힌다 (#110).
+ * 근거가 없는 카드(테스트용 등)는 카드마다 따로 묶는다
+ */
+export function notePairKey(r: Pick<Recommendation, 'id' | 'evidenceA' | 'evidenceB'>): string {
+  const a = r.evidenceA?.noteId
+  const b = r.evidenceB?.noteId
+  if (!a || !b) return `card:${r.id}`
+  return a <= b ? `${a}|${b}` : `${b}|${a}`
+}
+
+/** 카드를 묶음으로 나눈다. 묶음은 처음 나온 순서, 묶음 안은 받은 순서다 */
+export function groupByNotePair<T extends Pick<Recommendation, 'id' | 'evidenceA' | 'evidenceB'>>(
+  cards: readonly T[],
+): T[][] {
+  const groups = new Map<string, T[]>()
+  for (const r of cards) {
+    const key = notePairKey(r)
+    const group = groups.get(key)
+    if (group) group.push(r)
+    else groups.set(key, [r])
+  }
+  return [...groups.values()]
+}
+
+/**
  * 쌓인 카드를 보이는 카드와 대기 카드로 나눈다 (W3-09, 11/04 회의).
- * 답한 카드를 뺀 뒤 앞 5장이 보이고, 나머지는 대기한다. 답해서 카드가 빠지면 대기 카드가 차례로 끝에 붙는다.
+ * 답한 카드를 뺀 뒤 같은 두 노트의 카드를 한 묶음으로 세어, 앞 5묶음의 카드가 보이고 나머지는 대기한다 (#110).
+ * 한 노트 쌍이 패널을 다 차지하지 않는다. 답해서 묶음이 비면 대기 묶음이 차례로 끝에 붙는다.
  * 답을 보내지 못해 답이 되돌려지면 그 카드는 원래 자리로 돌아온다.
  */
 export function splitRecommendations(
@@ -50,9 +76,14 @@ export function splitRecommendations(
   answers: Readonly<Record<string, RecommendationAnswer>>,
 ): { visible: Recommendation[]; waiting: Recommendation[] } {
   const remaining = remainingRecommendations(cards, answers)
+  const shown = new Set(
+    groupByNotePair(remaining)
+      .slice(0, MAX_VISIBLE_RECOMMENDATIONS)
+      .map((g) => notePairKey(g[0])),
+  )
   return {
-    visible: remaining.slice(0, MAX_VISIBLE_RECOMMENDATIONS),
-    waiting: remaining.slice(MAX_VISIBLE_RECOMMENDATIONS),
+    visible: remaining.filter((r) => shown.has(notePairKey(r))),
+    waiting: remaining.filter((r) => !shown.has(notePairKey(r))),
   }
 }
 
@@ -203,7 +234,8 @@ export function currentIndex(list: readonly Recommendation[], currentId: string 
 }
 
 /**
- * 보고 있는 카드에 답해 카드가 빠지면 볼 카드 (W3-10): 같은 자리에 오는 다음 카드, 마지막이었으면 앞 카드.
+ * 보고 있는 카드에 답해 카드가 빠지면 볼 카드 (W3-10): 같은 두 노트의 카드가 남았으면 그 카드, 아니면 같은 자리에 오는
+ * 다음 카드, 마지막이었으면 앞 카드.
  * list에 대기 카드까지 넘기면, 보이는 카드의 마지막에 답했을 때 그 자리에 붙는 대기 카드를 본다.
  */
 export function cardAfterAnswer(
@@ -212,6 +244,10 @@ export function cardAfterAnswer(
 ): string | null {
   const i = list.findIndex((r) => r.id === answeredId)
   if (i < 0) return null
+  // 같은 두 노트의 카드가 남아 있으면 그 묶음에 머문다 (#110). 덱에서 떨어져 있어도("발견"에서 앞세운 카드) 그 카드로 간다
+  const key = notePairKey(list[i])
+  const sibling = list.find((r, j) => j !== i && notePairKey(r) === key)
+  if (sibling) return sibling.id
   return (list[i + 1] ?? list[i - 1])?.id ?? null
 }
 
