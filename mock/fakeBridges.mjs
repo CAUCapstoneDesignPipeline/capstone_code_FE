@@ -47,8 +47,11 @@ export const GRAPH_V2_VARIANTS = /** @type {const} */ ([
 /** @typedef {(typeof GRAPH_V2_VARIANTS)[number]} GraphV2Variant */
 
 const UNASSIGNED = { id: 'none', name: '미분류' }
-/** 기능 플래그. graph_v2_starfield는 v2의 다크 모드 3D 별 무리 배경이다 (graph_v2와 따로 켜고 끈다) */
-const FEATURE_KEYS = ['graph_v2', 'graph_v2_starfield']
+/**
+ * 기능 플래그 (key 순). graph_v2_starfield는 v2의 다크 모드 3D 별 무리 배경, graph_v2_sand는 라이트 모드 모래알 배경이다
+ * (graph_v2와 따로 켜고 끈다)
+ */
+const FEATURE_KEYS = ['graph_v2', 'graph_v2_sand', 'graph_v2_starfield']
 
 /** @param {GraphV2Variant} variant @returns {DemoSet} */
 export function demoSet(variant) {
@@ -226,6 +229,7 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
     features: () => ({
       graphV2Enabled: on('graph_v2'),
       graphV2StarfieldEnabled: on('graph_v2_starfield'),
+      graphV2SandEnabled: on('graph_v2_sand'),
     }),
     /** GET /graph/bridges. 플래그 graph_v2가 꺼져 있으면 null (404) */
     bridges: () => (on('graph_v2') ? graph() : null),
