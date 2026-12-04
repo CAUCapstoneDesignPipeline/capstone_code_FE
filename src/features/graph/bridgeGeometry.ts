@@ -238,17 +238,47 @@ export function linkWidth(count: number, compact = false): number {
   return Math.min(max, min + step * Math.log2(n))
 }
 
-/** 두 앵커를 잇는 곡선. 제어점은 선분의 중점에서 원의 중심 쪽으로 당긴 점이다 (원의 안쪽으로 휜다) */
-export function linkCurve(from: Point, to: Point, center: Point): Curve {
+/**
+ * 두 앵커를 잇는 곡선. 제어점은 선분의 중점에서 원의 중심 쪽으로 당긴 점이다 (원의 안쪽으로 휜다).
+ * pull은 당기는 비율이다. 한 주제 쌍의 가닥이 여럿이면 가닥마다 다르게 당겨 겹치지 않게 한다 (strandPull)
+ */
+export function linkCurve(from: Point, to: Point, center: Point, pull = CURVE_PULL): Curve {
   const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
   return {
     from: { ...from },
     control: {
-      x: mid.x + (center.x - mid.x) * CURVE_PULL,
-      y: mid.y + (center.y - mid.y) * CURVE_PULL,
+      x: mid.x + (center.x - mid.x) * pull,
+      y: mid.y + (center.y - mid.y) * pull,
     },
     to: { ...to },
   }
+}
+
+/** 가닥 수별 당기는 비율. 가운데 가닥은 기본 휨(CURVE_PULL)에 가깝고, 바깥 가닥은 덜·더 휜다 */
+const STRAND_PULLS: Record<number, readonly number[]> = {
+  1: [CURVE_PULL],
+  2: [0.2, 0.52],
+  3: [0.1, 0.35, 0.6],
+}
+
+/** 한 주제 쌍의 lane번째 가닥(전체 lanes개)의 당기는 비율 */
+export function strandPull(lane: number, lanes: number): number {
+  const pulls = STRAND_PULLS[lanes] ?? STRAND_PULLS[1]
+  return pulls[Math.min(lane, pulls.length - 1)]
+}
+
+/** 가는 가닥의 굵기 (px): 알고 있던 내용은 가는 실선, 확인 전은 더 가는 점선 */
+const THIN_WIDTH = { known: 1.6, pending: 1.3 }
+const THIN_WIDTH_COMPACT = { known: 1.1, pending: 1 }
+
+/** 가닥의 굵기 (px). 이해함·이해 안 됨은 수에 따라 굵어지고, 알고 있던 내용·확인 전은 수와 관계없이 가늘다 */
+export function strandWidth(
+  kind: 'answered' | 'known' | 'pending',
+  count: number,
+  compact = false,
+): number {
+  if (kind === 'answered') return linkWidth(count, compact)
+  return (compact ? THIN_WIDTH_COMPACT : THIN_WIDTH)[kind]
 }
 
 /** 곡선 위의 점. t는 0(from) … 1(to) */

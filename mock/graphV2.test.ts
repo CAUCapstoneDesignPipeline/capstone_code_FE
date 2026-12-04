@@ -26,7 +26,7 @@ type Counts = {
 type Bridge = {
   id: string
   revision: number
-  status: 'understood' | 'confused'
+  status: 'understood' | 'confused' | 'known'
   answeredAt: string
   conclusion: string
   relatedKeywords: string[]
@@ -34,12 +34,20 @@ type Bridge = {
   b: Side
   externalKnowledge: { summary: string; sourceUrl: string } | null
   crossTopic: boolean
+  evidenceLost: boolean
 }
 type BridgeGraph = {
   topics: (Counts & TopicRef)[]
   unassigned: Counts
   bridges: Bridge[]
-  summary: { understood: number; confused: number; known: number; evidenceLost: number }
+  pending: { a: TopicRef; b: TopicRef; count: number; crossTopic: boolean }[]
+  summary: {
+    understood: number
+    confused: number
+    known: number
+    evidenceLost: number
+    pending: number
+  }
 }
 type DeveloperFeature = {
   key: string
@@ -62,7 +70,10 @@ async function app() {
     buildBridgeModel: model.buildBridgeModel as (
       graph: BridgeGraph,
       colors: Map<string, string>,
-    ) => { nodes: { id: string; connected: boolean }[]; links: { count: number }[] },
+    ) => {
+      nodes: { id: string; connected: boolean }[]
+      links: { count: number; pendingCount: number }[]
+    },
     bridgeLayout: geometry.bridgeLayout as (
       nodes: { id: string; connected: boolean }[],
       size: { width: number; height: number },
@@ -245,16 +256,23 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
 })
 
 describe('연결 데이터 (--graph-v2-demo)', () => {
-  it('기본은 예시 응답(bridgeFixture.ts)과 같은 내용이다 (id·noteVersion 제외)', async () => {
+  it('기본은 예시 응답(bridgeFixture.ts)의 연결을 그대로 담고, 알고 있던 내용·근거 소실·확인 전 연결을 더한다', async () => {
     await start('default')
     await enable()
     const graph = await bridges()
     const { example } = await app()
-    expect(graph.topics.map(({ id: _id, ...rest }) => rest)).toEqual(
-      example.topics.map(({ id: _id, ...rest }) => rest),
-    )
-    expect(graph.unassigned).toEqual(example.unassigned)
-    expect(graph.summary).toEqual(example.summary)
+    expect(graph.topics.map((t) => t.name)).toEqual(example.topics.map((t) => t.name))
+    expect(graph.topics.map((t) => t.noteCount)).toEqual(example.topics.map((t) => t.noteCount))
+    // 수는 예시와 같다: 알고 있던 내용 4, 근거 소실 1, 확인할 연결 6
+    expect(graph.summary).toMatchObject({
+      known: example.summary.known,
+      evidenceLost: example.summary.evidenceLost,
+      pending: example.summary.pending,
+    })
+    expect(graph.bridges.filter((b) => b.status === 'known')).toHaveLength(example.summary.known)
+    expect(graph.bridges.filter((b) => b.evidenceLost)).toHaveLength(example.summary.evidenceLost)
+    expect(graph.pending.reduce((n, p) => n + p.count, 0)).toBe(example.summary.pending)
+    const exampleIds = new Set(example.bridges.map((b) => b.id))
     const shape = (g: BridgeGraph) =>
       g.bridges.map((b) => ({
         id: b.id,
@@ -267,7 +285,28 @@ describe('연결 데이터 (--graph-v2-demo)', () => {
         crossTopic: b.crossTopic,
         sides: [b.a, b.b].map((s) => [s.topic.name, s.evidence.noteTitle, s.evidence.quote]),
       }))
-    expect(shape(graph)).toEqual(shape(example))
+    expect(shape({ ...graph, bridges: graph.bridges.filter((b) => exampleIds.has(b.id)) })).toEqual(
+      shape(example),
+    )
+  })
+
+  it('확인 전 연결은 답할 수 있는 추천 목록과 같은 추천이고, 답하면 그 종류의 연결이 된다', async () => {
+    await start('default')
+    await enable()
+    const before = await bridges()
+    const list = (
+      (await call('GET', '/recommendations')).data as {
+        recommendations: { id: string; status: string }[]
+      }
+    ).recommendations
+    expect(list.filter((r) => r.status === 'pending')).toHaveLength(before.summary.pending)
+    const picked = list[0]
+    expect(
+      (await call('POST', `/recommendations/${picked.id}/feedback`, { action: 'known' })).status,
+    ).toBe(204)
+    const after = await bridges()
+    expect(after.summary.pending).toBe(before.summary.pending - 1)
+    expect(after.bridges.find((b) => b.id === picked.id)?.status).toBe('known')
   })
 
   it('주제 id는 사이드바와 같고 순서도 같다. 근거는 실제 노트의 문장이다', async () => {
@@ -277,6 +316,8 @@ describe('연결 데이터 (--graph-v2-demo)', () => {
     const roots = await sidebar()
     expect(graph.topics.map((t) => t.id)).toEqual(roots.map((t) => t.id))
     for (const b of graph.bridges) {
+      // 근거 소실 연결은 근거 문장이 본문에 없다
+      if (b.evidenceLost) continue
       for (const side of [b.a, b.b]) {
         const note = await call<{ topicId: string | null; body: string; version: number }>(
           'GET',
@@ -319,7 +360,26 @@ describe('연결 데이터 (--graph-v2-demo)', () => {
     const graph = await bridges()
     expect(graph.bridges).toEqual([])
     expect(graph.topics).toHaveLength(8)
-    expect(graph.summary).toEqual({ understood: 0, confused: 0, known: 0, evidenceLost: 0 })
+    expect(graph.summary).toEqual({
+      understood: 0,
+      confused: 0,
+      known: 0,
+      evidenceLost: 0,
+      pending: 0,
+    })
+    expect(graph.pending).toEqual([])
+  })
+
+  it('pending: 답한 연결 없이 확인 전 연결만', async () => {
+    await start('pending')
+    await enable()
+    const graph = await bridges()
+    expect(graph.bridges).toEqual([])
+    expect(graph.summary.pending).toBeGreaterThan(0)
+    const { buildBridgeModel } = await app()
+    const model = buildBridgeModel(graph, new Map())
+    expect(model.links.length).toBeGreaterThan(0)
+    expect(model.links.every((l) => l.count === 0 && l.pendingCount > 0)).toBe(true)
     expect(graph.topics.every((t) => t.crossCount + t.internalCount === 0)).toBe(true)
   })
 
@@ -372,6 +432,10 @@ describe('연결 데이터 (--graph-v2-demo)', () => {
     expect(new Set(roots.map((t) => t.name)).size).toBe(roots.length)
     const graph = await bridges()
     expect(graph.topics.map((t) => t.id)).toEqual(roots.map((t) => t.id))
-    expect(graph.bridges).toHaveLength((await app()).example.bridges.length)
+    // 예시 연결 + 알고 있던 내용 + 근거 소실. Galaxy 데모가 "이해가 안 됨"으로 등록한 추천도 연결이 된다
+    const { example } = await app()
+    expect(graph.bridges.length).toBeGreaterThanOrEqual(
+      example.bridges.length + example.summary.known + example.summary.evidenceLost,
+    )
   })
 })

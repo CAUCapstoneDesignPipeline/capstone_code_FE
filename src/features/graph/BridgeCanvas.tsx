@@ -34,8 +34,9 @@ import {
   curvePoint,
   hitTest,
   linkCurve,
-  linkWidth,
   nodeRadius,
+  strandPull,
+  strandWidth,
   type BridgeHit,
   type BridgeLayout,
   type HitLink,
@@ -44,7 +45,15 @@ import {
 } from './bridgeGeometry'
 import { useReducedMotion } from './bridgeMotion'
 import type { BridgeFieldHandle } from './BridgeField'
-import type { BridgeLink, BridgeModel, BridgeNode, BridgeSelection } from './bridges'
+import {
+  linkStrands,
+  linkSummaryText,
+  type BridgeLink,
+  type BridgeModel,
+  type BridgeNode,
+  type BridgeSelection,
+  type Strand,
+} from './bridges'
 import {
   blendStops,
   bridgePalette,
@@ -160,6 +169,8 @@ interface EngineNode extends SceneNode {
 }
 
 interface EngineLink extends SceneLink {
+  /** 가닥의 key: 주제 쌍 id + 종류. 같은 쌍의 가닥은 link.id가 같다 */
+  key: string
   enterAt: number
   enterMs: number
   /** 반짝이기 시작하는 시각. 반짝이지 않으면 null */
@@ -368,28 +379,37 @@ class BridgeEngine {
     })
     const byId = new Map(this.nodes.map((n) => [n.node.id, n]))
 
-    const oldLinks = new Map(this.links.map((l) => [l.link.id, l]))
+    const oldLinks = new Map(this.links.map((l) => [l.key, l]))
     const next: EngineLink[] = []
+    const compact = this.layout?.compact ?? false
     for (const link of model.links) {
       const a = byId.get(link.sourceId)
       const b = byId.get(link.targetId)
       if (!a || !b) continue
-      const kept = oldLinks.get(link.id)
-      if (kept) {
-        oldLinks.delete(link.id)
-        kept.link = link
-        kept.a = a
-        kept.b = b
-        kept.width = linkWidth(link.count)
-        kept.colors = blendStops(a.stroke, b.stroke)
-        if (kept.leaving) {
-          kept.leaving = false
-          kept.flashAt = null
+      const strands = linkStrands(link)
+      strands.forEach((strand, lane) => {
+        const key = `${link.id}#${strand.kind}`
+        const pull = strandPull(lane, strands.length)
+        const kept = oldLinks.get(key)
+        if (kept) {
+          oldLinks.delete(key)
+          kept.link = link
+          kept.a = a
+          kept.b = b
+          kept.count = strand.count
+          kept.lane = lane
+          kept.pull = pull
+          kept.width = strandWidth(strand.kind, strand.count, compact)
+          kept.colors = blendStops(a.stroke, b.stroke)
+          if (kept.leaving) {
+            kept.leaving = false
+            kept.flashAt = null
+          }
+          next.push(kept)
+        } else {
+          next.push(this.makeLink(link, strand, lane, pull, a, b, start + 100, 520))
         }
-        next.push(kept)
-      } else {
-        next.push(this.makeLink(link, a, b, start + 100, 520))
-      }
+      })
     }
     // 빠진 선은 잠깐 남아 사라진다
     for (const gone of oldLinks.values()) {
@@ -494,6 +514,9 @@ class BridgeEngine {
 
   private makeLink(
     link: BridgeLink,
+    strand: Strand,
+    lane: number,
+    pull: number,
     a: EngineNode,
     b: EngineNode,
     enterAt: number,
@@ -501,12 +524,17 @@ class BridgeEngine {
   ): EngineLink {
     return {
       link,
+      key: `${link.id}#${strand.kind}`,
+      kind: strand.kind,
+      count: strand.count,
+      lane,
+      pull,
       a,
       b,
       colors: blendStops(a.stroke, b.stroke),
       points: new Float32Array((CURVE_SEGMENTS + 1) * 2),
       length: 1,
-      width: linkWidth(link.count),
+      width: strandWidth(strand.kind, strand.count, this.layout?.compact ?? false),
       drawn: 0,
       presence: 1,
       emph: 0,
@@ -515,7 +543,7 @@ class BridgeEngine {
       flash: -1,
       label: 0,
       dots: 0,
-      phase: hash(link.id),
+      phase: hash(`${link.id}#${strand.kind}`),
       enterAt,
       enterMs,
       flashAt: null,
@@ -552,7 +580,10 @@ class BridgeEngine {
 
     if (this.seenAt !== null) {
       const seen = Date.parse(this.seenAt)
-      const fresh = live.filter((l) => Date.parse(l.link.lastAnsweredAt) > seen)
+      // 지난번 본 뒤에 답한 선이 한 번 반짝인다. 확인 전 가닥은 답한 것이 아니라 반짝이지 않는다
+      const fresh = live.filter(
+        (l) => l.kind !== 'pending' && Date.parse(l.link.lastAnsweredAt) > seen,
+      )
       const stagger = Math.min(110, 500 / Math.max(1, fresh.length))
       fresh.forEach((l, i) => {
         l.flashAt = this.enterEnd + 180 + i * stagger
@@ -625,7 +656,7 @@ class BridgeEngine {
         moved = true
       }
     }
-    for (const l of this.links) l.width = linkWidth(l.link.count, layout.compact)
+    for (const l of this.links) l.width = strandWidth(l.kind, l.count, layout.compact)
     this.sim.nodes(this.nodes.map((n) => n.body))
     // 처음 그리기 전이거나 움직임을 줄였으면 새 자리로 바로 옮긴다. 그 밖에는 스프링이 데려간다
     if (moved && (!this.entered || !this.motion)) {
@@ -905,12 +936,12 @@ class BridgeEngine {
       l.emph = toward(l.emph, focused ? (lit ? 1 : -1) : 0, EMPH_MS)
       l.hover = toward(l.hover, hovered ? 1 : 0, EMPH_MS)
       l.selected = toward(l.selected, picked ? 1 : 0, EMPH_MS)
-      // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다
-      const labelled = lit || this.view.k >= LABEL_ZOOM
+      // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다. 확인 전 가닥의 수는 늘 보인다 (확인할 연결로 들어가는 입구)
+      const labelled = lit || this.view.k >= LABEL_ZOOM || l.kind === 'pending'
       l.label = toward(l.label, labelled && l.drawn >= 1 && !l.leaving ? 1 : 0, EMPH_MS)
       l.dots = toward(l.dots, l.drawn >= 1 && !l.leaving && this.motion ? 1 : 0, 900)
 
-      const curve = linkCurve(l.a, l.b, layout.center)
+      const curve = linkCurve(l.a, l.b, layout.center, l.pull)
       let length = 0
       let px = 0
       let py = 0
@@ -950,7 +981,13 @@ class BridgeEngine {
       motion: this.motion,
       isolatedText: ISOLATED_TEXT,
     })
-    this.hooks.scene(this.nodes, this.links, this.view, this.quiet)
+    // 배경(별 무리·모래알)은 쌍마다 한 흐름이다. 답한 연결의 첫 가닥만 넘긴다 (확인 전 연결은 배경에 흐르지 않는다)
+    this.hooks.scene(
+      this.nodes,
+      this.links.filter((l) => l.lane === 0 && l.kind !== 'pending'),
+      this.view,
+      this.quiet,
+    )
   }
 
   // ── 입력 ────────────────────────────────────────────────────────
@@ -976,7 +1013,12 @@ class BridgeEngine {
     const links: HitLink[] = []
     for (const l of this.links) {
       if (l.leaving || l.drawn < 1) continue
-      links.push({ id: l.link.id, curve: linkCurve(l.a, l.b, layout.center), width: l.width })
+      // 가는 가닥(알고 있던 내용·확인 전)도 누르기 쉽게 판정 폭을 조금 넓힌다
+      links.push({
+        id: l.link.id,
+        curve: linkCurve(l.a, l.b, layout.center, l.pull),
+        width: Math.max(l.width, 4),
+      })
     }
     return hitTest(this.world(p), nodes, links, (touch ? 14 : 5) / this.view.k)
   }
@@ -1138,11 +1180,7 @@ class BridgeEngine {
       this.tipId = link.link.id
       const [title, meta] = this.tip.children
       title.textContent = `${link.a.node.name} – ${link.b.node.name}`
-      const confused = link.link.confusedCount
-      meta.textContent =
-        confused > 0
-          ? `연결 ${link.link.count} · 이해 안 됨 ${confused}`
-          : `연결 ${link.link.count}`
+      meta.textContent = linkSummaryText(link.link)
       this.tipSize = { width: this.tip.offsetWidth, height: this.tip.offsetHeight }
     }
     this.tip.dataset.open = 'true'

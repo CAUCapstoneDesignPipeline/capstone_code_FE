@@ -120,6 +120,39 @@ export function discoveryGroups(
 }
 
 /**
+ * 그래프 v2 패널의 답 대기 카드: 고른 주제 쌍(link) 또는 주제(topic)에 닿은 추천.
+ * 고른 주제가 근거 A 쪽이 되게 돌린다. 순서는 목록 그대로다.
+ */
+export function waitingForSelection(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+  selection: { kind: 'topic' | 'link'; id: string },
+): OpenRecommendation[] {
+  const out: OpenRecommendation[] = []
+  for (const r of waitingRecommendations(list, answers)) {
+    const pair = topicPairId(r.topicA.id, r.topicB.id)
+    const hit =
+      selection.kind === 'link'
+        ? pair === selection.id
+        : r.topicA.id === selection.id || r.topicB.id === selection.id
+    if (!hit) continue
+    const flip = selection.kind === 'topic' && r.topicA.id !== selection.id
+    out.push(
+      flip
+        ? {
+            ...r,
+            evidenceA: r.evidenceB,
+            evidenceB: r.evidenceA,
+            topicA: r.topicB,
+            topicB: r.topicA,
+          }
+        : r,
+    )
+  }
+  return out
+}
+
+/**
  * 주제 key(주제 id, 미분류는 'none') → 그 주제와 하위 주제의 노트가 근거인 답 대기 추천 수.
  * 접힌 주제 줄의 합계에 쓴다. 한 추천의 두 근거가 같은 주제(또는 같은 위 주제) 아래에 있어도 한 번만 센다.
  * noteTopic은 노트 id → 주제 id(미분류 null), parentOf는 주제 id → 부모 주제 id(최상위 null)다.

@@ -9,6 +9,7 @@ import { bridgeLinkId } from './bridges'
 import {
   BRIDGE_EMPTY_TEXT,
   BRIDGE_OFF_TEXT,
+  BRIDGE_PENDING_HINT,
   BridgeItem,
   BridgeScreen,
   type BridgeScreenState,
@@ -51,9 +52,13 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
   it('상단 요약, 범례, 확대 막대, 캔버스를 그린다', () => {
     const html = render(ready(), { seenAt: '2026-11-01T00:00:00Z' })
     expect(html).toContain('전체 그래프 v2')
-    expect(html).toContain('과목을 넘는 연결 11 · 이해함 11 · 이해 안 됨 2 · 이미 알던 연결 4')
+    expect(html).toContain(
+      '과목을 넘는 연결 11 · 이해함 11 · 이해 안 됨 2 · 알고 있던 내용 4 · 확인할 연결 6 · 근거 소실 1',
+    )
     expect(html).toContain('실선 이해함')
-    expect(html).toContain('점선 이해 안 됨')
+    expect(html).toContain('점선 섞임 이해 안 됨')
+    expect(html).toContain('가는 실선 알고 있던 내용')
+    expect(html).toContain('가는 점선 확인 전')
     expect(html).toContain('굵기 = 연결 수')
     expect(html).toContain('aria-label="확대"')
     expect(html).toContain('aria-label="축소"')
@@ -68,8 +73,10 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
   it('화면 낭독기용 목록에 주제 쌍, 연결 수, 이해 안 됨 수가 있다', () => {
     const html = render(ready())
     const sr = html.slice(html.indexOf('aria-label="주제 사이 연결 목록"'))
-    expect(sr).toContain('운영체제 – 데이터베이스: 연결 4, 이해 안 됨 1')
+    expect(sr).toContain('운영체제 – 데이터베이스: 연결 4 · 이해 안 됨 1')
     expect(sr).toContain('운영체제 안의 연결 1')
+    expect(sr).toContain('인공지능 – 데이터사이언스: 확인할 연결 3')
+    expect(sr).toContain('네트워크 안의 확인할 연결 1')
     expect(sr).toContain('아직 연결 없음: 소프트웨어공학')
   })
 
@@ -178,7 +185,8 @@ describe('빈 상태와 오류', () => {
     const empty: BridgeGraph = {
       ...graph,
       bridges: [],
-      summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+      pending: [],
+      summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0, pending: 0 },
     }
     const html = render(ready(empty))
     expect(html).toContain(BRIDGE_EMPTY_TEXT)
@@ -192,7 +200,8 @@ describe('빈 상태와 오류', () => {
       topics: [os],
       unassigned: { noteCount: 0, crossCount: 0, internalCount: 0, confusedCount: 0 },
       bridges: graph.bridges.filter((b) => b.a.topic.id === OS && b.b.topic.id === OS),
-      summary: { understood: 1, confused: 0, known: 0, evidenceLost: 0 },
+      pending: [],
+      summary: { understood: 1, confused: 0, known: 0, evidenceLost: 0, pending: 0 },
     }
     const html = render(ready(single))
     const panel = panelOf(html)
@@ -220,5 +229,94 @@ describe('빈 상태와 오류', () => {
 
   it('불러오는 중', () => {
     expect(render({ kind: 'loading' })).toContain('불러오는 중…')
+  })
+})
+
+describe('확인 전 연결과 그 자리에서 답하기 (#108)', () => {
+  const noPending = { ...graph, pending: [], summary: { ...graph.summary, pending: 0 } }
+
+  it('답한 연결도 확인할 연결도 없으면 빈 상태 문구다 (넣기가 아니라 답하기)', () => {
+    const html = render(ready({ ...noPending, bridges: [] }))
+    expect(BRIDGE_EMPTY_TEXT).toBe(
+      '아직 이어진 연결이 없습니다. 추천에 답하면 여기에 선이 생깁니다.',
+    )
+    expect(html).toContain(BRIDGE_EMPTY_TEXT)
+    expect(html).not.toContain('bridge-panel-title')
+  })
+
+  it('답한 연결이 없어도 확인할 연결이 있으면 점선 안내와 패널을 보인다', () => {
+    const html = render(ready({ ...graph, bridges: [] }))
+    expect(html).not.toContain(BRIDGE_EMPTY_TEXT)
+    expect(html).toContain(BRIDGE_PENDING_HINT)
+    expect(panelOf(html)).toContain('확인할 연결이 많은 주제')
+  })
+
+  it('선을 고르면 패널 위쪽에 그 쌍의 확인할 연결 카드와 답 버튼 셋, 아래쪽에 답한 연결이 온다', () => {
+    const AI = '05889df7-3cbf-5bd3-886c-4c7aa02b1ac5'
+    const DS = '3a75d86e-318f-5966-a352-753a1aac510a'
+    const evidence = (noteId: string, quote: string) => ({
+      noteId,
+      noteTitle: `${noteId} 노트`,
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: quote.length,
+      quote,
+    })
+    const open = [
+      {
+        id: 'r1',
+        revision: 1,
+        freshness: 'current' as const,
+        evidenceA: evidence('n1', '데이터사이언스의 문장'),
+        evidenceB: evidence('n2', '인공지능의 문장'),
+        externalKnowledge: null,
+        conclusion: '확인 전 결론',
+        relatedKeywords: [],
+        status: 'pending' as const,
+        topicA: { id: DS, name: '데이터사이언스' },
+        topicB: { id: AI, name: '인공지능' },
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ]
+    const html = render(ready(), {
+      initialSelection: { kind: 'link', id: bridgeLinkId(AI, DS) },
+      open,
+      answers: {},
+      onAnswer: () => {},
+    })
+    const panel = panelOf(html)
+    expect(panel).toContain('확인할 연결 1')
+    expect(panel).toContain('확인 전 결론')
+    expect(panel.indexOf('확인 전 결론')).toBeLessThan(panel.indexOf('답한 연결'))
+    for (const label of ['이해함', '알고 있던 내용', '이해가 안 됨']) expect(panel).toContain(label)
+    // 이미 답한 추천은 카드에서 바로 빠진다
+    const answered = panelOf(
+      render(ready(), {
+        initialSelection: { kind: 'link', id: bridgeLinkId(AI, DS) },
+        open,
+        answers: { r1: 'known' },
+        onAnswer: () => {},
+      }),
+    )
+    expect(answered).not.toContain('확인 전 결론')
+  })
+
+  it('알고 있던 내용과 근거 소실은 글로도 표시한다', () => {
+    const base = graph.bridges[0]
+    const html = renderToStaticMarkup(
+      <ul>
+        <BridgeItem
+          bridge={{ ...base, status: 'known', evidenceLost: true }}
+          names={new Map()}
+          showTopics={false}
+          open
+          onToggle={() => {}}
+          onOpenEvidence={() => {}}
+        />
+      </ul>,
+    )
+    expect(html).toContain('알고 있던 내용')
+    expect(html).toContain('근거 소실')
+    expect(html).toContain('답함 · 알고 있던 내용')
   })
 })

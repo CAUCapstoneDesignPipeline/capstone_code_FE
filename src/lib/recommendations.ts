@@ -186,6 +186,10 @@ export const ALREADY_ANSWERED_TOAST = '이미 답한 추천입니다.'
 /** 답이 409 RECOMMENDATION_STALE로 막혔을 때: 그 사이 근거 문장이 본문에서 사라져 카드를 거둔다 */
 export const STALE_ANSWER_TOAST = '근거 문장이 노트에서 사라져 이 추천을 거뒀습니다.'
 
+/** 그래프 v2 패널에서 '이해가 안 됨'으로 답했을 때. 그래프에는 챗봇이 없어 알림으로 남긴다 */
+export const CONFUSED_RECORDED_TOAST =
+  "'이해가 안 됨'으로 남겼습니다. 근거 노트를 열면 챗봇으로 풀어 볼 수 있습니다."
+
 /** 답한 뒤 알림 (W3-10·11). '이해가 안 됨'은 챗봇으로 넘어가 알리지 않는다 */
 export const ANSWER_TOAST: Partial<Record<RecommendationAnswer, string>> = {
   understood: "'이해함'으로 남겼습니다. 지식 그래프에 반영합니다.",

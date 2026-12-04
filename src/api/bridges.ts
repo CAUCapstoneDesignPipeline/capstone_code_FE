@@ -1,4 +1,4 @@
-// 전체 그래프 v2: 받아들인 추천이 이은 주제 (설계서 6장).
+// 전체 그래프 v2: 추천이 이은 주제 (설계서 6장). 답한 추천은 연결, 답 대기 추천은 주제 쌍별 개수(pending)다.
 //
 // 계약: docs `api/openapi.yaml`의 `GET /graph/bridges`, 스키마 `BridgeGraph`. 포함 규칙은 docs `api/rules.md`의 "전체 그래프 v2 연결".
 // 기능 플래그 graph_v2가 꺼져 있으면 404 NOT_FOUND다.
@@ -12,7 +12,7 @@ export const BRIDGE_UNASSIGNED_ID = 'none'
 export interface BridgeTopicCounts {
   /** 이 주제와 모든 하위 주제의 노트 수 (노드 크기) */
   noteCount: number
-  /** 한쪽 근거만 이 주제에 있는 연결 수 */
+  /** 한쪽 근거만 이 주제에 있는 연결 수 (답한 연결만) */
   crossCount: number
   /** 두 근거가 모두 이 주제에 있는 연결 수 (노드의 숫자 배지) */
   internalCount: number
@@ -37,7 +37,8 @@ export interface BridgeSide {
   evidence: RecommendationEvidence
 }
 
-export type BridgeStatus = 'understood' | 'confused'
+/** 답한 종류. known은 "알고 있던 내용"이다 */
+export type BridgeStatus = 'understood' | 'confused' | 'known'
 
 /** 답한 추천 하나 */
 export interface Bridge {
@@ -56,6 +57,17 @@ export interface Bridge {
   externalKnowledge: ExternalKnowledge | null
   /** a.topic.id와 b.topic.id가 다르면 true */
   crossTopic: boolean
+  /** 근거 문장이 지금 본문에 하나라도 없다 (근거 소실). 지우지 않고 남긴다 */
+  evidenceLost: boolean
+}
+
+/** 답 대기 추천이 이을 주제 쌍과 그 수 (확인 전 연결). 결론은 오지 않는다. a.id <= b.id */
+export interface BridgePending {
+  a: BridgeTopicRef
+  b: BridgeTopicRef
+  count: number
+  /** a.id와 b.id가 다르면 true. false면 한 주제 안이다 */
+  crossTopic: boolean
 }
 
 export interface BridgeSummary {
@@ -63,10 +75,12 @@ export interface BridgeSummary {
   understood: number
   /** "이해 안 됨" 연결 수 (주제 안 연결 포함) */
   confused: number
-  /** "알고 있던 내용"으로 답해 그리지 않는 추천 수 */
+  /** "알고 있던 내용" 연결 수 */
   known: number
-  /** 근거가 사라져 그리지 않는 추천 수 */
+  /** 근거 문장을 잃은 답한 추천 수 (근거 노트가 지워져 그리지 못한 것 포함) */
   evidenceLost: number
+  /** 답 대기 추천 수 (pending의 count 합) */
+  pending: number
 }
 
 export interface BridgeGraph {
@@ -75,6 +89,8 @@ export interface BridgeGraph {
   unassigned: BridgeTopicCounts
   /** answeredAt 최신순, 최대 500개 */
   bridges: Bridge[]
+  /** 답 대기 추천의 주제 쌍별 수 */
+  pending: BridgePending[]
   summary: BridgeSummary
 }
 

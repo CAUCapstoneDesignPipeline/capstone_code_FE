@@ -6,6 +6,7 @@ import {
   topicPairId,
   waitingCountsByNote,
   waitingCountsByTopic,
+  waitingForSelection,
 } from './openRecommendations'
 
 const OS = { id: 'os', name: '운영체제' }
@@ -122,5 +123,26 @@ describe('"발견" 묶음', () => {
 
   it('답한 추천은 바로 빠진다', () => {
     expect(discoveryGroups([rec('r1', 'p', 'q')], { r1: 'known' })).toEqual([])
+  })
+})
+
+describe('그래프 v2 패널의 카드 (waitingForSelection)', () => {
+  const list = [
+    rec('r1', 'p', 'q', OS, DB),
+    rec('r2', 'p', 'q', DB, DB),
+    rec('r3', 'p', 'q', OS, OS),
+  ]
+
+  it('선을 고르면 그 주제 쌍의 답 대기 추천', () => {
+    const picked = waitingForSelection(list, {}, { kind: 'link', id: topicPairId('os', 'db') })
+    expect(picked.map((r) => r.id)).toEqual(['r1'])
+  })
+
+  it('주제를 고르면 그 주제에 닿은 추천. 고른 주제가 근거 A 쪽이 되게 돌린다', () => {
+    const picked = waitingForSelection(list, {}, { kind: 'topic', id: 'db' })
+    expect(picked.map((r) => [r.id, r.topicA.id, r.evidenceA.noteId])).toEqual([
+      ['r1', 'db', 'q'],
+      ['r2', 'db', 'p'],
+    ])
   })
 })
