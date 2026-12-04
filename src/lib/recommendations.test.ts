@@ -15,6 +15,8 @@ import {
   removeRecommendation,
   splitRecommendations,
   focusCard,
+  groupByNotePair,
+  notePairKey,
 } from './recommendations'
 
 const rec = (id: string, conclusion = `${id} 결론`) =>
@@ -387,5 +389,76 @@ describe('"발견"에서 고른 카드를 앞세우기 (focusCard, #107)', () =>
     const merged = mergeRecommendations(next.cards, next.currentId, [rec('a'), rec('z')], {})
     expect(merged.currentId).toBe('z')
     expect(ids(merged.cards)).toEqual(['z', 'a'])
+  })
+})
+
+describe('같은 두 노트의 묶음 (#110)', () => {
+  const ev = (noteId: string) => ({
+    noteId,
+    noteTitle: noteId,
+    noteVersion: 1,
+    startOffset: 0,
+    endOffset: 1,
+    quote: 'q',
+  })
+  const card = (id: string, a: string, b: string) =>
+    ({
+      id,
+      conclusion: id,
+      freshness: 'current',
+      revision: 1,
+      evidenceA: ev(a),
+      evidenceB: ev(b),
+    }) as Recommendation
+
+  it('두 노트가 같으면 순서와 관계없이 같은 묶음이다', () => {
+    expect(notePairKey(card('1', 'p', 'q'))).toBe(notePairKey(card('2', 'q', 'p')))
+    expect(notePairKey(card('1', 'p', 'q'))).not.toBe(notePairKey(card('3', 'p', 'r')))
+  })
+
+  it('패널의 5장 상한은 묶음을 센다. 한 노트 쌍이 패널을 다 차지하지 않는다', () => {
+    const cards = [
+      card('a1', 'p', 'q'),
+      card('a2', 'p', 'q'),
+      card('a3', 'q', 'p'),
+      card('b', 'p', 'r'),
+      card('c', 'p', 's'),
+      card('d', 'p', 't'),
+      card('e', 'p', 'u'),
+      card('f', 'p', 'v'),
+    ]
+    const { visible, waiting } = splitRecommendations(cards, {})
+    expect(ids(visible)).toEqual(['a1', 'a2', 'a3', 'b', 'c', 'd', 'e'])
+    expect(ids(waiting)).toEqual(['f'])
+    expect(groupByNotePair(visible).map((g) => g.length)).toEqual([3, 1, 1, 1, 1])
+    // 묶음의 카드에 모두 답하면 대기 묶음이 끝에 붙는다
+    const answered = { a1: 'known', a2: 'understood', a3: 'known' } as const
+    expect(ids(splitRecommendations(cards, answered).visible)).toEqual(['b', 'c', 'd', 'e', 'f'])
+  })
+})
+
+describe('답한 뒤 같은 묶음에 머물기 (#110)', () => {
+  const ev = (noteId: string) => ({
+    noteId,
+    noteTitle: noteId,
+    noteVersion: 1,
+    startOffset: 0,
+    endOffset: 1,
+    quote: 'q',
+  })
+  const card = (id: string, a: string, b: string) =>
+    ({
+      id,
+      conclusion: id,
+      freshness: 'current',
+      revision: 1,
+      evidenceA: ev(a),
+      evidenceB: ev(b),
+    }) as Recommendation
+
+  it('같은 두 노트의 카드가 남아 있으면 떨어져 있어도 그 카드를 본다', () => {
+    const list = [card('a1', 'p', 'q'), card('b', 'p', 'r'), card('a2', 'q', 'p')]
+    expect(cardAfterAnswer(list, 'a1')).toBe('a2')
+    expect(cardAfterAnswer(list, 'b')).toBe('a2')
   })
 })

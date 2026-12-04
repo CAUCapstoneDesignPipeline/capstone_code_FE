@@ -276,6 +276,7 @@ describe('확인 전 연결과 그 자리에서 답하기 (#108)', () => {
         topicA: { id: DS, name: '데이터사이언스' },
         topicB: { id: AI, name: '인공지능' },
         createdAt: '2026-12-01T00:00:00Z',
+        answeredSameNotes: 0,
       },
     ]
     const html = render(ready(), {

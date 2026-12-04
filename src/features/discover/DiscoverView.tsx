@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { OpenRecommendation } from '../../api'
 import { Button } from '../../components/Button'
 import { Icon } from '../../components/Icon'
@@ -7,7 +7,7 @@ import {
   useOpenRecommendations,
   useRecommendationAnswers,
 } from '../../data/queries'
-import { discoveryGroups } from '../../lib/openRecommendations'
+import { discoveryGroups, type NotePairGroup } from '../../lib/openRecommendations'
 import styles from './DiscoverView.module.css'
 
 /** 답 대기 추천이 없을 때 */
@@ -62,15 +62,8 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
                 <span className={styles.caption}>{g.items.length}</span>
               </h2>
               <ul className={styles.list}>
-                {g.items.map((r) => (
-                  <li key={r.id}>
-                    <button type="button" className={styles.item} onClick={() => onOpen(r)}>
-                      <span className={styles.conclusion}>{r.conclusion}</span>
-                      <span className={styles.caption}>
-                        {r.evidenceA.noteTitle} · {r.evidenceB.noteTitle}
-                      </span>
-                    </button>
-                  </li>
+                {g.pairs.map((pair) => (
+                  <PairItem key={pair.key} pair={pair} onOpen={onOpen} />
                 ))}
               </ul>
             </section>
@@ -78,5 +71,72 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
         )}
       </div>
     </div>
+  )
+}
+
+/** 항목 하나: 결론 한 줄과 두 노트 제목 */
+function ItemButton({
+  recommendation: r,
+  onOpen,
+}: {
+  recommendation: OpenRecommendation
+  onOpen: (recommendation: OpenRecommendation) => void
+}) {
+  return (
+    <button type="button" className={styles.item} onClick={() => onOpen(r)}>
+      <span className={styles.conclusion}>{r.conclusion}</span>
+      <span className={styles.caption}>
+        {r.evidenceA.noteTitle} · {r.evidenceB.noteTitle}
+      </span>
+    </button>
+  )
+}
+
+/**
+ * 같은 두 노트의 묶음 (#110): 대표(가장 새 것) 하나와 "비슷한 연결 n". 펼치면 하나씩 열어 답한다.
+ * 같은 두 노트에서 이미 답한 추천이 있으면 한 줄로 알린다
+ */
+function PairItem({
+  pair,
+  onOpen,
+}: {
+  pair: NotePairGroup
+  onOpen: (recommendation: OpenRecommendation) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const listId = useId()
+  const [first, ...rest] = pair.items
+  return (
+    <li>
+      <ItemButton recommendation={first} onOpen={onOpen} />
+      {(rest.length > 0 || pair.answered > 0) && (
+        <div className={styles.pairMeta}>
+          {rest.length > 0 && (
+            <button
+              type="button"
+              className={styles.similarToggle}
+              aria-expanded={open}
+              aria-controls={listId}
+              onClick={() => setOpen((v) => !v)}
+            >
+              <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+              비슷한 연결 {rest.length}
+            </button>
+          )}
+          {pair.answered > 0 && (
+            <span className={styles.caption}>이 두 노트에서 이미 답한 연결 {pair.answered}개</span>
+          )}
+        </div>
+      )}
+      {open && (
+        <ul id={listId} className={`${styles.list} ${styles.similarList}`}>
+          {rest.map((r) => (
+            <li key={r.id}>
+              <ItemButton recommendation={r} onOpen={onOpen} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   )
 }
