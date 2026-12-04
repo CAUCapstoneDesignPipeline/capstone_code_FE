@@ -1,5 +1,6 @@
 // 전체 그래프 v2의 별 무리 셰이더 (3D 별 무리 적용계획 4.4). 별 전체를 점 구름 하나로 한 번에 그린다.
 // 별의 자리 계산은 starfieldModel의 position 뜻과 starfieldCamera의 좌표(그래프 좌표, y 아래쪽, z 화면 쪽)를 따른다.
+import { LINK_STATE_GLSL } from './fieldEngine'
 import { MAX_LINKS, MAX_TOPICS } from './starfieldModel'
 
 export const STAR_VERTEX = /* glsl */ `
@@ -26,7 +27,7 @@ attribute vec2 aOffset;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSoft;
-
+${LINK_STATE_GLSL}
 void main() {
   float kind = aRef.x;
   vec3 p = position;
@@ -63,7 +64,7 @@ void main() {
     float widen = 0.55 + 0.9 * (1.0 - sin(3.14159265 * t));
     p = vec3(P + n * position.y * widen, position.z * widen);
     light = L.z;
-    presence = L.w * min(A.w, B.w);
+    presence = linkDrawn(L.w) * linkPresence(L.w) * min(A.w, B.w);
     color = mix(aColor, aColor2, t);
   }
 
@@ -116,6 +117,8 @@ void main() {
 `
 
 export const STAR_FRAGMENT = /* glsl */ `
+// 테마를 바꿀 때 겹쳐 나타나는 정도 (평소 1)
+uniform float uFade;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSoft;
@@ -127,8 +130,23 @@ void main() {
   float a = vSoft > 0.5
     ? exp(-r2 * 3.2) * (1.0 - r2)
     : exp(-r2 * 6.0) + 0.14 * exp(-r2 * 1.7) * (1.0 - r2);
-  a *= vAlpha;
+  a *= vAlpha * uFade;
   // 미리 곱한 색을 더한다: 겹친 곳이 자연스럽게 밝아진다
   gl_FragColor = vec4(vColor * a, a);
+}
+`
+
+/** 테마를 바꿀 때 별 무리의 바탕을 앞 층 위로 깔아 올리는 막 (미리 곱한 색) */
+export const VEIL_VERTEX = /* glsl */ `
+void main() {
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+export const VEIL_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uFade;
+void main() {
+  gl_FragColor = vec4(uColor * uFade, uFade);
 }
 `

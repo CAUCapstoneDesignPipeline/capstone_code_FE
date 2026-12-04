@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TopicColorKey } from '../../lib/topicColors'
 import { fromOklch, toOklch, type Rgb } from './bridgeSprites'
-import { deltaE00, hueGap } from './sandColor'
+import { deltaE00, hueGap, luminance } from './sandColor'
 import {
   DUNE_MIN_L,
   GRAIN_SIZES,
@@ -9,8 +9,14 @@ import {
   SAND_BUDGET,
   SAND_KIND,
   SAND_PALETTE,
+  DUNE_FORM,
   buildSandfield,
+  duneForm,
   duneHeight,
+  duneSdf,
+  duneToneTable,
+  formArea,
+  type DuneForm,
   duneProfile,
   duneRadius,
   duneTone,
@@ -61,6 +67,10 @@ const options = (over: Partial<SandOptions> = {}): SandOptions => ({
   ...over,
 })
 
+// 4만 알갱이 목록이라 한 번 만들어 여러 테스트가 같이 읽는다
+let shared: ReturnType<typeof buildSandfield> | null = null
+const defaultField = () => (shared ??= buildSandfield(input, options()))
+
 const minerals = new Set(Object.values(SAND_PALETTE).map((c) => c.join(',')))
 function rgbAt(colors: Float32Array, i: number): Rgb {
   return [colors[i * 3] * 255, colors[i * 3 + 1] * 255, colors[i * 3 + 2] * 255]
@@ -97,9 +107,9 @@ describe('duneProfile', () => {
   })
 })
 
-describe('buildSandfield', () => {
+describe('buildSandfield', { timeout: 20000 }, () => {
   it('같은 씨앗이면 같은 목록이고, 씨앗이 다르면 다르다', () => {
-    const a = buildSandfield(input, options())
+    const a = defaultField()
     const b = buildSandfield(input, options())
     expect(a.count).toBe(b.count)
     for (const key of [
@@ -140,35 +150,41 @@ describe('buildSandfield', () => {
   })
 
   it('둔덕 알갱이는 낮은 것부터 놓인다 (높은 알갱이가 위에 덮인다)', () => {
-    const field = buildSandfield(input, options())
+    const field = defaultField()
+    let unsorted = 0
     for (let i = field.duneStart + 1; i < field.duneStart + field.duneCount; i++)
-      expect(field.position[i * 3 + 2]).toBeGreaterThanOrEqual(field.position[(i - 1) * 3 + 2])
+      if (field.position[i * 3 + 2] < field.position[(i - 1) * 3 + 2]) unsorted += 1
+    expect(unsorted).toBe(0)
   })
 
   it('알갱이 크기가 세 무리로 나뉜다 (무리 사이가 비어 있다)', () => {
-    const field = buildSandfield(input, options())
+    const field = defaultField()
     const groups = [0, 0, 0]
+    let outside = 0
     for (let i = field.duneStart; i < field.duneStart + field.duneCount; i++) {
       const size = field.look[i * 4]
       const group = GRAIN_SIZES.findIndex((g) => size >= g.min - 1e-4 && size <= g.max + 1e-4)
-      expect(group).toBeGreaterThanOrEqual(0)
-      groups[group] += 1
+      if (group < 0) outside += 1
+      else groups[group] += 1
     }
+    expect(outside).toBe(0)
     const total = groups.reduce((a, b) => a + b, 0)
     GRAIN_SIZES.forEach((g, i) => expect(Math.abs(groups[i] / total - g.share)).toBeLessThan(0.05))
   })
 
-  it('둔덕 알갱이는 밝게 남고(OKLab L ≥ 0.80) 자기 주제 색의 색상에서 15° 안이다', () => {
-    const field = buildSandfield(input, options())
+  it('둔덕 알갱이는 밝게 남고(OKLab L ≥ DUNE_MIN_L) 자기 주제 색의 색상에서 15° 안이다', () => {
+    const field = defaultField()
     const sums = new Map<number, [number, number, number, number]>()
+    let darkest = 1
     for (let i = field.duneStart; i < field.duneStart + field.duneCount; i++) {
       const c = rgbAt(field.color, i)
       if (isMineral(c)) continue
-      expect(toOklch(c)[0]).toBeGreaterThanOrEqual(DUNE_MIN_L - 1e-3)
+      darkest = Math.min(darkest, toOklch(c)[0])
       const slot = field.ref[i * 4 + 1]
       const s = sums.get(slot) ?? [0, 0, 0, 0]
       sums.set(slot, [s[0] + c[0], s[1] + c[1], s[2] + c[2], s[3] + 1])
     }
+    expect(darkest).toBeGreaterThanOrEqual(DUNE_MIN_L - 1e-3)
     const means = input.topics.map((_, slot) => {
       const s = sums.get(slot)!
       return [s[0] / s[3], s[1] / s[3], s[2] / s[3]] as Rgb
@@ -194,7 +210,7 @@ describe('buildSandfield', () => {
   })
 
   it('띠의 알갱이는 출발 주제에서 도착 주제 쪽 색을 갖는다', () => {
-    const field = buildSandfield(input, options())
+    const field = defaultField()
     expect(field.flowCount).toBeGreaterThan(0)
     const i = field.flowStart
     const a = field.ref[i * 4 + 1]
@@ -203,5 +219,104 @@ describe('buildSandfield', () => {
     const to = toOklch(rgbAt(field.color2, i))[2]
     expect(hueGap(from, toOklch(lightTopic(input.topics[a].colorKey))[2])).toBeLessThan(15)
     expect(hueGap(to, toOklch(lightTopic(input.topics[b].colorKey))[2])).toBeLessThan(15)
+  })
+})
+
+/** 넓이를 같게 맞춘 두 생김새의 밑면을 주제 중심에 겹쳤을 때 겹치는 비율 (교집합 ÷ 합집합) */
+function silhouetteOverlap(a: DuneForm, phaseA: number, b: DuneForm, phaseB: number) {
+  const n = 120
+  let both = 0
+  let any = 0
+  const ra = 1 / Math.sqrt(formArea(a))
+  const rb = 1 / Math.sqrt(formArea(b))
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) / n) * 3.2 - 1.6
+      const y = ((j + 0.5) / n) * 3.2 - 1.6
+      const inA = duneSdf(x, y, ra, a, phaseA) < 0
+      const inB = duneSdf(x, y, rb, b, phaseB) < 0
+      if (inA && inB) both += 1
+      if (inA || inB) any += 1
+    }
+  return both / any
+}
+
+describe('둔덕 구분 (완료 기준 2)', { timeout: 20000 }, () => {
+  const keys = Array.from({ length: 24 }, (_, i) => `topic-${i + 1}` as TopicColorKey)
+  const toneOf = duneToneTable(lightTopic)
+  const color = (key: TopicColorKey) => fromOklch(...toneOf(key))
+
+  it('색 칸 묶음(1~8, 9~16, 17~24)마다 생김새가 다르다', () => {
+    expect(duneForm('topic-1')).toBe(DUNE_FORM.dome)
+    expect(duneForm('topic-9')).toBe(DUNE_FORM.star)
+    expect(duneForm('topic-24')).toBe(DUNE_FORM.crescent)
+    expect(duneForm('topic-other')).toBe(DUNE_FORM.dome)
+  })
+
+  it('생김새가 다른 둔덕은 넓이를 같게 맞춰 겹쳐도 75% 넘게 겹치지 않는다 (성사구는 어느 쪽으로 돌아도)', () => {
+    const forms: DuneForm[] = [DUNE_FORM.dome, DUNE_FORM.star, DUNE_FORM.crescent]
+    for (let a = 0; a < forms.length; a++)
+      for (let b = a + 1; b < forms.length; b++)
+        for (let p = 0; p < 24; p++) {
+          const phase = (p / 24) * Math.PI * 2
+          expect(silhouetteOverlap(forms[a], phase, forms[b], phase * 0.7)).toBeLessThanOrEqual(
+            0.75,
+          )
+        }
+  })
+
+  it('생김새가 같은 둔덕끼리는 평균색이 ΔE00 10 이상 떨어지고, 색상은 주제 색에서 15° 안이다', () => {
+    for (let a = 0; a < 24; a++) {
+      expect(hueGap(toneOf(keys[a])[2], toOklch(lightTopic(keys[a]))[2])).toBeLessThanOrEqual(15)
+      for (let b = a + 1; b < 24; b++)
+        if (duneForm(keys[a]) === duneForm(keys[b]))
+          expect(
+            deltaE00(color(keys[a]), color(keys[b])),
+            `${keys[a]} · ${keys[b]}`,
+          ).toBeGreaterThanOrEqual(10)
+    }
+  })
+
+  it('24칸 276쌍이 모두 색이나 생김새로 구분된다', () => {
+    let pairs = 0
+    for (let a = 0; a < 24; a++)
+      for (let b = a + 1; b < 24; b++) {
+        const byColor = deltaE00(color(keys[a]), color(keys[b])) >= 10
+        const byForm = duneForm(keys[a]) !== duneForm(keys[b])
+        expect(byColor || byForm, `${keys[a]} · ${keys[b]}`).toBe(true)
+        pairs += 1
+      }
+    expect(pairs).toBe(276)
+  })
+
+  it('둔덕 색의 상대 휘도는 라벨·선 대비의 하한(0.649) 위다', () => {
+    for (const key of keys) expect(luminance(color(key))).toBeGreaterThanOrEqual(0.649)
+  })
+
+  it('성사구는 굵은 알갱이가 많고, 바르한은 밝은 광물 알갱이가 많다', () => {
+    const field = buildSandfield(
+      {
+        topics: [
+          { id: 'a', colorKey: 'topic-1', noteCount: 6, connected: true },
+          { id: 'b', colorKey: 'topic-9', noteCount: 6, connected: true },
+          { id: 'c', colorKey: 'topic-17', noteCount: 6, connected: true },
+        ],
+        links: [],
+      },
+      options(),
+    )
+    const coarse = [0, 0, 0]
+    const bright = [0, 0, 0]
+    const total = [0, 0, 0]
+    for (let i = field.duneStart; i < field.duneStart + field.duneCount; i++) {
+      const slot = field.ref[i * 4 + 1]
+      total[slot] += 1
+      if (field.look[i * 4] >= GRAIN_SIZES[2].min - 1e-4) coarse[slot] += 1
+      const c = rgbAt(field.color, i).map(Math.round).join(',')
+      if (c === SAND_PALETTE.raised.join(',') || c === SAND_PALETTE.goldPale.join(','))
+        bright[slot] += 1
+    }
+    expect(coarse[1] / total[1]).toBeGreaterThan((coarse[0] / total[0]) * 1.4)
+    expect(bright[2] / total[2]).toBeGreaterThan((bright[0] / total[0]) * 2)
   })
 })

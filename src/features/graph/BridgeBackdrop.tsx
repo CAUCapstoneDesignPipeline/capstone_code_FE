@@ -3,7 +3,8 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import type { Theme } from '../../lib/theme'
 import styles from './BridgeCanvas.module.css'
-import { bridgePalette, mix, rgba, topicRgb, type Rgb } from './bridgeSprites'
+import { bridgePalette, fromOklch, mix, rgba, topicRgb, type Rgb } from './bridgeSprites'
+import { GRAIN_SIZES, SAND_PALETTE, sandTone } from './sandModel'
 
 export interface BridgeBackdropHandle {
   /** 그래프의 확대·이동 (d3-zoom의 x, y, k). 배경이 깊이에 따라 조금 따라 움직인다 */
@@ -14,6 +15,11 @@ export interface BridgeBackdropProps {
   theme: Theme
   /** true면 패럴랙스를 끄고 가만히 있는 그림만 그린다 (prefers-reduced-motion) */
   still: boolean
+  /**
+   * 라이트 모드의 모래알 배경을 쓰기로 했는데 WebGL을 쓸 수 없을 때(또는 불러오는 동안) 그리는 2D 모래 배경.
+   * 별 대신 그림자가 진 모래 알갱이, 옅은 빛 대신 바람결을 그린다
+   */
+  sand?: boolean
   ref?: Ref<BridgeBackdropHandle>
 }
 
@@ -99,6 +105,86 @@ function drawStars(
   return canvas
 }
 
+/** 2D 모래 배경의 알갱이 한 겹. 왼쪽 위 빛에 맞춰 오른쪽 아래로 옅은 그림자를 둔다 */
+function drawGrains(
+  layer: (typeof STAR_LAYERS)[number],
+  index: number,
+  width: number,
+  height: number,
+  dpr: number,
+) {
+  const w = width + MARGIN * 2
+  const h = height + MARGIN * 2
+  const { canvas, ctx } = layerCanvas(w, h, dpr)
+  const palette = bridgePalette('light')
+  const random = mulberry32(4211 + index * 131)
+  const count = Math.min(2600, Math.round((w * h) / (layer.per * 0.22)))
+  const tone = sandTone()
+  const shadow = mix(SAND_PALETTE.clay, palette.canvas, 0.3)
+  for (let i = 0; i < count; i++) {
+    const x = random() * w
+    const y = random() * h
+    const roll = random()
+    const group = roll < 0.58 ? 0 : roll < 0.88 ? 1 : 2
+    const g = GRAIN_SIZES[group]
+    // 2D 배경은 확대·이동을 따라 커지지 않으므로 반지름으로 반쯤 쓴다
+    const r = (g.min + random() * (g.max - g.min)) * 0.5 * (0.8 + index * 0.15)
+    const mineral = random() < 0.1
+    const color: Rgb = mineral
+      ? random() < 0.3
+        ? SAND_PALETTE.goldDeep
+        : SAND_PALETTE.goldPale
+      : fromOklch(tone[0] + (random() - 0.5) * 0.08, tone[1] + (random() - 0.5) * 0.03, tone[2])
+    const alpha = 0.55 + random() * 0.4
+    ctx.fillStyle = rgba(shadow, 0.12 * alpha)
+    ctx.beginPath()
+    ctx.ellipse(x + r * 0.3, y + r * 0.36, r * 1.05, r * 0.9, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = rgba(color, alpha)
+    ctx.beginPath()
+    ctx.ellipse(x, y, r, r * (0.7 + random() * 0.3), random() * Math.PI, 0, Math.PI * 2)
+    ctx.fill()
+    if (r > 1.2) {
+      ctx.fillStyle = rgba(palette.raised, 0.45 * alpha)
+      ctx.beginPath()
+      ctx.arc(x - r * 0.3, y - r * 0.35, r * 0.35, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  return canvas
+}
+
+/** 2D 모래 배경의 바람결: 거의 세로로 선 물결 줄. 빛을 받는 쪽은 밝게, 반대쪽은 옅게 어둡게 긋는다 */
+function drawRipples(width: number, height: number, dpr: number) {
+  const w = width + MARGIN * 2
+  const h = height + MARGIN * 2
+  const { canvas, ctx } = layerCanvas(w, h, dpr)
+  const palette = bridgePalette('light')
+  const random = mulberry32(733)
+  const shade = mix(SAND_PALETTE.clay, palette.canvas, 0.2)
+  const spacing = 23
+  for (let x0 = -spacing; x0 < w + spacing; x0 += spacing * (0.85 + random() * 0.3)) {
+    const a = random() * 6.283
+    const b = random() * 6.283
+    const path = (dx: number) => {
+      ctx.beginPath()
+      for (let y = -8; y <= h + 8; y += 6) {
+        const x = x0 + dx + y * 0.23 + 5 * Math.sin(y / 90 + a) + 2.5 * Math.sin(y / 31 + b)
+        if (y === -8) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      ctx.stroke()
+    }
+    ctx.lineWidth = 1.6
+    ctx.strokeStyle = rgba(shade, 0.12)
+    path(1.4)
+    ctx.lineWidth = 1.2
+    ctx.strokeStyle = rgba(palette.raised, 0.65)
+    path(-1.2)
+  }
+  return canvas
+}
+
 /** 옅은 빛은 흐릿해서 낮은 해상도로 그려 늘려 쓴다 */
 function drawWashes(width: number, height: number, theme: Theme) {
   const w = width + MARGIN * 2
@@ -121,7 +207,7 @@ function drawWashes(width: number, height: number, theme: Theme) {
   return canvas
 }
 
-export function BridgeBackdrop({ theme, still, ref }: BridgeBackdropProps) {
+export function BridgeBackdrop({ theme, still, sand = false, ref }: BridgeBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef({ x: 0, y: 0, k: 1 })
   const redrawRef = useRef<() => void>(() => {})
@@ -233,8 +319,13 @@ export function BridgeBackdrop({ theme, still, ref }: BridgeBackdropProps) {
       if (width === 0 || height === 0) return
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
-      stars = STAR_LAYERS.map((layer, i) => drawStars(layer, i, width, height, dpr, theme))
-      washes = drawWashes(width, height, theme)
+      const grains = sand && theme === 'light'
+      stars = STAR_LAYERS.map((layer, i) =>
+        grains
+          ? drawGrains(layer, i, width, height, dpr)
+          : drawStars(layer, i, width, height, dpr, theme),
+      )
+      washes = grains ? drawRipples(width, height, dpr) : drawWashes(width, height, theme)
       draw()
     }
 
@@ -271,7 +362,7 @@ export function BridgeBackdrop({ theme, still, ref }: BridgeBackdropProps) {
       if (frame) cancelAnimationFrame(frame)
       redrawRef.current = () => {}
     }
-  }, [theme, still])
+  }, [theme, still, sand])
 
   return <canvas ref={canvasRef} className={styles.backdrop} aria-hidden="true" />
 }
