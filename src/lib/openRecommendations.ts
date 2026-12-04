@@ -1,6 +1,10 @@
 // 답할 수 있는 추천 목록(GET /recommendations)을 화면별로 나누는 순수 함수 (docs api/rules.md "추천 노출과 답").
 // 노트 패널의 카드, 사이드바 노트 줄의 답 대기 수, "발견" 목록, 그래프 v2 패널의 카드가 같은 목록을 쓴다.
 import type { OpenRecommendation, Recommendation } from '../api'
+import type { RecommendationAnswer } from './recommendations'
+
+/** 미분류를 가리키는 주제 id (BridgeTopicRef와 같다) */
+const UNASSIGNED_ID = 'none'
 
 /** 목록 항목에서 카드 모양(Recommendation)만 남긴다 */
 function toCard(r: OpenRecommendation): Recommendation {
@@ -31,4 +35,124 @@ export function cardsForNote(
       out.push({ ...toCard(r), evidenceA: r.evidenceB, evidenceB: r.evidenceA })
   }
   return out
+}
+
+/** 아직 답하지 않은 추천인지. 이 화면에서 이미 답했으면(전송 중 포함) 답 대기가 아니다 */
+function waiting(
+  r: OpenRecommendation,
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+): boolean {
+  return r.status === 'pending' && answers[r.id] === undefined
+}
+
+/** 답 대기 추천 (사이드바 개수·"발견"·그래프의 확인 전 연결). 순서는 목록 그대로 */
+export function waitingRecommendations(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+): OpenRecommendation[] {
+  return list.filter((r) => waiting(r, answers))
+}
+
+/** 노트 id → 그 노트가 근거인 답 대기 추천 수 (사이드바 노트 줄, design.md 발견) */
+export function waitingCountsByNote(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const r of list) {
+    if (!waiting(r, answers)) continue
+    for (const noteId of new Set([r.evidenceA.noteId, r.evidenceB.noteId]))
+      counts.set(noteId, (counts.get(noteId) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** "발견" 목록의 한 묶음: 주제 쌍과 그 쌍의 답 대기 추천 */
+export interface DiscoveryGroup {
+  /** 두 주제 id를 정렬해 이은 값 (그래프 v2의 선 id와 같다: bridgeLinkId) */
+  id: string
+  /** "운영체제 – 데이터베이스" 또는 "운영체제 안" */
+  title: string
+  /** 같은 주제 안의 연결인지 */
+  internal: boolean
+  items: OpenRecommendation[]
+}
+
+/** 두 주제 id로 만든 쌍 id. 순서와 관계없이 같다 */
+export function topicPairId(a: string, b: string): string {
+  return a <= b ? `${a}~${b}` : `${b}~${a}`
+}
+
+/**
+ * 답 대기 추천을 근거 노트의 최상위 주제 쌍으로 묶는다 ("발견", design.md).
+ * 묶음은 추천이 많은 순, 같으면 가장 새 추천이 나중에 나온 순이다. 묶음 안은 새로 나온 순이다.
+ */
+export function discoveryGroups(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+): DiscoveryGroup[] {
+  const groups = new Map<string, DiscoveryGroup>()
+  for (const r of waitingRecommendations(list, answers)) {
+    const id = topicPairId(r.topicA.id, r.topicB.id)
+    let group = groups.get(id)
+    if (!group) {
+      const internal = r.topicA.id === r.topicB.id
+      // 미분류는 뒤에 둔다
+      const [first, second] =
+        r.topicA.id === UNASSIGNED_ID ? [r.topicB, r.topicA] : [r.topicA, r.topicB]
+      group = {
+        id,
+        title: internal ? `${first.name} 안` : `${first.name} – ${second.name}`,
+        internal,
+        items: [],
+      }
+      groups.set(id, group)
+    }
+    group.items.push(r)
+  }
+  const newest = (g: DiscoveryGroup) => g.items[0]?.createdAt ?? ''
+  return [...groups.values()].sort(
+    (x, y) =>
+      y.items.length - x.items.length ||
+      newest(y).localeCompare(newest(x)) ||
+      x.id.localeCompare(y.id),
+  )
+}
+
+/**
+ * 주제 key(주제 id, 미분류는 'none') → 그 주제와 하위 주제의 노트가 근거인 답 대기 추천 수.
+ * 접힌 주제 줄의 합계에 쓴다. 한 추천의 두 근거가 같은 주제(또는 같은 위 주제) 아래에 있어도 한 번만 센다.
+ * noteTopic은 노트 id → 주제 id(미분류 null), parentOf는 주제 id → 부모 주제 id(최상위 null)다.
+ */
+export function waitingCountsByTopic(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+  noteTopic: ReadonlyMap<string, string | null>,
+  parentOf: ReadonlyMap<string, string | null>,
+): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const r of list) {
+    if (!waiting(r, answers)) continue
+    const keys = new Set<string>()
+    for (const noteId of [r.evidenceA.noteId, r.evidenceB.noteId]) {
+      if (!noteTopic.has(noteId)) continue
+      const topicId = noteTopic.get(noteId) ?? null
+      if (topicId === null) {
+        keys.add(UNASSIGNED_ID)
+        continue
+      }
+      // 위 주제로 올라가며 센다. 계층이 끊겼거나 돌면 멈춘다
+      const seen = new Set<string>()
+      for (
+        let at: string | null = topicId;
+        at !== null && !seen.has(at);
+        at = parentOf.get(at) ?? null
+      ) {
+        seen.add(at)
+        keys.add(at)
+      }
+    }
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return counts
 }

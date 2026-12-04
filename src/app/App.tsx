@@ -4,7 +4,7 @@ import { Button, PanelToggleButton } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { useToast } from '../components/toastContext'
-import type { RecommendationEvidence } from '../api'
+import type { OpenRecommendation, RecommendationEvidence } from '../api'
 import {
   useCapabilities,
   useCreateUntitledNote,
@@ -16,8 +16,10 @@ import {
 import type { LeaveGuard } from '../features/editor/NoteEditor'
 import { NotePane, type EvidenceRequest } from '../features/note/NotePane'
 import { InsertBridge, InsertBridgeContext } from '../features/recommend/insertBridge'
-import { RecommendPanel } from '../features/recommend/RecommendPanel'
+import { RecommendPanel, type PanelFocus } from '../features/recommend/RecommendPanel'
+import { DiscoverView } from '../features/discover/DiscoverView'
 import { Sidebar } from '../features/sidebar/Sidebar'
+import { cardsForNote } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
 import { GRAPH_V2_OFF_MESSAGE, graphV2Lost, type GraphMode } from './graphMode'
@@ -37,11 +39,16 @@ const BridgeView = lazy(() =>
 type Target =
   | { kind: 'note'; noteId: string; viaEvidence?: boolean }
   | { kind: 'graph'; mode: Exclude<GraphMode, null> }
+  | { kind: 'discover' }
 
 export function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
   const [graphMode, setGraphMode] = useState<GraphMode>(null)
   const graphOpen = graphMode !== null
+  /** 가운데에 "발견"(답 대기 추천 모아 보기)을 보이는지 (#107) */
+  const [discoverOpen, setDiscoverOpen] = useState(false)
+  /** "발견"에서 고른 추천. 패널이 그 카드를 맨 앞에 두고 보인다 */
+  const [panelFocus, setPanelFocus] = useState<PanelFocus | null>(null)
   const {
     collapsed: sidebarCollapsed,
     setCollapsed: setSidebarCollapsed,
@@ -112,17 +119,29 @@ export function App() {
   function show(target: Target) {
     if (target.kind === 'graph') {
       setGraphMode(target.mode)
+      setDiscoverOpen(false)
+    } else if (target.kind === 'discover') {
+      setDiscoverOpen(true)
+      setGraphMode(null)
     } else {
       setSelectedNoteId(target.noteId)
       if (!target.viaEvidence) setPanelNoteId(target.noteId)
       setGraphMode(null)
+      setDiscoverOpen(false)
     }
   }
 
+  const targetKey = (target: Target) =>
+    target.kind === 'graph'
+      ? `graph:${target.mode}`
+      : target.kind === 'discover'
+        ? 'discover'
+        : target.noteId
+
   /** 다른 노트나 그래프로 간다. 열린 노트에 저장 안 된 내용이 있으면 먼저 묻는다. */
   function go(target: Target) {
-    const here = graphMode ? `graph:${graphMode}` : selectedNoteId
-    if ((target.kind === 'graph' ? `graph:${target.mode}` : target.noteId) === here) return
+    const here = graphMode ? `graph:${graphMode}` : discoverOpen ? 'discover' : selectedNoteId
+    if (targetKey(target) === here) return
     const reason = leaveGuard.current?.() ?? null
     if (reason) setLeaving({ to: target, reason })
     else show(target)
@@ -143,6 +162,19 @@ export function App() {
   function openGraphEvidence(evidence: RecommendationEvidence) {
     setEvidenceRequest((prev) => ({ evidence, seq: (prev?.seq ?? 0) + 1 }))
     go({ kind: 'note', noteId: evidence.noteId })
+  }
+
+  /**
+   * "발견"의 항목 (#107): 근거 A 노트를 열어 문장을 강조하고, 패널도 그 노트를 따라가 고른 카드를 맨 앞에 보인다.
+   * 패널이 접혀 있으면 편다 (카드를 보러 온 것이므로)
+   */
+  function openDiscovery(r: OpenRecommendation) {
+    const noteId = r.evidenceA.noteId
+    const [card] = cardsForNote([r], noteId)
+    setEvidenceRequest((prev) => ({ evidence: r.evidenceA, seq: (prev?.seq ?? 0) + 1 }))
+    setPanelFocus((prev) => ({ noteId, card, seq: (prev?.seq ?? 0) + 1 }))
+    setPanelCollapsed(false)
+    go({ kind: 'note', noteId })
   }
 
   /** 새 노트는 겹치지 않는 기본 제목("제목 없음", "제목 없음 1", …)으로 만들고 바로 연다. topicId가 null이면 미분류 */
@@ -172,6 +204,8 @@ export function App() {
             graphMode={graphMode}
             onOpenGraph={() => go({ kind: 'graph', mode: 'v1' })}
             onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
+            discoverOpen={discoverOpen}
+            onOpenDiscover={() => go({ kind: 'discover' })}
             onSelectNote={selectNote}
             addingTopic={addingTopic}
             onAddingTopicChange={setAddingTopic}
@@ -230,6 +264,8 @@ export function App() {
                 )}
               </Suspense>
             </ErrorBoundary>
+          ) : discoverOpen ? (
+            <DiscoverView onOpen={openDiscovery} />
           ) : (
             <NotePane
               noteId={selectedNoteId}
@@ -252,13 +288,14 @@ export function App() {
             onOpenEvidence={openEvidence}
             onCollapse={() => setPanelCollapsed(true)}
             collapseRef={collapsePanelRef}
+            focus={panelFocus}
           />
         </div>
 
         {leaving && (
           <ConfirmDialog
             title="저장되지 않은 내용이 있습니다"
-            description={`${leaving.reason} ${leaving.to.kind === 'graph' ? '그래프로' : '다른 노트로'} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
+            description={`${leaving.reason} ${leaving.to.kind === 'graph' ? '그래프로' : leaving.to.kind === 'discover' ? '발견으로' : '다른 노트로'} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
             confirmLabel="버리고 이동"
             cancelLabel="계속 편집"
             onCancel={() => {

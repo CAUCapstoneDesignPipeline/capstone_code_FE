@@ -42,6 +42,7 @@ import {
   ANSWER_TOAST,
   closeCard,
   CONFUSED_FAILED_TOAST,
+  focusCard,
   DRAG_HINT,
   DRAG_KEYBOARD_HELP,
   INSERT_ANSWER_RETRY_MS,
@@ -89,6 +90,14 @@ interface Props {
   onCollapse: () => void
   /** 접기 버튼. 패널을 다시 펼치면 여기로 초점을 돌려준다. */
   collapseRef?: Ref<HTMLButtonElement>
+  /** "발견"에서 고른 추천. 그 노트의 패널이면 이 카드를 맨 앞에 두고 보인다. seq는 같은 추천을 다시 골랐을 때 구분한다 */
+  focus?: PanelFocus | null
+}
+
+export interface PanelFocus {
+  noteId: string
+  card: Recommendation
+  seq: number
 }
 
 /**
@@ -102,7 +111,14 @@ interface Props {
  * '이해함'은 카드를 노트의 블록 사이에 놓아 남긴다(W3-22): 넣고 저장(PUT) → 성공하면 feedback(understood).
  * "이해가 안 됨"을 고르면 같은 패널에서 챗봇이 쉽게 풀어 준다(W3-03).
  */
-export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, collapseRef }: Props) {
+export function RecommendPanel({
+  noteId,
+  hidden,
+  onOpenEvidence,
+  onCollapse,
+  collapseRef,
+  focus = null,
+}: Props) {
   const capabilities = useCapabilities()
   const off = capabilities?.discoveriesEnabled === false
   const job = useRecommendations(off ? null : noteId)
@@ -163,6 +179,18 @@ export function RecommendPanel({ noteId, hidden, onOpenEvidence, onCollapse, col
 
   const [view, setView] = useState<'recommend' | 'chat'>('recommend')
 
+  // "발견"에서 고른 카드를 맨 앞에 두고 본다 (같은 고르기는 한 번만)
+  const [focusedSeq, setFocusedSeq] = useState(0)
+  if (focus && focus.noteId === noteId && focus.seq !== focusedSeq) {
+    setFocusedSeq(focus.seq)
+    setView('recommend')
+  }
+  const appliedFocus = useRef(0)
+  useEffect(() => {
+    if (!focus || focus.noteId !== noteId || appliedFocus.current === focus.seq) return
+    appliedFocus.current = focus.seq
+    update((d) => focusCard(d, focus.card))
+  }, [focus, noteId, update])
   // 카드별 챗봇 대화. 추천으로 돌아갔다 와도 같은 카드면 대화를 이어 간다. 다른 카드로 열면 새 대화다.
   // BE가 대화를 저장하지 않아 새로 고치면 사라진다 (docs PR #22).
   const chat = useChatSession()

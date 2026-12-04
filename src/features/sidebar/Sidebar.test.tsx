@@ -41,6 +41,8 @@ function render(features: Features | 'pending' | 'error', graphMode: null | 'v1'
           onCreateNote={() => {}}
           creatingNote={false}
           onCollapse={() => {}}
+          discoverOpen={false}
+          onOpenDiscover={() => {}}
         />
       </AuthContext.Provider>
     </QueryClientProvider>,

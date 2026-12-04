@@ -248,6 +248,18 @@ export function closeCard<D extends DeckView>(
   }
 }
 
+/**
+ * 카드 하나를 맨 앞에 두고 그 카드를 본다 ("발견"에서 고른 추천을 패널에 보일 때, #107).
+ * 이미 쌓여 있으면 자리만 옮기고, 없으면 넣는다. 맨 앞이라 보이는 5장 안에 들고, 뒤에 합쳐도 자리가 고정된다.
+ */
+export function focusCard<D extends DeckView>(deck: D, card: Recommendation): D {
+  return {
+    ...deck,
+    cards: [card, ...deck.cards.filter((r) => r.id !== card.id)],
+    currentId: card.id,
+  }
+}
+
 /** 답을 보내지 못했을 때 (빠졌던 카드는 원래 자리로 돌아온다) */
 export const ANSWER_FAILED_TOAST = '답을 보내지 못했습니다. 카드를 다시 넣었습니다.'
 /** '이해가 안 됨'을 보내지 못했을 때. 카드가 빠지지 않았고 챗봇은 그대로 연다 */

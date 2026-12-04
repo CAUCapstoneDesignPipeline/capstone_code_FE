@@ -14,6 +14,7 @@ import {
   remainingRecommendations,
   removeRecommendation,
   splitRecommendations,
+  focusCard,
 } from './recommendations'
 
 const rec = (id: string, conclusion = `${id} 결론`) =>
@@ -368,5 +369,23 @@ describe('다른 노트에 넣을 수 없을 때 툴팁', () => {
       "이 추천은 '재시도 정책' 노트에만 넣을 수 있습니다.",
     )
     expect(insertOnlyIntoMessage('')).toBe('이 추천은 추천을 받은 노트에만 넣을 수 있습니다.')
+  })
+})
+
+describe('"발견"에서 고른 카드를 앞세우기 (focusCard, #107)', () => {
+  const deck = (cards: Recommendation[], currentId: string | null = null) => ({ cards, currentId })
+
+  it('쌓여 있으면 맨 앞으로 옮기고 그 카드를 본다', () => {
+    const next = focusCard(deck([rec('a'), rec('b'), rec('c')], 'a'), rec('c'))
+    expect(ids(next.cards)).toEqual(['c', 'a', 'b'])
+    expect(next.currentId).toBe('c')
+  })
+
+  it('없으면 맨 앞에 넣는다. 다음에 합쳐도 그 카드를 계속 본다', () => {
+    const next = focusCard(deck([rec('a')], 'a'), rec('z'))
+    expect(ids(next.cards)).toEqual(['z', 'a'])
+    const merged = mergeRecommendations(next.cards, next.currentId, [rec('a'), rec('z')], {})
+    expect(merged.currentId).toBe('z')
+    expect(ids(merged.cards)).toEqual(['z', 'a'])
   })
 })

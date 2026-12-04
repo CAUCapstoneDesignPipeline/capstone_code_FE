@@ -132,6 +132,18 @@ export function useNotesIn(topicId: string | null) {
   })
 }
 
+/**
+ * 모든 노트 (주제 구분 없이). 접힌 주제 줄의 답 대기 합계를 셀 때 노트의 주제를 찾는 데 쓴다.
+ * 노트 목록('notes')을 다시 받을 때 함께 다시 받는다. enabled는 답 대기 추천이 있을 때다.
+ */
+export function useAllNotes(enabled: boolean) {
+  return useQuery({
+    queryKey: [...keys.noteLists, 'all'] as const,
+    queryFn: ({ signal }) => listNotes({}, signal),
+    enabled,
+  })
+}
+
 /** 제목·본문 검색. 검색어가 바뀌는 동안에는 이전 결과를 그대로 보여준다. */
 export function useSearchNotes(q: string) {
   return useQuery({
