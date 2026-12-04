@@ -1,17 +1,24 @@
-// 전체 그래프 v2의 화면 모델 (설계서 4.2, 4.3). 응답(BridgeGraph)을 주제 쌍으로 묶는다. 순수 함수만 둔다.
-// 한 주제 쌍에는 답한 연결(이해함·이해 안 됨·알고 있던 내용)과 확인 전 연결(답 대기 추천의 수)이 함께 있을 수 있다.
+// 전체 그래프 v2의 화면 모델 (설계서 4.2, 4.3). 응답(BridgeGraph)을 끝점 쌍으로 묶는다. 순수 함수만 둔다.
+// 한 쌍에는 답한 연결(이해함·이해 안 됨·알고 있던 내용)과 확인 전 연결(답 대기 추천의 수)이 함께 있을 수 있다.
+// 노트 단계(FE #112): 펼친 주제는 그 주제에서 연결에 걸린 노트를 노드로 내놓는다. 연결의 끝점은 그 주제가 펼쳐져 있으면
+// 노트, 아니면 주제다. 그래서 접힘·한 주제 펼침·두 주제 펼침이 모두 같은 묶음 규칙에서 나온다.
 import {
   BRIDGE_UNASSIGNED_ID,
   type Bridge,
   type BridgeGraph,
-  type BridgePending,
+  type BridgeTopicRef,
 } from '../../api/bridges'
 import type { TopicColorKey } from '../../lib/topicColors'
 
-/** 노드 = 최상위 주제 (또는 미분류) */
+/** 노드 = 최상위 주제(또는 미분류), 또는 펼친 주제의 이어진 노트 */
 export interface BridgeNode {
-  /** 주제 UUID. 미분류는 'none' */
+  /** 주제 UUID(미분류는 'none'), 노트면 noteNodeId(노트 id) */
   id: string
+  kind: 'topic' | 'note'
+  /** 주제면 자기 id, 노트면 속한 최상위 주제 id */
+  topicId: string
+  /** 노트면 노트 id, 주제면 null */
+  noteId: string | null
   name: string
   colorKey: TopicColorKey
   /** 노드 크기 */
@@ -22,8 +29,35 @@ export interface BridgeNode {
   confusedCount: number
   /** 주제 안 확인 전 연결 수 (노드의 점선 배지). 0이면 그리지 않는다 */
   pendingInternal: number
-  /** 주제를 넘는 선(확인 전 포함)이 하나라도 있는지. false면 흐리게 그리고 "아직 연결 없음"으로 묶는다 */
+  /**
+   * 다른 주제와 이어진 선(확인 전 포함)이 있거나 펼쳐져 있는지. false면 원 아래 줄에 흐리게 그리고 "아직 연결 없음"으로 묶는다.
+   * 주제 안 연결만 있는 주제는 펼치기 전까지 false다
+   */
   connected: boolean
+  /** 주제: 연결에 걸린 노트가 있어 펼칠 수 있는지 (주제 안 연결만 있어도 된다) */
+  expandable: boolean
+  /** 주제: 펼쳐져 있는지 */
+  expanded: boolean
+  /** 주제: 연결에 걸린 노트 수 ("노트 n개가 이어짐"). 노트면 0 */
+  linkedNotes: number
+  /** 주제: 다른 주제가 펼쳐져 있고 이 주제는 접혀 있다 (흐리게 그린다) */
+  dimmed: boolean
+  /** 노트: 이 노트와 이어진 다른 주제 id (배치가 노트를 그 방향에 가깝게 놓는다). 주제면 빈 배열 */
+  partners: string[]
+}
+
+/** 노트 노드의 id. 주제 id와 겹치지 않게 앞을 붙인다 */
+export function noteNodeId(noteId: string): string {
+  return `note:${noteId}`
+}
+
+/** 연결 한쪽 끝의 노드 id: 주제가 펼쳐져 있고 노트를 알면 노트, 아니면 주제 */
+export function endpointId(
+  topicId: string,
+  noteId: string | null,
+  expanded: ReadonlySet<string>,
+): string {
+  return noteId !== null && expanded.has(topicId) ? noteNodeId(noteId) : topicId
 }
 
 /**
@@ -31,8 +65,10 @@ export interface BridgeNode {
  * 캔버스는 한 쌍을 최대 세 가닥으로 그린다: 이해함·이해 안 됨(굵기 = 수), 알고 있던 내용(가는 실선), 확인 전(가는 점선과 수)
  */
 export interface BridgeLink {
-  /** bridgeLinkId(sourceId, targetId) */
+  /** bridgeLinkId(sourceId, targetId). 끝점이 노트면 노트 노드 id로 만든다 */
   id: string
+  /** 두 끝점이 속한 주제 쌍의 id (bridgeLinkId). 주제 사이 선을 고른 선택이 펼친 뒤에도 같은 연결들을 가리키게 한다 */
+  topicPairId: string
   /** nodes에서 앞에 있는 쪽 */
   sourceId: string
   targetId: string
@@ -84,6 +120,11 @@ export function linkStrands(link: BridgeLink): Strand[] {
   if (link.knownCount > 0) out.push({ kind: 'known', count: link.knownCount })
   if (link.pendingCount > 0) out.push({ kind: 'pending', count: link.pendingCount })
   return out
+}
+
+/** 펼친 주제 이름 아래에 적는 줄 */
+export function linkedNotesText(count: number): string {
+  return `노트 ${count}개가 이어짐`
 }
 
 /** 선 말풍선·화면 낭독기의 한 줄: "연결 3 · 이해 안 됨 1 · 알고 있던 내용 1 · 확인할 연결 2" */
@@ -140,33 +181,80 @@ export function bridgeLinkId(topicA: string, topicB: string): string {
   return topicA <= topicB ? `${topicA}~${topicB}` : `${topicB}~${topicA}`
 }
 
-/** 연결들과 확인 전 연결을 주제 쌍으로 묶는다. order는 노드 id → 순서. 노드에 없는 주제의 연결은 버린다 */
-function groupLinks(
+/** 묶을 기록 하나: 답한 연결 하나, 또는 같은 두 노트의 확인 전 수 */
+interface LinkRecord {
+  a: { topicId: string; noteId: string | null; noteTitle: string }
+  b: { topicId: string; noteId: string | null; noteTitle: string }
+  bridge: Bridge | null
+  pending: number
+}
+
+/** 응답을 묶을 기록으로 편다. 확인 전 연결은 노트 쌍별 수가 있으면 그것을, 없으면(예전 응답) 주제 쌍별 수를 쓴다 */
+function linkRecords(
+  graph: BridgeGraph,
   bridges: readonly Bridge[],
-  pending: readonly BridgePending[],
+  withPending: boolean,
+): LinkRecord[] {
+  const side = (topic: BridgeTopicRef, noteId: string | null, noteTitle = '') => ({
+    topicId: topic.id,
+    noteId,
+    noteTitle,
+  })
+  // crossTopic=false인 연결은 두 주제 id가 달라도 주제 안 연결로 본다 (응답이 주제를 넘지 않는다고 했다)
+  const out: LinkRecord[] = bridges.map((x) => ({
+    a: side(x.a.topic, x.a.evidence.noteId, x.a.evidence.noteTitle),
+    b: side(isCross(x) ? x.b.topic : x.a.topic, x.b.evidence.noteId, x.b.evidence.noteTitle),
+    bridge: x,
+    pending: 0,
+  }))
+  if (!withPending) return out
+  if (graph.pendingNotes) {
+    for (const p of graph.pendingNotes)
+      out.push({
+        a: side(p.a.topic, p.a.noteId, p.a.noteTitle),
+        b: side(p.b.topic, p.b.noteId, p.b.noteTitle),
+        bridge: null,
+        pending: p.count,
+      })
+  } else {
+    for (const p of graph.pending)
+      out.push({ a: side(p.a, null), b: side(p.b, null), bridge: null, pending: p.count })
+  }
+  return out
+}
+
+/** 기록의 두 끝점 (펼침 상태에 따라 주제 또는 노트) */
+function recordEnds(r: LinkRecord, expanded: ReadonlySet<string>): [string, string] {
+  return [
+    endpointId(r.a.topicId, r.a.noteId, expanded),
+    endpointId(r.b.topicId, r.b.noteId, expanded),
+  ]
+}
+
+/**
+ * 기록들을 끝점 쌍으로 묶는다. order는 노드 id → 순서. 노드에 없는 끝점의 기록은 버린다.
+ * 두 끝점이 같은 기록(접힌 주제 안의 연결)은 선이 되지 않는다 (주제의 숫자 배지로 센다).
+ */
+function groupLinks(
+  records: readonly LinkRecord[],
   order: ReadonlyMap<string, number>,
+  expanded: ReadonlySet<string>,
 ): BridgeLink[] {
-  const groups = new Map<string, { a: string; b: string; list: Bridge[]; pending: number }>()
-  const group = (a: string, b: string) => {
+  const groups = new Map<
+    string,
+    { a: string; b: string; topics: string; list: Bridge[]; pending: number }
+  >()
+  for (const r of records) {
+    const [a, b] = recordEnds(r, expanded)
+    if (a === b || !order.has(a) || !order.has(b)) continue
     const id = bridgeLinkId(a, b)
     let g = groups.get(id)
     if (!g) {
-      g = { a, b, list: [], pending: 0 }
+      g = { a, b, topics: bridgeLinkId(r.a.topicId, r.b.topicId), list: [], pending: 0 }
       groups.set(id, g)
     }
-    return g
-  }
-  for (const bridge of bridges) {
-    if (!isCross(bridge)) continue
-    const a = bridge.a.topic.id
-    const b = bridge.b.topic.id
-    if (!order.has(a) || !order.has(b)) continue
-    group(a, b).list.push(bridge)
-  }
-  for (const p of pending) {
-    if (!p.crossTopic || p.a.id === p.b.id) continue
-    if (!order.has(p.a.id) || !order.has(p.b.id)) continue
-    group(p.a.id, p.b.id).pending += p.count
+    if (r.bridge) g.list.push(r.bridge)
+    g.pending += r.pending
   }
   const links: BridgeLink[] = []
   for (const [id, g] of groups) {
@@ -174,6 +262,7 @@ function groupLinks(
     const aFirst = (order.get(g.a) ?? 0) <= (order.get(g.b) ?? 0)
     links.push({
       id,
+      topicPairId: g.topics,
       sourceId: aFirst ? g.a : g.b,
       targetId: aFirst ? g.b : g.a,
       count: list.length,
@@ -195,91 +284,190 @@ function groupLinks(
   )
 }
 
-/** 주제 id → 주제 안 확인 전 연결 수 */
-function pendingInside(pending: readonly BridgePending[]): Map<string, number> {
-  const out = new Map<string, number>()
-  for (const p of pending)
-    if (!p.crossTopic || p.a.id === p.b.id) out.set(p.a.id, (out.get(p.a.id) ?? 0) + p.count)
+/** 주제 id → 연결에 걸린 노트 (id → 제목). 노트를 아는 기록만 센다 */
+function linkedNotesByTopic(records: readonly LinkRecord[]): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>()
+  for (const r of records)
+    for (const side of [r.a, r.b]) {
+      if (side.noteId === null) continue
+      let notes = out.get(side.topicId)
+      if (!notes) out.set(side.topicId, (notes = new Map()))
+      if (!notes.has(side.noteId) || !notes.get(side.noteId)) notes.set(side.noteId, side.noteTitle)
+    }
   return out
 }
 
 /**
  * 응답을 노드와 선으로 묶는다. colorKeys는 useTopicColorKeys의 결과(주제 id → 색)이고,
  * 미분류는 'topic-none', 목록에 없는 주제는 'topic-other'다.
+ * expanded는 펼친 주제 id다. 펼친 주제마다 연결에 걸린 노트가 노드로 붙고(주제 노드들 뒤, 제목 순), 그 주제 안 연결은
+ * 숫자 배지 대신 노트 사이 선이 된다. 연결이 없는 주제는 펼치지 않는다(목록에 있어도 무시한다).
  */
 export function buildBridgeModel(
   graph: BridgeGraph,
   colorKeys: ReadonlyMap<string, TopicColorKey>,
+  expandedTopics: ReadonlySet<string> = new Set(),
+  options: { confusedOnly?: boolean } = {},
 ): BridgeModel {
-  const inside = pendingInside(graph.pending)
+  // 노드(연결 여부, 이어진 노트)는 전체 연결로 정하고, 선만 "이해 안 됨만 보기"로 거른다. 그래야 거를 때 배치가 그대로다
+  const all = linkRecords(graph, graph.bridges, true)
+  const records = options.confusedOnly
+    ? linkRecords(
+        graph,
+        graph.bridges.filter((x) => x.status === 'confused'),
+        false,
+      )
+    : all
+  const notesOf = linkedNotesByTopic(all)
+  const touchedTopics = new Set(all.flatMap((r) => [r.a.topicId, r.b.topicId]))
+  // 원 위에 놓이는 주제: 다른 주제와 이어진 선(확인 전 포함)이 있다
+  const crossTopics = new Set(
+    all.filter((r) => r.a.topicId !== r.b.topicId).flatMap((r) => [r.a.topicId, r.b.topicId]),
+  )
+  // 펼칠 수 있는 것은 연결에 걸린 노트가 있는 주제뿐이다. 주제 안 연결만 있는 주제도 펼치면 원 위로 올라온다
+  const expanded = new Set([...expandedTopics].filter((id) => (notesOf.get(id)?.size ?? 0) > 0))
+  const topic = (t: {
+    id: string
+    name: string
+    colorKey: TopicColorKey
+    noteCount: number
+    crossCount: number
+    internalCount: number
+    confusedCount: number
+  }): BridgeNode => ({
+    ...t,
+    kind: 'topic',
+    topicId: t.id,
+    noteId: null,
+    pendingInternal: 0,
+    connected: crossTopics.has(t.id) || expanded.has(t.id),
+    expandable: (notesOf.get(t.id)?.size ?? 0) > 0,
+    expanded: expanded.has(t.id),
+    linkedNotes: notesOf.get(t.id)?.size ?? 0,
+    dimmed: expanded.size > 0 && !expanded.has(t.id),
+    partners: [],
+  })
   const nodes: BridgeNode[] = graph.topics
     .filter((t) => t.id !== BRIDGE_UNASSIGNED_ID)
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      colorKey: colorKeys.get(t.id) ?? 'topic-other',
-      noteCount: t.noteCount,
-      crossCount: t.crossCount,
-      internalCount: t.internalCount,
-      confusedCount: t.confusedCount,
-      pendingInternal: inside.get(t.id) ?? 0,
-      connected: false,
-    }))
+    .map((t) =>
+      topic({
+        id: t.id,
+        name: t.name,
+        colorKey: colorKeys.get(t.id) ?? 'topic-other',
+        noteCount: t.noteCount,
+        crossCount: t.crossCount,
+        internalCount: t.internalCount,
+        confusedCount: t.confusedCount,
+      }),
+    )
   const u = graph.unassigned
-  const unassignedInBridges =
-    graph.bridges.some(
-      (x) => x.a.topic.id === BRIDGE_UNASSIGNED_ID || x.b.topic.id === BRIDGE_UNASSIGNED_ID,
-    ) ||
-    graph.pending.some((p) => p.a.id === BRIDGE_UNASSIGNED_ID || p.b.id === BRIDGE_UNASSIGNED_ID)
-  if (u.crossCount + u.internalCount > 0 || unassignedInBridges) {
-    nodes.push({
-      id: BRIDGE_UNASSIGNED_ID,
-      name: UNASSIGNED_NAME,
-      colorKey: 'topic-none',
-      noteCount: u.noteCount,
-      crossCount: u.crossCount,
-      internalCount: u.internalCount,
-      confusedCount: u.confusedCount,
-      pendingInternal: inside.get(BRIDGE_UNASSIGNED_ID) ?? 0,
-      connected: false,
-    })
+  if (u.crossCount + u.internalCount > 0 || touchedTopics.has(BRIDGE_UNASSIGNED_ID)) {
+    nodes.push(
+      topic({
+        id: BRIDGE_UNASSIGNED_ID,
+        name: UNASSIGNED_NAME,
+        colorKey: 'topic-none',
+        noteCount: u.noteCount,
+        crossCount: u.crossCount,
+        internalCount: u.internalCount,
+        confusedCount: u.confusedCount,
+      }),
+    )
+  }
+  const byTopic = new Map(nodes.map((n) => [n.id, n]))
+  // 주제 안 연결은 접힌 주제의 숫자 배지로 센다. 펼친 주제는 노트 사이 선이 되므로 0
+  for (const n of nodes) if (n.expanded) n.internalCount = 0
+  for (const r of records) {
+    if (r.pending === 0 || r.a.topicId !== r.b.topicId) continue
+    const n = byTopic.get(r.a.topicId)
+    // 노트를 모르는 예전 응답의 주제 안 확인 전 연결은 펼쳐도 배지로 남는다
+    if (n && (!n.expanded || r.a.noteId === null)) n.pendingInternal += r.pending
+  }
+  // 노트 → 이어진 다른 주제
+  const partners = new Map<string, Set<string>>()
+  for (const r of all)
+    for (const [me, other] of [
+      [r.a, r.b],
+      [r.b, r.a],
+    ] as const) {
+      if (me.noteId === null || me.topicId === other.topicId) continue
+      let set = partners.get(me.noteId)
+      if (!set) partners.set(me.noteId, (set = new Set()))
+      set.add(other.topicId)
+    }
+  // 펼친 주제의 이어진 노트 (주제 순서대로, 주제 안에서는 제목 순)
+  for (const t of nodes.filter((n) => n.expanded)) {
+    const notes = [...(notesOf.get(t.id) ?? new Map<string, string>())].sort(
+      ([ia, a], [ib, b]) => a.localeCompare(b, 'ko') || compareText(ia, ib),
+    )
+    for (const [noteId, title] of notes)
+      nodes.push({
+        id: noteNodeId(noteId),
+        kind: 'note',
+        topicId: t.id,
+        noteId,
+        name: title,
+        colorKey: t.colorKey,
+        noteCount: 0,
+        crossCount: 0,
+        internalCount: 0,
+        confusedCount: 0,
+        pendingInternal: 0,
+        connected: true,
+        expandable: false,
+        expanded: false,
+        linkedNotes: 0,
+        dimmed: false,
+        partners: [...(partners.get(noteId) ?? [])].sort(),
+      })
   }
   const order = new Map(nodes.map((n, i) => [n.id, i]))
-  const links = groupLinks(graph.bridges, graph.pending, order)
-  const touched = new Set(links.flatMap((l) => [l.sourceId, l.targetId]))
-  for (const node of nodes) node.connected = touched.has(node.id)
-  return { nodes, links }
+  return { nodes, links: groupLinks(records, order, expanded) }
+}
+
+/** "이해 안 됨만 보기": 이해 안 됨 연결만으로 다시 묶는다. 확인 전 연결은 뺀다. 펼침 상태는 그대로 둔다 */
+export function confusedOnlyModel(
+  graph: BridgeGraph,
+  colorKeys: ReadonlyMap<string, TopicColorKey>,
+  expanded: ReadonlySet<string> = new Set(),
+): BridgeModel {
+  return buildBridgeModel(graph, colorKeys, expanded, { confusedOnly: true })
 }
 
 /**
- * "이해 안 됨만 보기": confusedCount가 0인 선을 빼고, 남은 선의 수를 이해 안 됨 연결만으로 다시 센다.
- * 확인 전 연결도 뺀다. 노드는 그대로 둔다
+ * 선이 가리키는 연결인지. 선 id는 끝점 쌍(펼친 주제면 노트)이거나 주제 쌍이다.
+ * 주제 쌍 id면 두 주제 사이의 연결 전부(펼친 뒤 노트 쌍으로 갈라진 것 포함)를 가리킨다.
  */
-export function confusedOnlyModel(model: BridgeModel, graph: BridgeGraph): BridgeModel {
-  const order = new Map(model.nodes.map((n, i) => [n.id, i]))
-  const confused = graph.bridges.filter((x) => x.status === 'confused')
-  return {
-    nodes: model.nodes.map((n) => ({ ...n, pendingInternal: 0 })),
-    links: groupLinks(confused, [], order),
-  }
+export function linkMatches(
+  linkId: string,
+  a: { topicId: string; noteId: string | null },
+  b: { topicId: string; noteId: string | null },
+  expanded: ReadonlySet<string>,
+): boolean {
+  if (a.topicId !== b.topicId && bridgeLinkId(a.topicId, b.topicId) === linkId) return true
+  const ea = endpointId(a.topicId, a.noteId, expanded)
+  const eb = endpointId(b.topicId, b.noteId, expanded)
+  return ea !== eb && bridgeLinkId(ea, eb) === linkId
 }
 
 /**
  * 선택에 따라 패널에 보일 연결. 최근 답한 순.
- * - link: 그 주제 쌍의 연결
+ * - link: 그 선(노트 쌍이나 노트와 주제, 또는 주제 쌍)의 연결
  * - topic: 그 주제에 닿은 연결 전부 (주제 안 연결 포함)
  * - null: 빈 배열 (패널은 bridgeOverview를 보인다)
- * confusedOnly면 "이해 안 됨"만 남긴다.
+ * confusedOnly면 "이해 안 됨"만 남긴다. expanded는 지금 펼친 주제다 (선 id를 끝점으로 풀 때 쓴다).
  */
 export function selectedBridges(
   graph: BridgeGraph,
   selection: BridgeSelection,
   confusedOnly: boolean,
+  expanded: ReadonlySet<string> = new Set(),
 ): Bridge[] {
   if (!selection) return []
+  const side = (x: Bridge['a']) => ({ topicId: x.topic.id, noteId: x.evidence.noteId })
   const matches =
     selection.kind === 'link'
-      ? (x: Bridge) => isCross(x) && bridgeLinkId(x.a.topic.id, x.b.topic.id) === selection.id
+      ? (x: Bridge) => linkMatches(selection.id, side(x.a), side(x.b), expanded)
       : (x: Bridge) => x.a.topic.id === selection.id || x.b.topic.id === selection.id
   return graph.bridges
     .filter((x) => matches(x) && (!confusedOnly || x.status === 'confused'))

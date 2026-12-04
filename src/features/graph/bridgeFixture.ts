@@ -619,6 +619,84 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       crossTopic: false,
     },
   ],
+  pendingNotes: [
+    {
+      a: {
+        noteId: '105b4857-dfe9-5999-a189-63add01caa5f',
+        noteTitle: '시스템 콜',
+        topic: {
+          id: 'd209413c-3628-5cd4-b731-b8d6d3e4f152',
+          name: '운영체제',
+        },
+      },
+      b: {
+        noteId: '76dfe49b-8e66-53f3-b51c-ad94c791c7fd',
+        noteTitle: '권한 상승',
+        topic: {
+          id: '9c00b054-e3fd-5f6a-8a80-0f16b44f92c3',
+          name: '보안',
+        },
+      },
+      count: 2,
+    },
+    {
+      a: {
+        noteId: '7ce212e5-e542-502d-8c62-f231fb14cdce',
+        noteTitle: '교차 검증',
+        topic: {
+          id: '3a75d86e-318f-5966-a352-753a1aac510a',
+          name: '데이터사이언스',
+        },
+      },
+      b: {
+        noteId: 'd8c89eeb-1fa9-548a-8616-1e8f51e09c02',
+        noteTitle: '과적합과 정규화',
+        topic: {
+          id: '05889df7-3cbf-5bd3-886c-4c7aa02b1ac5',
+          name: '인공지능',
+        },
+      },
+      count: 2,
+    },
+    {
+      a: {
+        noteId: 'c5c1b41b-8fb1-53f0-a49b-1f3758243813',
+        noteTitle: 'TCP 혼잡 제어',
+        topic: {
+          id: 'bfdce372-6158-5ad5-91e9-a3e3b712f87a',
+          name: '네트워크',
+        },
+      },
+      b: {
+        noteId: 'c8dfc6a5-943f-5f06-a61c-73bbe048c54a',
+        noteTitle: '라우팅',
+        topic: {
+          id: 'bfdce372-6158-5ad5-91e9-a3e3b712f87a',
+          name: '네트워크',
+        },
+      },
+      count: 1,
+    },
+    {
+      a: {
+        noteId: 'dafbcd9b-ea6a-58aa-8ecf-b8eea2ac3c89',
+        noteTitle: '경사 하강법',
+        topic: {
+          id: '05889df7-3cbf-5bd3-886c-4c7aa02b1ac5',
+          name: '인공지능',
+        },
+      },
+      b: {
+        noteId: 'e1dccf31-88a5-5c4d-844a-7d7e894ffe73',
+        noteTitle: '특성 스케일링',
+        topic: {
+          id: '3a75d86e-318f-5966-a352-753a1aac510a',
+          name: '데이터사이언스',
+        },
+      },
+      count: 1,
+    },
+  ],
   summary: {
     understood: 11,
     confused: 2,

@@ -30,6 +30,7 @@ import {
   type SceneNode,
 } from './bridgeDraw'
 import {
+  EXPANDED_SCALE,
   bridgeLayout,
   curvePoint,
   hitTest,
@@ -43,9 +44,11 @@ import {
   type HitNode,
   type Point,
 } from './bridgeGeometry'
+import type { Curve } from './bridgeGeometry'
 import { useReducedMotion } from './bridgeMotion'
 import type { BridgeFieldHandle } from './BridgeField'
 import {
+  linkedNotesText,
   linkStrands,
   linkSummaryText,
   type BridgeLink,
@@ -78,6 +81,18 @@ export interface BridgeCanvasHandle {
 export interface BridgeCanvasProps {
   /** 그릴 노드와 선. "이해 안 됨만 보기"가 켜져 있으면 부른 쪽이 confusedOnlyModel로 거른 것을 준다 */
   model: BridgeModel
+  /**
+   * 배경(별 무리·모래알)이 흐름을 만드는 주제 단계의 모델. 펼친 노트와 관계없이 주제 쌍마다 한 흐름이다.
+   * 없으면 model을 쓴다
+   */
+  fieldModel?: BridgeModel
+  /** 노트 노드를 눌렀다 (노트를 연다) */
+  onOpenNote?: (noteId: string) => void
+  /**
+   * 확대로 펼치기 (설계서 노트 단계). 화면 가운데의 주제가 문턱 배율을 넘으면 'open'과 그 주제 id,
+   * 문턱 아래로 축소하면 'close'를 알린다. 펼침 상태는 부른 쪽이 갖는다
+   */
+  onZoomExpand?: (action: 'open' | 'close', topicId: string | null) => void
   /** 고른 주제나 선. 호버가 끝나도 밝게 남는다. null이 아니면 떠다니는 폭과 빛 점을 줄여 화면을 조용하게 한다 */
   selection: BridgeSelection
   /** 노드·선을 누르면 그 선택, 빈 곳을 누르면 null */
@@ -128,6 +143,15 @@ const SIM_STEP_MS = 1000 / 60
 /** 마지막 입력 뒤에도 이만큼은 초당 60프레임으로 그린다 (ms). 포인터가 움직이는 동안 반응이 끊기지 않는다 */
 const INPUT_LINGER_MS = 600
 const ISOLATED_TEXT = '아직 연결 없음'
+/** 확대로 펼치는 배율과, 확대로 펼친 주제를 접는 배율. 사이를 두어 문턱에서 깜박이지 않게 한다 */
+const EXPAND_ZOOM = 1.8
+const COLLAPSE_ZOOM = 1.35
+/** 펼침·접힘 전환의 길이 (ms): 주제 원이 커지며 옅어지고, 선이 새 끝점으로 넘어간다 */
+const OPEN_MS = 420
+const SWAP_MS = 400
+const LEAVE_MS = 520
+/** 펼침·접힘 때 노드가 새 자리로 옮겨 가는 시간 (ms). 스프링보다 느긋하게, 한 번에 끝까지 간다 */
+const MORPH_MS = 560
 
 type LoopMode = 'active' | 'ambient' | 'stopped'
 
@@ -140,6 +164,8 @@ interface View {
 
 interface EngineHooks {
   select: (selection: BridgeSelection) => void
+  openNote: (noteId: string) => void
+  zoomExpand: (action: 'open' | 'close', topicId: string | null) => void
   view: (x: number, y: number, k: number) => void
   /** 한 프레임을 그렸다. 별 무리 배경이 주제 원의 자리와 밝기를 따라간다 */
   scene: (
@@ -157,6 +183,8 @@ interface Body extends SimulationNodeDatum {
   ax: number
   ay: number
   r: number
+  /** 노트는 겹침 방지에 들지 않는다 (펼칠 때 주제 원 안에서 나와야 한다) */
+  note: boolean
 }
 
 interface EngineNode extends SceneNode {
@@ -166,9 +194,17 @@ interface EngineNode extends SceneNode {
   /** 떠다니는 정도 0 … 1 */
   float: number
   seed: number
+  /** 접힌 크기의 반지름. 펼친 주제는 open에 따라 EXPANDED_SCALE배까지 커진다 */
+  baseR: number
+  /** 노트면 속한 주제 노드 */
+  parent: EngineNode | null
+  /** 펼침·접힘 전환의 출발 자리. 전환 중이 아니면 null */
+  from: Point | null
 }
 
 interface EngineLink extends SceneLink {
+  a: EngineNode
+  b: EngineNode
   /** 가닥의 key: 주제 쌍 id + 종류. 같은 쌍의 가닥은 link.id가 같다 */
   key: string
   enterAt: number
@@ -194,6 +230,18 @@ interface Press {
   dragging: boolean
 }
 
+/** 주제끼리만 겹치지 않게 미는 힘. 노트는 펼칠 때 주제 원 안에서 나와야 하므로 빠진다 */
+function topicCollide() {
+  const collide = forceCollide<Body>((d) => d.r + 3).strength(0.8)
+  const force = (alpha: number) => collide(alpha)
+  force.initialize = (nodes: Body[], random: () => number) =>
+    collide.initialize(
+      nodes.filter((n) => !n.note),
+      random,
+    )
+  return force
+}
+
 function hash(text: string): number {
   let h = 2166136261
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
@@ -215,6 +263,20 @@ class BridgeEngine {
   private theme: Theme
   private motion = true
   private layout: BridgeLayout | null = null
+  /** 원을 돌려 이 주제의 각도를 지킨다 (펼치거나 접은 주제가 제자리에 머문다) */
+  private pin: { id: string; angle: number } | null = null
+  /** 지금 펼친 주제 (바뀌면 선이 새 끝점으로 옮겨 가는 전환이다) */
+  private expandedKey = ''
+  /** 보기가 펼친 묶음에 맞춰 자동으로 줄어든 상태인지 (모두 접으면 처음 보기로 돌아간다) */
+  private autoFit = false
+  /** 확대로 펼치기·접기를 알린 시각 (performance.now). 곧 오는 모델은 그 결과다 (보기를 그 주제에 붙여 둔다) */
+  private zoomDrivenAt = Number.NEGATIVE_INFINITY
+  /** 지금 확대·이동이 사용자의 입력에서 왔는지 (끝날 때 확대로 펼치기를 잰다) */
+  private gesture = false
+  /** 확대 단추의 이동이 끝나면 확대로 펼치기를 잰다 */
+  private tweenCheck = false
+  /** 펼침·접힘으로 노드가 옮겨 가는 중이면 그 시작 시각 */
+  private morph: { at: number } | null = null
   private view: View = { x: 0, y: 0, k: 1 }
   private viewTween: { from: View; to: View; at: number; ms: number } | null = null
 
@@ -275,7 +337,7 @@ class BridgeEngine {
       .velocityDecay(0.32)
       .force('x', forceX<Body>((d) => d.ax).strength(0.11))
       .force('y', forceY<Body>((d) => d.ay).strength(0.11))
-      .force('collide', forceCollide<Body>((d) => d.r + 3).strength(0.8))
+      .force('collide', topicCollide())
       .stop()
 
     this.target = select(canvas)
@@ -284,6 +346,7 @@ class BridgeEngine {
       .clickDistance(4)
       .filter((event: Event) => this.allowZoom(event))
       .on('start', (event: D3ZoomEvent<HTMLCanvasElement, unknown>) => {
+        this.gesture = !!event.sourceEvent
         const type = event.sourceEvent?.type
         if (type === 'mousedown' || type === 'touchstart') {
           this.panning = true
@@ -301,6 +364,8 @@ class BridgeEngine {
         this.panning = false
         this.setCursor()
         this.rehover()
+        if (this.gesture) this.checkZoomExpand()
+        this.gesture = false
       })
     this.target.call(this.zoomer).on('dblclick.zoom', null)
 
@@ -367,17 +432,50 @@ class BridgeEngine {
       : this.motion
         ? this.clock
         : Number.NEGATIVE_INFINITY
+    // 펼친 주제가 바뀌었으면 선을 새로 긋지 않고, 옛 끝점의 선이 사라지는 동안 새 끝점의 선이 나타난다.
+    // 노트는 주제 자리에서 나와 제자리로 가므로 선이 주제 중심에서 노트로 옮겨 가는 것처럼 이어진다
+    const expandedKey = model.nodes
+      .filter((n) => n.expanded)
+      .map((n) => n.id)
+      .join('|')
+    const swap = this.entered && expandedKey !== this.expandedKey
+    if (swap) this.pinToggled(model)
+    this.expandedKey = expandedKey
     const oldNodes = new Map(this.nodes.map((n) => [n.node.id, n]))
-    this.nodes = model.nodes.map((node) => {
+    const live = model.nodes.map((node) => {
       const kept = oldNodes.get(node.id)
       if (kept) {
+        oldNodes.delete(node.id)
         kept.node = node
+        kept.leaving = false
         this.paintNode(kept)
         return kept
       }
       return this.makeNode(node, start)
     })
-    const byId = new Map(this.nodes.map((n) => [n.node.id, n]))
+    const byId = new Map(live.map((n) => [n.node.id, n]))
+    // 새 노트는 속한 주제의 지금 자리에서 나온다
+    for (const n of live) {
+      if (n.node.kind !== 'note' || !Number.isNaN(n.body.x)) continue
+      const parent = byId.get(n.node.topicId)
+      if (parent && !Number.isNaN(parent.body.x) && this.entered) {
+        n.body.x = parent.body.x
+        n.body.y = parent.body.y
+        n.body.vx = 0
+        n.body.vy = 0
+      }
+    }
+    // 빠진 노트는 주제로 돌아가며 사라진다. 빠진 주제(미분류 등)는 바로 지운다
+    const leaving: EngineNode[] = []
+    for (const gone of oldNodes.values()) {
+      if (gone.node.kind !== 'note' || !this.entered || !this.motion) continue
+      gone.leaving = true
+      leaving.push(gone)
+    }
+    this.nodes = [...live, ...leaving]
+    for (const n of leaving) byId.set(n.node.id, n)
+    for (const n of this.nodes)
+      n.parent = n.node.kind === 'note' ? (byId.get(n.node.topicId) ?? n.parent) : null
 
     const oldLinks = new Map(this.links.map((l) => [l.key, l]))
     const next: EngineLink[] = []
@@ -406,6 +504,11 @@ class BridgeEngine {
             kept.flashAt = null
           }
           next.push(kept)
+        } else if (swap) {
+          const made = this.makeLink(link, strand, lane, pull, a, b, Number.NEGATIVE_INFINITY, 1)
+          made.presence = this.motion ? 0 : 1
+          made.landed = true
+          next.push(made)
         } else {
           next.push(this.makeLink(link, strand, lane, pull, a, b, start + 100, 520))
         }
@@ -414,14 +517,128 @@ class BridgeEngine {
     // 빠진 선은 잠깐 남아 사라진다
     for (const gone of oldLinks.values()) {
       if (byId.get(gone.a.node.id) !== gone.a || byId.get(gone.b.node.id) !== gone.b) continue
+      if (!this.motion) continue
       gone.leaving = true
       next.push(gone)
     }
     this.links = next
+    const before = this.pin ? this.anchorOf(this.pin.id) : null
     this.relayout()
+    if (swap) {
+      this.startMorph()
+      this.reframe(before)
+    }
     this.loadFonts()
     this.rehover()
     this.wake()
+  }
+
+  /**
+   * 펼침·접힘 전환: 모든 노드가 지금 자리에서 새 자리로 MORPH_MS 동안 부드럽게 옮겨 간다. 새 노트는 주제 자리에서 나오고,
+   * 빠지는 노트는 주제로 돌아간다 (주제도 움직이면 그 자리를 따라간다). 그동안 스프링은 쉰다
+   */
+  private startMorph() {
+    if (!this.motion) return
+    for (const n of this.nodes) {
+      n.from = { x: n.body.x, y: n.body.y }
+      n.body.vx = 0
+      n.body.vy = 0
+    }
+    this.morph = { at: this.clock }
+    this.hot = false
+  }
+
+  /** 펼침이 바뀐 주제를 찾아 원을 그 주제의 지금 각도에 고정한다 */
+  private pinToggled(model: BridgeModel) {
+    const layout = this.layout as (BridgeLayout & { angles?: ReadonlyMap<string, number> }) | null
+    const was = new Map(this.nodes.map((n) => [n.node.id, n.node.expanded]))
+    const toggled = model.nodes.find(
+      (n) => n.kind === 'topic' && was.has(n.id) && was.get(n.id) !== n.expanded,
+    )
+    const angle = toggled ? layout?.angles?.get(toggled.id) : undefined
+    if (toggled && angle !== undefined) this.pin = { id: toggled.id, angle }
+  }
+
+  private anchorOf(id: string): Point | null {
+    const n = this.nodes.find((x) => x.node.id === id)
+    return n ? { x: n.body.ax, y: n.body.ay } : null
+  }
+
+  /**
+   * 펼침이 바뀐 뒤의 보기. 확대로 펼쳤으면 고정한 주제가 화면에서 제자리에 있도록 옮긴다.
+   * 눌러서 펼쳤으면 그릴 것이 화면을 넘을 때 줄여 맞추고, 다 접혀 다시 들어오면 처음 보기로 돌아간다
+   */
+  private reframe(before: Point | null) {
+    const layout = this.layout
+    if (!layout) return
+    const view = this.viewTween?.to ?? this.view
+    if (performance.now() - this.zoomDrivenAt < 600) {
+      this.zoomDrivenAt = Number.NEGATIVE_INFINITY
+      const after = this.pin ? this.anchorOf(this.pin.id) : null
+      if (before && after) {
+        this.moveView({
+          x: view.x - (after.x - before.x) * view.k,
+          y: view.y - (after.y - before.y) * view.k,
+          k: view.k,
+        })
+      }
+      return
+    }
+    const b = layout.bounds
+    const fits = b.minX >= 0 && b.minY >= 0 && b.maxX <= this.width && b.maxY <= this.height
+    if (fits) {
+      if (this.autoFit) {
+        this.autoFit = false
+        this.moveView({ x: 0, y: 0, k: 1 })
+      }
+      return
+    }
+    const seen = {
+      minX: b.minX * view.k + view.x,
+      minY: b.minY * view.k + view.y,
+      maxX: b.maxX * view.k + view.x,
+      maxY: b.maxY * view.k + view.y,
+    }
+    if (seen.minX >= 0 && seen.minY >= 0 && seen.maxX <= this.width && seen.maxY <= this.height)
+      return
+    const k = Math.max(
+      ZOOM_EXTENT[0],
+      Math.min(1, this.width / (b.maxX - b.minX), this.height / (b.maxY - b.minY)),
+    )
+    this.autoFit = true
+    this.moveView({
+      x: (this.width - (b.minX + b.maxX) * k) / 2,
+      y: (this.height - (b.minY + b.maxY) * k) / 2,
+      k,
+    })
+  }
+
+  /** 확대·이동이 끝났다. 문턱을 넘었으면 가운데 주제를 펼치고, 문턱 아래면 확대로 펼친 주제를 접는다 */
+  private checkZoomExpand() {
+    const { k } = this.view
+    if (k < COLLAPSE_ZOOM) {
+      if (this.nodes.some((n) => n.node.expanded)) {
+        this.zoomDrivenAt = performance.now()
+        this.hooks.zoomExpand('close', null)
+      }
+      return
+    }
+    if (k < EXPAND_ZOOM) return
+    const c = this.world({ x: this.width / 2, y: this.height / 2 })
+    const reach = (0.38 * Math.min(this.width, this.height)) / k
+    let best: EngineNode | null = null
+    let bestD = Infinity
+    for (const n of this.nodes) {
+      if (n.node.kind !== 'topic' || !n.node.expandable || !n.node.connected || n.leaving) continue
+      const d = Math.hypot(n.body.x - c.x, n.body.y - c.y)
+      if (d < reach && d < bestD) {
+        best = n
+        bestD = d
+      }
+    }
+    if (!best || best.node.expanded) return
+    this.zoomDrivenAt = performance.now()
+    this.hooks.zoomExpand('open', best.node.id)
   }
 
   setSelection(selection: BridgeSelection) {
@@ -459,13 +676,20 @@ class BridgeEngine {
       y: cy - (cy - y) * (next / k),
       k: next,
     })
+    // 확대 단추로도 확대로 펼치기가 된다 (이동이 끝난 뒤에 잰다)
+    this.tweenCheck = true
+    if (!this.viewTween) this.checkZoomExpand()
   }
 
   resetView() {
+    this.autoFit = false
     this.moveView({ x: 0, y: 0, k: 1 })
+    this.tweenCheck = true
+    if (!this.viewTween) this.checkZoomExpand()
   }
 
   private moveView(to: View) {
+    this.tweenCheck = false
     if (!this.motion) {
       this.viewTween = null
       this.applyView(to)
@@ -496,11 +720,18 @@ class BridgeEngine {
       hover: 0,
       selected: 0,
       pulse: 0,
-      label: { text: node.name, dx: 0, dy: 1, align: 'center', baseline: 'top' },
-      body: { x: Number.NaN, y: Number.NaN, ax: 0, ay: 0, r: 0 },
+      label: { text: node.name, dx: 0, dy: 1, align: 'center', baseline: 'top', oy: 0 },
+      body: { x: Number.NaN, y: Number.NaN, ax: 0, ay: 0, r: 0, note: node.kind === 'note' },
       enterAt,
       float: 0,
       seed: hash(node.id),
+      baseR: 0,
+      leaving: false,
+      parent: null,
+      from: null,
+      open: node.expanded ? 1 : 0,
+      fade: node.dimmed ? 1 : 0,
+      center: null,
     }
     return made
   }
@@ -634,17 +865,29 @@ class BridgeEngine {
 
   private relayout() {
     if (this.width === 0 || this.height === 0) return
+    const live = this.nodes.filter((n) => !n.leaving)
+    // 펼친 주제가 없어지면(모두 접힘) 원을 돌리지 않던 처음 자리로 돌아가지 않고 마지막 각도를 지킨다
+    const pin = this.pin && live.some((n) => n.node.id === this.pin!.id) ? this.pin : undefined
     const layout = bridgeLayout(
-      this.nodes.map((n) => n.node),
+      live.map((n) => n.node),
       { width: this.width, height: this.height },
+      pin,
     )
     this.layout = layout
-    const most = this.nodes.reduce((max, n) => Math.max(max, n.node.noteCount), 0)
+    const most = live.reduce(
+      (max, n) => Math.max(max, n.node.kind === 'topic' ? n.node.noteCount : 0),
+      0,
+    )
     let moved = false
-    for (const n of this.nodes) {
+    for (const n of live) {
       const anchor = layout.anchors.get(n.node.id) ?? layout.center
-      n.r = nodeRadius(n.node.noteCount, most, layout.compact)
-      n.body.r = n.r
+      n.baseR =
+        n.node.kind === 'note'
+          ? (layout.radii.get(n.node.id) ?? 6)
+          : nodeRadius(n.node.noteCount, most, layout.compact)
+      if (n.node.kind === 'note' || n.r === 0)
+        n.r = n.baseR * (1 + (EXPANDED_SCALE - 1) * easeInOutCubic(n.open))
+      n.body.r = layout.radii.get(n.node.id) ?? n.baseR
       n.body.ax = anchor.x
       n.body.ay = anchor.y
       if (Number.isNaN(n.body.x)) {
@@ -655,6 +898,13 @@ class BridgeEngine {
       } else if (Math.abs(n.body.x - anchor.x) > 0.5 || Math.abs(n.body.y - anchor.y) > 0.5) {
         moved = true
       }
+    }
+    // 사라지는 노트는 속한 주제로 돌아간다
+    for (const n of this.nodes) {
+      if (!n.leaving) continue
+      n.body.ax = n.parent?.body.ax ?? n.body.x
+      n.body.ay = n.parent?.body.ay ?? n.body.y
+      moved = true
     }
     for (const l of this.links) l.width = strandWidth(l.kind, l.count, layout.compact)
     this.sim.nodes(this.nodes.map((n) => n.body))
@@ -672,14 +922,18 @@ class BridgeEngine {
     this.placeLabels()
   }
 
-  /** 주제 이름의 자리(bridgeLayout이 정한 원의 바깥쪽)와 줄임. 배치가 비워 둔 폭을 넘는 이름은 줄인다 */
+  /**
+   * 이름의 자리(bridgeLayout이 정한 원의 바깥쪽)와 줄임. 배치가 비워 둔 폭을 넘는 이름은 줄인다.
+   * 노트 제목은 노트 옆에 작게, 펼친 주제는 이름 아래에 "노트 n개가 이어짐"을 단다
+   */
   private placeLabels() {
     const layout = this.layout
     if (!layout) return
     const { ctx } = this
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.font = `500 ${layout.compact ? 12 : 13}px ${this.palette.font}`
+    const topicFont = `500 ${layout.compact ? 12 : 13}px ${this.palette.font}`
+    const noteFont = `400 ${layout.compact ? 11 : 12}px ${this.palette.font}`
     const row = this.nodes.filter((n) => !n.node.connected && layout.isolatedLabel !== null)
     // 아래 줄에서 같은 줄의 이웃과 겹치지 않는 폭
     let rowStep = Number.POSITIVE_INFINITY
@@ -692,13 +946,25 @@ class BridgeEngine {
     }
     for (const n of this.nodes) {
       const place = layout.labels.get(n.node.id)
-      const limit = Math.min(layout.labelWidth, row.includes(n) ? Math.max(40, rowStep) : Infinity)
+      const note = n.node.kind === 'note'
+      if (n.leaving && place === undefined) continue
+      ctx.font = note ? noteFont : topicFont
+      const limit = note
+        ? layout.noteLabelWidth
+        : Math.min(layout.labelWidth, row.includes(n) ? Math.max(40, rowStep) : Infinity)
       n.label = {
         text: fitText(ctx, n.node.name, limit),
         dx: place?.dx ?? 0,
         dy: place?.dy ?? 1,
         align: place?.align ?? 'center',
         baseline: place?.baseline ?? 'top',
+        oy: place?.oy ?? 0,
+      }
+      if (!note && n.node.expanded) {
+        ctx.font = noteFont
+        n.center = { sub: fitText(ctx, linkedNotesText(n.node.linkedNotes), layout.labelWidth) }
+      } else if (!note && n.center && n.open <= 0) {
+        n.center = null
       }
     }
     ctx.restore()
@@ -797,7 +1063,6 @@ class BridgeEngine {
 
   /** 상태를 dt만큼 나아가게 한다. 아직 바뀌는 중인 것이 있으면 true (초당 60프레임으로 계속 그린다) */
   private update(dt: number): boolean {
-    const layout = this.layout!
     let busy = false
     const toward = (value: number, target: number, ms: number) => {
       if (value === target) return value
@@ -816,12 +1081,36 @@ class BridgeEngine {
         y: tween.from.y + (tween.to.y - tween.from.y) * e,
         k,
       })
-      if (t >= 1) this.viewTween = null
+      if (t >= 1) {
+        this.viewTween = null
+        if (this.tweenCheck) {
+          this.tweenCheck = false
+          this.checkZoomExpand()
+        }
+      }
       busy = true
     }
 
+    if (this.morph) {
+      busy = true
+      const t = Math.min(1, (this.clock - this.morph.at) / MORPH_MS)
+      const e = easeInOutCubic(t)
+      for (const n of this.nodes) {
+        if (!n.from || (this.press?.dragging && this.press.node === n)) continue
+        // 빠지는 노트는 움직이는 주제의 자리를 따라 돌아간다
+        const tx = n.leaving && n.parent ? n.parent.body.x : n.body.ax
+        const ty = n.leaving && n.parent ? n.parent.body.y : n.body.ay
+        n.body.x = n.from.x + (tx - n.from.x) * e
+        n.body.y = n.from.y + (ty - n.from.y) * e
+      }
+      if (t >= 1) {
+        this.morph = null
+        for (const n of this.nodes) n.from = null
+      }
+    }
+
     // 스프링: 끌던 노드를 놓거나 크기가 바뀌면 앵커로 돌아간다
-    if (this.hot) {
+    if (this.hot && !this.morph) {
       busy = true
       this.simDebt = Math.min(SIM_STEP_MS * 4, this.simDebt + dt)
       while (this.simDebt >= SIM_STEP_MS) {
@@ -850,18 +1139,22 @@ class BridgeEngine {
     const focus = (target: BridgeHit | BridgeSelection) => {
       if (!target) return
       if (target.kind === 'link') {
-        const link = this.links.find((l) => l.link.id === target.id && !l.leaving)
-        if (!link) return
-        litLinks.add(link.link.id)
-        litNodes.add(link.a.node.id)
-        litNodes.add(link.b.node.id)
+        // 주제 쌍을 고른 채로 펼치면 그 쌍이 갈라진 노트 사이 선이 모두 밝다
+        for (const l of this.links) {
+          if (l.leaving || (l.link.id !== target.id && l.link.topicPairId !== target.id)) continue
+          litLinks.add(l.link.id)
+          litNodes.add(l.a.node.id)
+          litNodes.add(l.b.node.id)
+        }
         return
       }
       if (!this.nodes.some((n) => n.node.id === target.id)) return
       litNodes.add(target.id)
+      // 펼친 주제는 그 노트에 닿은 선까지 밝힌다
+      const touches = (n: EngineNode) => n.node.id === target.id || n.parent?.node.id === target.id
       for (const l of this.links) {
         if (l.leaving) continue
-        if (l.a.node.id !== target.id && l.b.node.id !== target.id) continue
+        if (!touches(l.a) && !touches(l.b)) continue
         litLinks.add(l.link.id)
         litNodes.add(l.a.node.id)
         litNodes.add(l.b.node.id)
@@ -874,12 +1167,24 @@ class BridgeEngine {
     const hoverKind = this.hover?.kind ?? null
     const selectedId = this.selection?.id ?? null
     const selectedKind = this.selection?.kind ?? null
+    const pickedLink = (l: EngineLink) =>
+      selectedKind === 'link' && (selectedId === l.link.id || selectedId === l.link.topicPairId)
 
     const seconds = this.clock / 1000
     const amp = FLOAT_AMP * (1 - 0.72 * this.quiet)
+    let gone = false
     for (const n of this.nodes) {
       const id = n.node.id
-      n.appear = toward(n.appear, this.clock >= n.enterAt ? 1 : 0, NODE_ENTER_MS)
+      if (n.leaving) {
+        n.appear = toward(n.appear, 0, LEAVE_MS)
+        if (n.appear <= 0) gone = true
+      } else {
+        n.appear = toward(n.appear, this.clock >= n.enterAt ? 1 : 0, NODE_ENTER_MS)
+      }
+      n.open = toward(n.open, n.node.expanded ? 1 : 0, OPEN_MS)
+      n.fade = toward(n.fade, n.node.dimmed ? 1 : 0, OPEN_MS)
+      if (n.node.kind === 'topic')
+        n.r = n.baseR * (1 + (EXPANDED_SCALE - 1) * easeInOutCubic(n.open))
       n.emph = toward(n.emph, focused ? (litNodes.has(id) ? 1 : -1) : 0, EMPH_MS)
       n.hover = toward(n.hover, hoverKind === 'node' && hoverId === id ? 1 : 0, EMPH_MS)
       n.selected = toward(
@@ -894,18 +1199,25 @@ class BridgeEngine {
       const a = n.seed * Math.PI * 2
       const fx = Math.sin(seconds * 0.52 + a) + 0.35 * Math.sin(seconds * 0.23 + a * 3.1)
       const fy = Math.cos(seconds * 0.41 + a * 1.7) + 0.35 * Math.sin(seconds * 0.31 + a * 2.3)
-      n.x = n.body.x + fx * amp * n.float
-      n.y = n.body.y + fy * amp * n.float
+      // 노트는 작아서 떠다니는 폭도 작다
+      const nodeAmp = n.node.kind === 'note' ? amp * 0.45 : amp
+      n.x = n.body.x + fx * nodeAmp * n.float
+      n.y = n.body.y + fy * nodeAmp * n.float
+    }
+    if (gone) {
+      this.nodes = this.nodes.filter((n) => !(n.leaving && n.appear <= 0))
+      this.links = this.links.filter((l) => this.nodes.includes(l.a) && this.nodes.includes(l.b))
+      this.sim.nodes(this.nodes.map((n) => n.body))
     }
 
     let leftover = false
     for (const l of this.links) {
       const id = l.link.id
       if (l.leaving) {
-        l.presence = toward(l.presence, 0, 240)
+        l.presence = toward(l.presence, 0, SWAP_MS)
         if (l.presence <= 0) leftover = true
       } else {
-        l.presence = toward(l.presence, 1, 240)
+        l.presence = toward(l.presence, 1, SWAP_MS)
       }
       const t = (this.clock - l.enterAt) / l.enterMs
       if (t < 1) busy = true
@@ -932,16 +1244,20 @@ class BridgeEngine {
       }
       const lit = litLinks.has(id)
       const hovered = hoverKind === 'link' && hoverId === id
-      const picked = selectedKind === 'link' && selectedId === id
+      const picked = pickedLink(l)
       l.emph = toward(l.emph, focused ? (lit ? 1 : -1) : 0, EMPH_MS)
       l.hover = toward(l.hover, hovered ? 1 : 0, EMPH_MS)
       l.selected = toward(l.selected, picked ? 1 : 0, EMPH_MS)
-      // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다. 확인 전 가닥의 수는 늘 보인다 (확인할 연결로 들어가는 입구)
-      const labelled = lit || this.view.k >= LABEL_ZOOM || l.kind === 'pending'
+      // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다. 확인 전 가닥의 수는 늘 보인다 (확인할 연결로 들어가는 입구).
+      // 노트에 닿은 선은 짧고 많아서, 한 노트 쌍에 연결이 여럿일 때와 그 선을 가리키거나 골랐을 때만 수를 단다
+      const noteLevel = l.a.node.kind === 'note' || l.b.node.kind === 'note'
+      const labelled = noteLevel
+        ? l.count > 1 || hovered || picked
+        : lit || l.kind === 'pending' || this.view.k >= LABEL_ZOOM
       l.label = toward(l.label, labelled && l.drawn >= 1 && !l.leaving ? 1 : 0, EMPH_MS)
       l.dots = toward(l.dots, l.drawn >= 1 && !l.leaving && this.motion ? 1 : 0, 900)
 
-      const curve = linkCurve(l.a, l.b, layout.center, l.pull)
+      const curve = this.curveOf(l)
       let length = 0
       let px = 0
       let py = 0
@@ -963,6 +1279,18 @@ class BridgeEngine {
     return busy
   }
 
+  /**
+   * 선의 곡선. 주제를 잇는 선은 원의 중심 쪽으로 휜다. 같은 주제의 노트 사이 선은 그 주제 쪽으로 휘어
+   * 바깥쪽의 노트 제목 위를 지나지 않게 한다
+   */
+  private curveOf(l: EngineLink): Curve {
+    const { a, b } = l
+    if (a.node.kind === 'note' && b.node.kind === 'note' && a.parent && a.parent === b.parent) {
+      return linkCurve(a, b, a.parent, 0.6 + 0.15 * l.lane)
+    }
+    return linkCurve(a, b, this.layout!.center, l.pull)
+  }
+
   private render() {
     if (!this.layout) return
     drawScene({
@@ -980,11 +1308,19 @@ class BridgeEngine {
       quiet: this.quiet,
       motion: this.motion,
       isolatedText: ISOLATED_TEXT,
+      morph: this.morph ? Math.min(1, (this.clock - this.morph.at) / MORPH_MS) : 1,
     })
-    // 배경(별 무리·모래알)은 쌍마다 한 흐름이다. 답한 연결의 첫 가닥만 넘긴다 (확인 전 연결은 배경에 흐르지 않는다)
+    // 배경(별 무리·모래알)은 주제 쌍마다 한 흐름이다. 답한 연결의 첫 가닥만 넘긴다 (확인 전 연결은 배경에 흐르지 않는다).
+    // 펼쳐서 노트 사이 선으로 갈라진 쌍은 가장 또렷한 가닥 하나를 주제 쌍의 이름으로 넘긴다
+    const flows = new Map<string, EngineLink>()
+    for (const l of this.links) {
+      if (l.lane !== 0 || l.kind === 'pending') continue
+      const had = flows.get(l.link.topicPairId)
+      if (!had || l.presence > had.presence) flows.set(l.link.topicPairId, l)
+    }
     this.hooks.scene(
-      this.nodes,
-      this.links.filter((l) => l.lane === 0 && l.kind !== 'pending'),
+      this.nodes.filter((n) => n.node.kind === 'topic'),
+      [...flows.values()].map((l) => ({ ...l, link: { ...l.link, id: l.link.topicPairId } })),
       this.view,
       this.quiet,
     )
@@ -1007,8 +1343,13 @@ class BridgeEngine {
     if (!layout) return null
     const nodes: HitNode[] = []
     for (const n of this.nodes) {
-      if (n.appear < 0.5) continue
-      nodes.push({ id: n.node.id, center: { x: n.x, y: n.y }, radius: n.r })
+      if (n.appear < 0.5 || n.leaving) continue
+      // 노트는 작아서 판정을 조금 넓힌다
+      nodes.push({
+        id: n.node.id,
+        center: { x: n.x, y: n.y },
+        radius: n.node.kind === 'note' ? n.r + 3 : n.r,
+      })
     }
     const links: HitLink[] = []
     for (const l of this.links) {
@@ -1016,7 +1357,7 @@ class BridgeEngine {
       // 가는 가닥(알고 있던 내용·확인 전)도 누르기 쉽게 판정 폭을 조금 넓힌다
       links.push({
         id: l.link.id,
-        curve: linkCurve(l.a, l.b, layout.center, l.pull),
+        curve: this.curveOf(l),
         width: Math.max(l.width, 4),
       })
     }
@@ -1125,9 +1466,12 @@ class BridgeEngine {
       this.heat()
     } else if (!press.moved && event.target === this.canvas) {
       const hit = press.hit
-      this.hooks.select(
-        hit === null ? null : hit.kind === 'node' ? { kind: 'topic', id: hit.id } : hit,
-      )
+      const note = hit?.kind === 'node' ? press.node?.node : undefined
+      if (note?.kind === 'note' && note.noteId) this.hooks.openNote(note.noteId)
+      else
+        this.hooks.select(
+          hit === null ? null : hit.kind === 'node' ? { kind: 'topic', id: hit.id } : hit,
+        )
     }
     if (press.touch) {
       this.pointer = null
@@ -1220,6 +1564,9 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, limit: number): st
  */
 export function BridgeCanvas({
   model,
+  fieldModel,
+  onOpenNote,
+  onZoomExpand,
   selection,
   onSelect,
   seenAt,
@@ -1245,12 +1592,16 @@ export function BridgeCanvas({
     (theme === 'dark' ? starfield && !reduced : sand) && star !== 'failed' && starfieldSupported()
   const engineRef = useRef<BridgeEngine | null>(null)
   const onSelectRef = useRef(onSelect)
+  const onOpenNoteRef = useRef(onOpenNote)
+  const onZoomExpandRef = useRef(onZoomExpand)
   // 들어올 때의 반짝임은 화면에 들어온 순간의 seenAt으로 정한다. 보는 중에 바뀌어도 다시 반짝이지 않는다
   const seenAtRef = useRef(seenAt)
   const latest = useRef({ model, selection, theme, reduced })
 
   useEffect(() => {
     onSelectRef.current = onSelect
+    onOpenNoteRef.current = onOpenNote
+    onZoomExpandRef.current = onZoomExpand
     latest.current = { model, selection, theme, reduced }
   })
 
@@ -1266,6 +1617,8 @@ export function BridgeCanvas({
       tip,
       {
         select: (next) => onSelectRef.current(next),
+        openNote: (noteId) => onOpenNoteRef.current?.(noteId),
+        zoomExpand: (action, topicId) => onZoomExpandRef.current?.(action, topicId),
         view: (x, y, k) => {
           backdropRef.current?.setView(x, y, k)
           starRef.current?.setView(x, y, k)
@@ -1331,7 +1684,7 @@ export function BridgeCanvas({
             ref={starRef}
             kind={fieldKind}
             still={reduced}
-            model={model}
+            model={fieldModel ?? model}
             seed={seed}
             onReady={onStarReady}
             onFail={onStarFail}

@@ -70,6 +70,20 @@ export interface BridgePending {
   crossTopic: boolean
 }
 
+/** 근거 노트와 그 노트가 지금 속한 최상위 주제 */
+export interface BridgeNoteRef {
+  noteId: string
+  noteTitle: string
+  topic: BridgeTopicRef
+}
+
+/** 답 대기 추천이 이을 두 근거 노트와 그 수 (주장 단위). 결론은 오지 않는다. a.noteId <= b.noteId */
+export interface BridgePendingNotes {
+  a: BridgeNoteRef
+  b: BridgeNoteRef
+  count: number
+}
+
 export interface BridgeSummary {
   /** "이해함" 연결 수 (주제 안 연결 포함) */
   understood: number
@@ -91,6 +105,11 @@ export interface BridgeGraph {
   bridges: Bridge[]
   /** 답 대기 추천의 주제 쌍별 수 */
   pending: BridgePending[]
+  /**
+   * 답 대기 추천의 노트 쌍별 수 (BE #202). 주제를 펼쳐 이어진 노트를 그릴 때 쓴다.
+   * 이 값이 없는 예전 응답이면 확인 전 연결은 주제 단계로만 그린다
+   */
+  pendingNotes?: BridgePendingNotes[]
   summary: BridgeSummary
 }
 

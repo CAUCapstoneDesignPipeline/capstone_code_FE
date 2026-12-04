@@ -140,18 +140,22 @@ export function discoveryGroups(
 /**
  * 그래프 v2 패널의 답 대기 카드: 고른 주제 쌍(link) 또는 주제(topic)에 닿은 추천.
  * 고른 주제가 근거 A 쪽이 되게 돌린다. 순서는 목록 그대로다.
+ * linkHit을 주면 선(link)에 닿았는지를 그것으로 가린다 (노트 단계에서 선이 노트 쌍일 때). 없으면 주제 쌍 id로 가린다.
  */
 export function waitingForSelection(
   list: readonly OpenRecommendation[],
   answers: Readonly<Record<string, RecommendationAnswer>>,
   selection: { kind: 'topic' | 'link'; id: string },
+  linkHit?: (recommendation: OpenRecommendation) => boolean,
 ): OpenRecommendation[] {
   const out: OpenRecommendation[] = []
   for (const r of waitingRecommendations(list, answers)) {
     const pair = topicPairId(r.topicA.id, r.topicB.id)
     const hit =
       selection.kind === 'link'
-        ? pair === selection.id
+        ? linkHit
+          ? linkHit(r)
+          : pair === selection.id
         : r.topicA.id === selection.id || r.topicB.id === selection.id
     if (!hit) continue
     const flip = selection.kind === 'topic' && r.topicA.id !== selection.id

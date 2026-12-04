@@ -36,11 +36,13 @@ type Bridge = {
   crossTopic: boolean
   evidenceLost: boolean
 }
+type NoteRef = { noteId: string; noteTitle: string; topic: TopicRef }
 type BridgeGraph = {
   topics: (Counts & TopicRef)[]
   unassigned: Counts
   bridges: Bridge[]
   pending: { a: TopicRef; b: TopicRef; count: number; crossTopic: boolean }[]
+  pendingNotes: { a: NoteRef; b: NoteRef; count: number }[]
   summary: {
     understood: number
     confused: number
@@ -70,8 +72,9 @@ async function app() {
     buildBridgeModel: model.buildBridgeModel as (
       graph: BridgeGraph,
       colors: Map<string, string>,
+      expanded?: Set<string>,
     ) => {
-      nodes: { id: string; connected: boolean }[]
+      nodes: { id: string; connected: boolean; kind: string; topicId: string }[]
       links: { count: number; pendingCount: number }[]
     },
     bridgeLayout: geometry.bridgeLayout as (
@@ -423,6 +426,28 @@ describe('연결 데이터 (--graph-v2-demo)', () => {
     for (let i = 0; i < points.length; i++)
       for (let j = i + 1; j < points.length; j++)
         expect(Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y)).toBeGreaterThan(68)
+  })
+
+  it('확인 전 연결은 노트 쌍별 수도 주고, 그 합은 주제 쌍별 수와 같다', async () => {
+    await start('default')
+    await enable()
+    const graph = await bridges()
+    const sum = (list: { count: number }[]) => list.reduce((n, x) => n + x.count, 0)
+    expect(graph.pendingNotes.length).toBeGreaterThan(0)
+    expect(sum(graph.pendingNotes)).toBe(sum(graph.pending))
+    for (const p of graph.pendingNotes) expect(p.a.noteId <= p.b.noteId).toBe(true)
+  })
+
+  it('notes: 한 주제에 이어진 노트가 열 개를 넘는다', async () => {
+    await start('notes')
+    await enable()
+    const graph = await bridges()
+    const os = graph.topics.find((t) => t.name === '운영체제')!
+    const { buildBridgeModel } = await app()
+    const model = buildBridgeModel(graph, new Map(), new Set([os.id]))
+    expect(
+      model.nodes.filter((n) => n.kind === 'note' && n.topicId === os.id).length,
+    ).toBeGreaterThan(10)
   })
 
   it('--galaxy-demo와 함께 켜도 시작하고, 같은 이름의 주제를 두 번 만들지 않는다', async () => {

@@ -43,6 +43,7 @@ import {
   buildBridgeModel,
   confusedOnlyModel,
   crossBridgeCount,
+  linkMatches,
   linkSummaryText,
   readBridgeSeenAt,
   selectedBridges,
@@ -61,7 +62,12 @@ export interface BridgeViewProps {
   onOpenEvidence: (evidence: RecommendationEvidence) => void
   /** 보는 중에 기능 플래그가 꺼졌다 (`GET /graph/bridges`가 404 NOT_FOUND). App이 v1 그래프로 돌려보내고 토스트로 알린다 */
   onUnavailable: () => void
+  /** 펼친 주제의 노트 노드를 눌렀다. App의 selectNote에 잇는다 */
+  onOpenNote?: (noteId: string) => void
 }
+
+/** 펼친 주제가 있을 때 도구 막대에 놓는 단추 */
+export const BRIDGE_COLLAPSE_ALL_TEXT = '모두 접기'
 
 /** 답한 추천도 확인할 연결도 없을 때 (설계서 4.4). 노트에 넣기만이 아니라 답하면 선이 생긴다 (#108) */
 export const BRIDGE_EMPTY_TEXT = '아직 이어진 연결이 없습니다. 추천에 답하면 여기에 선이 생깁니다.'
@@ -89,7 +95,7 @@ const TITLE = '전체 그래프 v2'
 const ZOOM_STEP = 1.25
 
 /** 전체 그래프 v2 화면 (설계서 4장): 상단 요약, 캔버스, 오른쪽 패널, 빈 상태. App이 lazy로 불러온다 */
-export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
+export function BridgeView({ onOpenEvidence, onUnavailable, onOpenNote }: BridgeViewProps) {
   const { user } = useAuth()
   const capabilities = useCapabilities()
   const graphOn = capabilities?.graphEnabled === true
@@ -146,6 +152,7 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
       state={state}
       seenAt={seenAt}
       onOpenEvidence={onOpenEvidence}
+      onOpenNote={onOpenNote}
       open={open.data?.recommendations}
       answers={answers}
       onAnswer={onAnswer}
@@ -166,6 +173,10 @@ interface BridgeScreenProps {
   state: BridgeScreenState
   seenAt: string | null
   onOpenEvidence: (evidence: RecommendationEvidence) => void
+  /** 노트 노드를 눌렀다 (노트를 연다) */
+  onOpenNote?: (noteId: string) => void
+  /** 처음에 펼쳐 둘 주제 (테스트·데모용) */
+  initialExpanded?: readonly string[]
   /** 답할 수 있는 추천 (GET /recommendations). 패널 위쪽의 확인할 연결 카드를 여기서 고른다. 없으면 카드를 보이지 않는다 */
   open?: readonly OpenRecommendation[]
   /** 이 화면과 다른 화면에서 남긴 답 (useRecommendationAnswers). 답한 카드는 바로 뺀다 */
@@ -229,19 +240,29 @@ function useCompact() {
   return { ref, compact }
 }
 
-/** 고른 것이 지금 모델에 없으면(이해 안 됨만 보기로 선이 빠짐 등) 고르지 않은 것으로 본다 */
+/**
+ * 고른 것이 지금 모델에 없으면(이해 안 됨만 보기로 선이 빠짐, 접어서 노트 사이 선이 없어짐 등) 고르지 않은 것으로 본다.
+ * 주제 쌍을 고른 채 펼치면 그 쌍이 노트 사이 선으로 갈라져도 고른 채로 남는다
+ */
 function validSelection(model: BridgeModel, selection: BridgeSelection): BridgeSelection {
   if (!selection) return null
   if (selection.kind === 'link')
-    return model.links.some((l) => l.id === selection.id) ? selection : null
+    return model.links.some((l) => l.id === selection.id || l.topicPairId === selection.id)
+      ? selection
+      : null
   return model.nodes.some((n) => n.id === selection.id) ? selection : null
 }
+
+/** 펼침을 바꾼 까닭. 확대로 펼친 주제만 축소하면 접힌다 */
+type ExpandSource = 'click' | 'zoom'
 
 function BridgeContent({
   graph,
   colorKeys,
   seenAt,
   onOpenEvidence,
+  onOpenNote,
+  initialExpanded,
   initialSelection = null,
   initialConfusedOnly = false,
   starfield = false,
@@ -256,12 +277,71 @@ function BridgeContent({
   const canvasRef = useRef<BridgeCanvasHandle>(null)
   const { ref: rootRef, compact } = useCompact()
 
-  const fullModel = useMemo(() => buildBridgeModel(graph, colorKeys), [graph, colorKeys])
-  const model = useMemo(
-    () => (confusedOnly ? confusedOnlyModel(fullModel, graph) : fullModel),
-    [confusedOnly, fullModel, graph],
+  // 펼친 주제와 그 까닭 (노트 단계). 주제를 누르면 펼치고 다시 누르면 접는다. 주제 사이 선을 누르면 양쪽을 펼친다
+  const [expansion, setExpansion] = useState<ReadonlyMap<string, ExpandSource>>(
+    () => new Map((initialExpanded ?? []).map((id) => [id, 'click'])),
   )
-  const names = useMemo(() => new Map(fullModel.nodes.map((n) => [n.id, n.name])), [fullModel])
+  const expanded = useMemo(() => new Set(expansion.keys()), [expansion])
+  // 주제 단계 모델: 펼침과 관계없는 요약(전체 요약 목록, 배경의 흐름, 연결 여부)에 쓴다
+  const topicModel = useMemo(
+    () => (confusedOnly ? confusedOnlyModel(graph, colorKeys) : buildBridgeModel(graph, colorKeys)),
+    [confusedOnly, graph, colorKeys],
+  )
+  const model = useMemo(
+    () =>
+      confusedOnly
+        ? confusedOnlyModel(graph, colorKeys, expanded)
+        : buildBridgeModel(graph, colorKeys, expanded),
+    [confusedOnly, graph, colorKeys, expanded],
+  )
+  const fullModel = topicModel
+  // 주제 이름과 지금 펼친 노트의 제목
+  const names = useMemo(
+    () => new Map([...topicModel.nodes, ...model.nodes].map((n) => [n.id, n.name])),
+    [topicModel, model],
+  )
+  const anyExpanded = model.nodes.some((n) => n.expanded)
+  const nodeOf = (id: string) => model.nodes.find((n) => n.id === id)
+  const expand = (ids: readonly string[], source: ExpandSource) =>
+    setExpansion((prev) => {
+      const next = new Map(prev)
+      for (const id of ids) if (nodeOf(id)?.expandable) next.set(id, source)
+      return next
+    })
+  const select = (next: BridgeSelection) => {
+    if (next?.kind === 'topic') {
+      const node = nodeOf(next.id)
+      if (node?.kind === 'topic' && node.expandable) {
+        // 펼친 주제를 다시 누르면 접는다
+        if (node.expanded)
+          setExpansion((prev) => {
+            const m = new Map(prev)
+            m.delete(node.id)
+            return m
+          })
+        else expand([node.id], 'click')
+      }
+    } else if (next?.kind === 'link') {
+      // 주제 사이 선: 양쪽 주제를 펼치고 그 쌍을 고른다 (노트 쌍이 드러난다)
+      const link = model.links.find((l) => l.id === next.id)
+      if (link && link.id === link.topicPairId) {
+        expand([link.sourceId, link.targetId], 'click')
+        setSelection({ kind: 'link', id: link.topicPairId })
+        return
+      }
+    }
+    setSelection(next)
+  }
+  const onZoomExpand = (action: 'open' | 'close', topicId: string | null) =>
+    setExpansion((prev) => {
+      const next = new Map(prev)
+      // 확대로 펼친 주제는 한 번에 하나다. 눌러서 펼친 주제는 축소해도 그대로 둔다
+      for (const [id, source] of prev) if (source === 'zoom') next.delete(id)
+      if (action === 'open' && topicId && !prev.has(topicId)) next.set(topicId, 'zoom')
+      return next.size === prev.size && [...next].every(([id, v]) => prev.get(id) === v)
+        ? prev
+        : next
+    })
   const noBridges = graph.bridges.length === 0
   const hasPending = graph.pending.length > 0
   // 답한 연결도 확인할 연결도 없으면 빈 상태다
@@ -300,8 +380,11 @@ function BridgeContent({
             <BridgeCanvas
               ref={canvasRef}
               model={model}
+              fieldModel={topicModel}
+              onOpenNote={onOpenNote}
+              onZoomExpand={onZoomExpand}
               selection={shown}
-              onSelect={setSelection}
+              onSelect={select}
               seenAt={seenAt}
               starfield={starfield}
               sand={sand}
@@ -319,16 +402,27 @@ function BridgeContent({
               {BRIDGE_PENDING_HINT}
             </p>
           )}
-          {!noBridges && (
+          {(!noBridges || anyExpanded) && (
             <div className={styles.toolbar}>
-              <button
-                type="button"
-                className={styles.toggle}
-                aria-pressed={confusedOnly}
-                onClick={() => setConfusedOnly((v) => !v)}
-              >
-                {BRIDGE_CONFUSED_TEXT}만 보기
-              </button>
+              {!noBridges && (
+                <button
+                  type="button"
+                  className={styles.toggle}
+                  aria-pressed={confusedOnly}
+                  onClick={() => setConfusedOnly((v) => !v)}
+                >
+                  {BRIDGE_CONFUSED_TEXT}만 보기
+                </button>
+              )}
+              {anyExpanded && (
+                <button
+                  type="button"
+                  className={styles.toggle}
+                  onClick={() => setExpansion(new Map())}
+                >
+                  {BRIDGE_COLLAPSE_ALL_TEXT}
+                </button>
+              )}
             </div>
           )}
           <section className={styles.legend} aria-label="범례">
@@ -383,11 +477,13 @@ function BridgeContent({
           <BridgePanel
             graph={graph}
             model={model}
+            topicModel={topicModel}
+            expanded={expanded}
             names={names}
             selection={shown}
             confusedOnly={confusedOnly}
             canClear={!single}
-            onSelect={setSelection}
+            onSelect={select}
             onOpenEvidence={onOpenEvidence}
             open={open}
             answers={answers}
@@ -443,6 +539,10 @@ interface BridgePanelProps {
   graph: BridgeGraph
   /** 지금 그리는 모델 ("이해 안 됨만 보기"면 거른 것) */
   model: BridgeModel
+  /** 펼침과 관계없는 주제 단계 모델 (전체 요약의 주제 쌍 목록). 없으면 model */
+  topicModel?: BridgeModel
+  /** 지금 펼친 주제 (선 id를 노트 쌍으로 풀 때 쓴다) */
+  expanded?: ReadonlySet<string>
   names: ReadonlyMap<string, string>
   selection: BridgeSelection
   confusedOnly: boolean
@@ -456,6 +556,7 @@ interface BridgePanelProps {
 }
 
 const NO_ANSWERS: Readonly<Record<string, RecommendationAnswer>> = {}
+const NO_EXPANDED: ReadonlySet<string> = new Set()
 
 /**
  * 오른쪽 패널 (설계서 4.3): 고르지 않았으면 전체 요약, 선이면 그 쌍의 연결, 주제면 그 주제의 연결 전부.
@@ -463,13 +564,13 @@ const NO_ANSWERS: Readonly<Record<string, RecommendationAnswer>> = {}
  */
 export function BridgePanel(props: BridgePanelProps) {
   const { graph, model, names, selection, confusedOnly, canClear, onSelect, onOpenEvidence } = props
-  const { open, answers = NO_ANSWERS, onAnswer } = props
+  const { open, answers = NO_ANSWERS, onAnswer, expanded = NO_EXPANDED } = props
   if (!selection) {
     const overview = bridgeOverview(
       confusedOnly
         ? { ...graph, bridges: graph.bridges.filter((b) => b.status === 'confused') }
         : graph,
-      model,
+      props.topicModel ?? model,
     )
     return (
       <aside className={styles.panel} aria-labelledby="bridge-panel-title">
@@ -533,11 +634,29 @@ export function BridgePanel(props: BridgePanelProps) {
     )
   }
 
-  const list = selectedBridges(graph, selection, confusedOnly)
+  const list = selectedBridges(graph, selection, confusedOnly, expanded)
   const confused = list.filter((b) => b.status === 'confused').length
   const link = selection.kind === 'link' ? model.links.find((l) => l.id === selection.id) : null
-  const title = link ? pairName(link, names) : (names.get(selection.id) ?? selection.id)
-  const cards = open && !confusedOnly ? waitingForSelection(open, answers, selection) : []
+  // 주제 쌍을 고른 채 펼쳐 그 쌍이 노트 사이 선으로 갈라졌으면 두 주제 이름을 쓴다
+  const title = link
+    ? pairName(link, names)
+    : selection.kind === 'link'
+      ? selection.id
+          .split('~')
+          .map((id) => names.get(id) ?? id)
+          .join(' – ')
+      : (names.get(selection.id) ?? selection.id)
+  const cards =
+    open && !confusedOnly
+      ? waitingForSelection(open, answers, selection, (r) =>
+          linkMatches(
+            selection.id,
+            { topicId: r.topicA.id, noteId: r.evidenceA.noteId },
+            { topicId: r.topicB.id, noteId: r.evidenceB.noteId },
+            expanded,
+          ),
+        )
+      : []
   return (
     <aside className={styles.panel} aria-labelledby="bridge-panel-title">
       <header className={styles.panelHeader}>

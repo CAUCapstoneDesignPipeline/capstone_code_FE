@@ -14,7 +14,9 @@ import {
   buildBridgeModel,
   confusedOnlyModel,
   crossBridgeCount,
+  linkMatches,
   linkStrands,
+  noteNodeId,
   linkSummaryText,
   readBridgeSeenAt,
   selectedBridges,
@@ -224,7 +226,7 @@ describe('buildBridgeModel (경계)', () => {
 
 describe('confusedOnlyModel', () => {
   const model = buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
-  const only = confusedOnlyModel(model, BRIDGE_GRAPH_EXAMPLE)
+  const only = confusedOnlyModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
 
   it('이해 안 됨이 있는 선만 남기고 수를 이해 안 됨만으로 다시 센다', () => {
     expect(only.links.map((l) => l.id).sort()).toEqual(
@@ -453,5 +455,166 @@ describe('확인 전 연결과 알고 있던 내용 (#108)', () => {
       bridgeLinkId('a', 'c'),
       bridgeLinkId('b', 'c'),
     ])
+  })
+})
+
+describe('노트 단계 (펼친 주제)', () => {
+  /** a 주제의 노트 an과 b 주제의 노트 bn을 잇는 연결 */
+  function noteBridge(
+    id: string,
+    a: string,
+    an: string,
+    b: string,
+    bn: string,
+    status: BridgeStatus = 'understood',
+  ): Bridge {
+    const base = bridge(id, a, b, `2026-11-0${(Number(id) % 9) + 1}T00:00:00Z`, status)
+    return {
+      ...base,
+      crossTopic: a !== b,
+      a: { ...base.a, evidence: { ...base.a.evidence, noteId: an, noteTitle: an.toUpperCase() } },
+      b: { ...base.b, evidence: { ...base.b.evidence, noteId: bn, noteTitle: bn.toUpperCase() } },
+    }
+  }
+  const g = graph(
+    [topic('a'), topic('b'), topic('c')],
+    [
+      noteBridge('1', 'a', 'a1', 'b', 'b1'),
+      noteBridge('2', 'a', 'a1', 'b', 'b1', 'confused'),
+      noteBridge('3', 'a', 'a2', 'b', 'b2'),
+      noteBridge('4', 'a', 'a1', 'a', 'a3'),
+      noteBridge('5', 'b', 'b1', 'c', 'c1'),
+    ],
+    EMPTY_UNASSIGNED,
+  )
+
+  it('접혀 있으면 주제 사이 선만 있고 주제 안 연결은 배지로 센다', () => {
+    const m = buildBridgeModel(
+      { ...g, topics: g.topics.map((t) => (t.id === 'a' ? { ...t, internalCount: 1 } : t)) },
+      new Map(),
+    )
+    expect(m.nodes.every((n) => n.kind === 'topic')).toBe(true)
+    expect(m.links.map((l) => l.id).sort()).toEqual(
+      [bridgeLinkId('a', 'b'), bridgeLinkId('b', 'c')].sort(),
+    )
+    expect(m.nodes.find((n) => n.id === 'a')).toMatchObject({ internalCount: 1, linkedNotes: 3 })
+  })
+
+  it('펼친 주제는 이어진 노트만 노드로 내놓고 선은 노트에서 출발한다', () => {
+    const m = buildBridgeModel(g, new Map(), new Set(['a']))
+    const notes = m.nodes.filter((n) => n.kind === 'note')
+    expect(notes.map((n) => n.noteId)).toEqual(['a1', 'a2', 'a3'])
+    expect(notes.every((n) => n.topicId === 'a')).toBe(true)
+    expect(m.nodes.find((n) => n.id === 'a')).toMatchObject({ expanded: true, internalCount: 0 })
+    // 다른 주제는 흐려진다
+    expect(m.nodes.find((n) => n.id === 'b')!.dimmed).toBe(true)
+    const ids = m.links.map((l) => l.id).sort()
+    expect(ids).toEqual(
+      [
+        bridgeLinkId(noteNodeId('a1'), 'b'),
+        bridgeLinkId(noteNodeId('a2'), 'b'),
+        bridgeLinkId(noteNodeId('a1'), noteNodeId('a3')),
+        bridgeLinkId('b', 'c'),
+      ].sort(),
+    )
+    // 한 노트 쌍의 연결 여럿은 선 하나에 수로 붙는다. 주제 쌍 id는 그대로 남는다
+    const a1b = m.links.find((l) => l.id === bridgeLinkId(noteNodeId('a1'), 'b'))!
+    expect(a1b).toMatchObject({ count: 2, confusedCount: 1, topicPairId: bridgeLinkId('a', 'b') })
+    // 다른 주제와 이어진 노트는 그 주제를 안다 (배치가 그쪽에 가깝게 놓는다)
+    expect(notes.find((n) => n.noteId === 'a1')!.partners).toEqual(['b'])
+  })
+
+  it('두 주제를 펼치면 선이 노트와 노트를 잇는다', () => {
+    const m = buildBridgeModel(g, new Map(), new Set(['a', 'b']))
+    expect(m.links.map((l) => l.id)).toContain(bridgeLinkId(noteNodeId('a1'), noteNodeId('b1')))
+    expect(m.links.map((l) => l.id)).toContain(bridgeLinkId(noteNodeId('b1'), 'c'))
+    expect(m.nodes.filter((n) => n.dimmed).map((n) => n.id)).toEqual(['c'])
+  })
+
+  it('이어진 노트가 없는 주제는 펼치지 않는다', () => {
+    const lonely = graph([topic('a'), topic('b'), topic('z')], g.bridges, EMPTY_UNASSIGNED)
+    const m = buildBridgeModel(lonely, new Map(), new Set(['z']))
+    expect(m.nodes.find((n) => n.id === 'z')).toMatchObject({
+      expanded: false,
+      expandable: false,
+      connected: false,
+    })
+    expect(m.nodes.some((n) => n.kind === 'note')).toBe(false)
+  })
+
+  it('주제 안 연결만 있는 주제도 펼칠 수 있고, 펼치면 원 위로 올라온다', () => {
+    const inner = graph(
+      [topic('a'), topic('b')],
+      [noteBridge('1', 'a', 'a1', 'a', 'a2')],
+      EMPTY_UNASSIGNED,
+    )
+    const closed = buildBridgeModel(inner, new Map())
+    expect(closed.nodes[0]).toMatchObject({ connected: false, expandable: true })
+    const open = buildBridgeModel(inner, new Map(), new Set(['a']))
+    expect(open.nodes[0]).toMatchObject({ connected: true, expanded: true })
+    expect(open.links.map((l) => l.id)).toEqual([bridgeLinkId(noteNodeId('a1'), noteNodeId('a2'))])
+  })
+
+  it('확인 전 연결은 노트 쌍별 수로 펼친 노트 사이에 놓이고, 접으면 주제 쌍으로 합쳐진다', () => {
+    const ref = (noteId: string, t: string) => ({
+      noteId,
+      noteTitle: noteId,
+      topic: { id: t, name: t },
+    })
+    const withPending: BridgeGraph = {
+      ...g,
+      pending: [
+        { a: { id: 'a', name: 'a' }, b: { id: 'c', name: 'c' }, count: 3, crossTopic: true },
+      ],
+      pendingNotes: [
+        { a: ref('a1', 'a'), b: ref('c1', 'c'), count: 2 },
+        { a: ref('a4', 'a'), b: ref('c1', 'c'), count: 1 },
+      ],
+    }
+    const closed = buildBridgeModel(withPending, new Map())
+    expect(closed.links.find((l) => l.id === bridgeLinkId('a', 'c'))!.pendingCount).toBe(3)
+    const open = buildBridgeModel(withPending, new Map(), new Set(['a']))
+    expect(open.links.find((l) => l.id === bridgeLinkId(noteNodeId('a1'), 'c'))!.pendingCount).toBe(
+      2,
+    )
+    expect(open.links.find((l) => l.id === bridgeLinkId(noteNodeId('a4'), 'c'))!.pendingCount).toBe(
+      1,
+    )
+    // 확인 전 연결에만 걸린 노트도 이어진 노트다
+    expect(open.nodes.some((n) => n.noteId === 'a4')).toBe(true)
+  })
+
+  it('노트 쌍별 수가 없는 예전 응답은 펼쳐도 확인 전 선이 주제에 남는다', () => {
+    const old: BridgeGraph = {
+      ...g,
+      pending: [
+        { a: { id: 'a', name: 'a' }, b: { id: 'c', name: 'c' }, count: 2, crossTopic: true },
+      ],
+    }
+    delete (old as { pendingNotes?: unknown }).pendingNotes
+    const open = buildBridgeModel(old, new Map(), new Set(['a']))
+    expect(open.links.find((l) => l.id === bridgeLinkId('a', 'c'))!.pendingCount).toBe(2)
+  })
+
+  it('주제 쌍을 고르면 펼친 뒤에도 그 쌍의 연결 전부를 가리킨다', () => {
+    const open = new Set(['a', 'b'])
+    const pair = { kind: 'link' as const, id: bridgeLinkId('a', 'b') }
+    expect(
+      selectedBridges(g, pair, false, open)
+        .map((x) => x.id)
+        .sort(),
+    ).toEqual(['1', '2', '3'])
+    const one = { kind: 'link' as const, id: bridgeLinkId(noteNodeId('a2'), noteNodeId('b2')) }
+    expect(selectedBridges(g, one, false, open).map((x) => x.id)).toEqual(['3'])
+    expect(
+      linkMatches(one.id, { topicId: 'a', noteId: 'a1' }, { topicId: 'b', noteId: 'b1' }, open),
+    ).toBe(false)
+  })
+
+  it('이해 안 됨만 보기에서도 펼침과 노드는 그대로다', () => {
+    const all = buildBridgeModel(g, new Map(), new Set(['a']))
+    const only = confusedOnlyModel(g, new Map(), new Set(['a']))
+    expect(only.nodes.map((n) => n.id)).toEqual(all.nodes.map((n) => n.id))
+    expect(only.links.map((l) => l.id)).toEqual([bridgeLinkId(noteNodeId('a1'), 'b')])
   })
 })

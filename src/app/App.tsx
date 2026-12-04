@@ -258,7 +258,11 @@ export function App() {
             >
               <Suspense fallback={<p className={styles.notice}>불러오는 중…</p>}>
                 {graphMode === 'v2' ? (
-                  <BridgeView onOpenEvidence={openEvidence} onUnavailable={leaveGraphV2} />
+                  <BridgeView
+                    onOpenEvidence={openEvidence}
+                    onOpenNote={selectNote}
+                    onUnavailable={leaveGraphV2}
+                  />
                 ) : (
                   <GraphView onOpenNote={selectNote} onOpenEvidence={openGraphEvidence} />
                 )}
