@@ -1,9 +1,15 @@
-// 전체 그래프 v2의 WebGL 배경 (다크 모드 별 무리). FieldEngine에 층을 얹어 그린다.
+// 전체 그래프 v2의 WebGL 배경 (다크 모드 별 무리, 라이트 모드 모래알). FieldEngine에 층을 얹어 그린다.
 // BridgeCanvas가 기능 플래그를 보고 따로 불러온다 (three.js가 이 묶음에만 들어간다).
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import styles from './BridgeCanvas.module.css'
 import type { BridgeModel } from './bridges'
-import { FieldEngine, type FieldSceneLink, type FieldSceneNode } from './fieldEngine'
+import {
+  FieldEngine,
+  type FieldKind,
+  type FieldSceneLink,
+  type FieldSceneNode,
+} from './fieldEngine'
+import { SandLayer } from './sandLayer'
 import { StarLayer } from './starLayer'
 import type { StarView } from './starfieldCamera'
 import { MAX_LINKS, MAX_TOPICS } from './starfieldModel'
@@ -21,7 +27,13 @@ export interface BridgeFieldHandle {
   ) => void
 }
 
+export type { FieldKind }
+
 export interface BridgeFieldProps {
+  /** 그릴 층: 다크 모드의 별 무리, 라이트 모드의 모래알. 바뀌면 같은 렌더러에서 겹쳐 바뀐다 */
+  kind: FieldKind
+  /** 움직임 줄이기: 멈춘 그림 한 장만 그린다 */
+  still: boolean
   model: BridgeModel
   /** 배치의 씨앗 (사용자 id) */
   seed: string
@@ -33,14 +45,22 @@ export interface BridgeFieldProps {
 }
 
 /** lazy로 불러오는 WebGL 배경. 실패하면 onFail만 부르고 아무것도 그리지 않는다 */
-export default function BridgeField({ model, seed, onReady, onFail, ref }: BridgeFieldProps) {
+export default function BridgeField({
+  kind,
+  still,
+  model,
+  seed,
+  onReady,
+  onFail,
+  ref,
+}: BridgeFieldProps) {
   const layerRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<FieldEngine | null>(null)
   const [ready, setReady] = useState(false)
-  const latest = useRef({ model, onReady, onFail })
+  const latest = useRef({ model, onReady, onFail, kind, still })
 
   useEffect(() => {
-    latest.current = { model, onReady, onFail }
+    latest.current = { model, onReady, onFail, kind, still }
   })
 
   useEffect(() => {
@@ -56,7 +76,8 @@ export default function BridgeField({ model, seed, onReady, onFail, ref }: Bridg
         canvas,
         latest.current.model,
         seed,
-        (context) => new StarLayer(context),
+        latest.current.kind,
+        { stars: (context) => new StarLayer(context), sand: (context) => new SandLayer(context) },
         { topics: MAX_TOPICS, links: MAX_LINKS },
         () => {
           setReady(true)
@@ -70,6 +91,7 @@ export default function BridgeField({ model, seed, onReady, onFail, ref }: Bridg
       latest.current.onFail('webgl')
       return
     }
+    engine.setStill(latest.current.still)
     engineRef.current = engine
     return () => {
       engineRef.current = null
@@ -79,6 +101,8 @@ export default function BridgeField({ model, seed, onReady, onFail, ref }: Bridg
   }, [seed])
 
   useEffect(() => engineRef.current?.setModel(model), [model])
+  useEffect(() => engineRef.current?.setKind(kind), [kind])
+  useEffect(() => engineRef.current?.setStill(still), [still])
 
   useImperativeHandle(ref, () => ({
     setView: (x, y, k) => engineRef.current?.setView({ x, y, k }),

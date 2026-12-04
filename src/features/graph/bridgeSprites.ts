@@ -17,7 +17,7 @@ export function rgba(c: Rgb, alpha = 1): string {
   return `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${alpha})`
 }
 
-function toLinear(v: number) {
+export function toLinear(v: number) {
   const c = v / 255
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 }
@@ -28,7 +28,7 @@ function fromLinear(v: number) {
 }
 
 /** sRGB → OKLCH (밝기, 채도, 색상 각) */
-function toOklch(c: Rgb): [number, number, number] {
+export function toOklch(c: Rgb): [number, number, number] {
   const r = toLinear(c[0])
   const g = toLinear(c[1])
   const b = toLinear(c[2])
@@ -41,7 +41,7 @@ function toOklch(c: Rgb): [number, number, number] {
   return [L, Math.hypot(A, B), Math.atan2(B, A)]
 }
 
-function fromOklch(L: number, C: number, h: number): Rgb {
+export function fromOklch(L: number, C: number, h: number): Rgb {
   const A = C * Math.cos(h)
   const B = C * Math.sin(h)
   const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3

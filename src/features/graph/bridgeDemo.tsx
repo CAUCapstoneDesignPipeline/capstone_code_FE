@@ -2,7 +2,10 @@
 // `npm run dev` 뒤 /bridge-demo.html 로 연다. 운영 빌드의 입력이 아니다.
 //
 // 주소 매개변수 (캡처·측정용): variant, theme(light|dark), seen(none|recent|all), motion(reduce),
-// select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다), stars(1: 다크 모드의 3D 별 무리 배경)
+// select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다), stars(1: 다크 모드의 3D 별 무리 배경),
+// sand(1: 라이트 모드의 모래알 배경), shadow·highlight·blur·ground(모래알 외형 세기, 숫자),
+// capture(1: 픽셀 확인 도구), tier(high|mid|low: 성능 등급 고정), gpu(1: 프레임별 GPU 시간),
+// float(0: 부동소수 렌더 타깃이 없는 기기 흉내), webgl(fail: WebGL 실패 흉내)
 import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
@@ -13,6 +16,9 @@ import { TOPIC_SLOTS, type TopicColorKey } from '../../lib/topicColors'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
 import { BRIDGE_GRAPH_EXAMPLE } from './bridgeFixture'
 import { overrideReducedMotion } from './bridgeMotion'
+import { fieldDebug } from './fieldEngine'
+import { fieldLuminance, readComposite, showLoupe } from './fieldLoupe'
+import { SAND_DEFAULTS, sandTuning, tuneSand } from './sandLayer'
 import { GRAVITY_DEFAULTS, gravityTuning, setGravitySpring, tuneGravity } from './starfieldGravity'
 import { buildBridgeModel, confusedOnlyModel, type BridgeSelection } from './bridges'
 
@@ -130,6 +136,41 @@ function manyGraph(): BridgeGraph {
   })
 }
 
+/** 주제 n개를 고리처럼 잇는다 (이웃 주제끼리 연결 1~3개). 같은 노트 수라 둔덕 크기가 같다 */
+function ringGraph(n: number): BridgeGraph {
+  const topics: BridgeTopic[] = Array.from({ length: n }, (_, i) => ({
+    id: `demo-ring-${String(i).padStart(2, '0')}`,
+    name: `주제 ${i + 1}`,
+    noteCount: 6,
+    ...ZERO,
+  }))
+  const bridges: Bridge[] = []
+  const start = Date.parse('2026-09-01T00:00:00Z')
+  let index = 0
+  for (let i = 0; i < n && n > 1; i++) {
+    const j = (i + 1) % n
+    if (n === 2 && i === 1) break
+    for (let c = 0; c < 1 + (i % 3); c++) {
+      const answeredAt = new Date(start + index * 19 * 3600 * 1000).toISOString()
+      bridges.push(makeBridge(index, topics[i], topics[j], 'understood', answeredAt))
+      index += 1
+    }
+  }
+  bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt))
+  return withCounts({
+    topics,
+    unassigned: { noteCount: 0, ...ZERO },
+    bridges,
+    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+  })
+}
+
+/** slots=3,9,22: 그 색 칸들의 주제를 나란히 본다 (variant=slots). 밝게 올리면 비슷해지는 색끼리 둔덕을 비교한다 */
+const chosenSlots = (new URLSearchParams(window.location.search).get('slots') ?? '3,9,22')
+  .split(',')
+  .map(Number)
+  .filter((n) => Number.isInteger(n) && n >= 1 && n <= 24)
+
 const VARIANTS = {
   example: { label: '예시 응답', graph: () => BRIDGE_GRAPH_EXAMPLE },
   empty: {
@@ -154,6 +195,12 @@ const VARIANTS = {
       }),
   },
   many: { label: '주제 12개 · 주제 쌍 44개', graph: manyGraph },
+  all24: { label: '주제 24개 (색 칸 전부)', graph: () => ringGraph(24) },
+  slots: {
+    label: `고른 색 칸 (${chosenSlots.join(', ')})`,
+    graph: () => ringGraph(chosenSlots.length),
+    slots: chosenSlots,
+  },
   confused: {
     label: '이해 안 됨만',
     graph: () =>
@@ -162,7 +209,7 @@ const VARIANTS = {
         bridges: BRIDGE_GRAPH_EXAMPLE.bridges.map((b) => ({ ...b, status: 'confused' as const })),
       }),
   },
-} satisfies Record<string, { label: string; graph: () => BridgeGraph }>
+} satisfies Record<string, { label: string; graph: () => BridgeGraph; slots?: number[] }>
 
 type VariantKey = keyof typeof VARIANTS
 
@@ -183,6 +230,34 @@ function pick<T extends string>(name: string, allowed: Record<T, unknown>, fallb
 const initialTheme = params.get('theme')
 if (initialTheme === 'light' || initialTheme === 'dark') setThemePref(initialTheme)
 if (params.get('motion') === 'reduce') overrideReducedMotion(true)
+// tier=high|mid|low: WebGL 배경의 성능 등급을 고정한다 (등급별 프레임 측정)
+const forcedTier = params.get('tier')
+if (forcedTier === 'high' || forcedTier === 'mid' || forcedTier === 'low')
+  fieldDebug.tier = forcedTier
+// webgl=fail: WebGL을 만들지 못하는 기기처럼 군다 (2D 배경으로 돌아간다)
+if (params.get('webgl') === 'fail') fieldDebug.failWebgl = true
+// float=0: 부동소수 렌더 타깃이 없는 기기처럼 군다 (모래알 쓸기 자국 없이)
+if (params.get('float') === '0') fieldDebug.noFloat = true
+// gpu=1: WebGL 배경이 프레임마다 GPU에서 쓴 시간을 모은다 (window.fieldGpu)
+if (params.get('gpu') === '1') {
+  fieldDebug.gpu = []
+  Object.assign(window, { fieldGpu: fieldDebug })
+}
+// capture=1: 배경 픽셀을 읽는 확인 도구를 켠다 (window.fieldLoupe, window.fieldRead)
+if (params.get('capture') === '1') {
+  fieldDebug.preserve = true
+  const stage = () => document.querySelector<HTMLElement>('[data-demo-stage] > div')!
+  Object.assign(window, {
+    fieldLoupe: (x: number, y: number, w: number, h: number, scale: number) =>
+      showLoupe(stage(), x, y, w, h, scale),
+    fieldRead: (x: number, y: number, w: number, h: number) => readComposite(stage(), x, y, w, h),
+    fieldLuminance: () => fieldLuminance(stage()),
+  })
+}
+for (const key of ['shadow', 'highlight', 'blur', 'ground'] as const) {
+  const value = Number(params.get(key))
+  if (params.has(key) && Number.isFinite(value)) tuneSand({ [key]: value })
+}
 
 const bar: CSSProperties = {
   display: 'flex',
@@ -278,6 +353,69 @@ function GravityPanel() {
   )
 }
 
+/** 모래알의 그림자·하이라이트 세기를 화면을 보며 고르는 조절판. 값은 다음 프레임에 반영된다 */
+// oxlint-disable-next-line react/only-export-components -- 진입 파일이라 내보내는 것이 없다
+function SandPanel() {
+  const [values, setValues] = useState({ ...sandTuning })
+  const rows: {
+    key: keyof typeof sandTuning
+    label: string
+    min: number
+    max: number
+    step: number
+  }[] = [
+    { key: 'shadow', label: '그림자', min: 0, max: 0.3, step: 0.01 },
+    { key: 'ground', label: '접지 그림자', min: 0, max: 0.3, step: 0.01 },
+    { key: 'highlight', label: '하이라이트', min: 0, max: 1, step: 0.05 },
+    { key: 'blur', label: '초점 흐림', min: 0, max: 0.12, step: 0.005 },
+  ]
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 12,
+        bottom: 12,
+        zIndex: 2,
+        display: 'grid',
+        gridTemplateColumns: 'auto 160px 56px',
+        alignItems: 'center',
+        gap: '6px 10px',
+        padding: '10px 12px',
+        borderRadius: 10,
+        background: 'color-mix(in srgb, var(--color-surface-raised) 88%, transparent)',
+        border: '1px solid var(--color-border-subtle)',
+        font: 'var(--text-ui-caption)',
+        color: 'var(--color-ink)',
+      }}
+    >
+      <strong style={{ gridColumn: '1 / -1' }}>모래알 외형</strong>
+      {rows.map((row) => (
+        <label key={row.key} style={{ display: 'contents' }}>
+          <span>{row.label}</span>
+          <input
+            type="range"
+            min={row.min}
+            max={row.max}
+            step={row.step}
+            value={values[row.key]}
+            onChange={(e) => setValues(tuneSand({ [row.key]: Number(e.target.value) }))}
+          />
+          <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+            {values[row.key]}
+          </span>
+        </label>
+      ))}
+      <button
+        type="button"
+        style={{ gridColumn: '3' }}
+        onClick={() => setValues(tuneSand(SAND_DEFAULTS))}
+      >
+        기본값
+      </button>
+    </div>
+  )
+}
+
 // oxlint-disable-next-line react/only-export-components -- 진입 파일이라 내보내는 것이 없다
 function Demo() {
   const { theme } = useTheme()
@@ -286,6 +424,7 @@ function Demo() {
   const [confusedOnly, setConfusedOnly] = useState(params.get('confused') === '1')
   const [reduced, setReduced] = useState(params.get('motion') === 'reduce')
   const [stars, setStars] = useState(params.get('stars') === '1')
+  const [sand, setSand] = useState(params.get('sand') === '1')
   const [selection, setSelection] = useState<BridgeSelection>(null)
   const [run, setRun] = useState(0)
   const [stats, setStats] = useState('')
@@ -295,12 +434,16 @@ function Demo() {
 
   const graph = useMemo(() => VARIANTS[variant].graph(), [variant])
   const model = useMemo(() => {
+    const chosen = VARIANTS[variant] as { slots?: readonly number[] }
+    const slots = chosen.slots
     const keys = new Map<string, TopicColorKey>(
-      graph.topics.slice(0, TOPIC_SLOTS).map((t, i) => [t.id, `topic-${i + 1}`]),
+      graph.topics
+        .slice(0, TOPIC_SLOTS)
+        .map((t, i) => [t.id, `topic-${slots?.[i] ?? i + 1}` as TopicColorKey]),
     )
     const full = buildBridgeModel(graph, keys)
     return confusedOnly ? confusedOnlyModel(full, graph) : full
-  }, [graph, confusedOnly])
+  }, [graph, confusedOnly, variant])
 
   // 주소로 처음 선택을 정한다 (캡처용)
   const preselect = useRef(params.get('select'))
@@ -393,6 +536,10 @@ function Demo() {
             <input type="checkbox" checked={stars} onChange={(e) => setStars(e.target.checked)} />{' '}
             별 무리
           </label>
+          <label>
+            <input type="checkbox" checked={sand} onChange={(e) => setSand(e.target.checked)} />{' '}
+            모래알
+          </label>
           <button type="button" onClick={() => handle.current?.zoomBy(1.3)}>
             +
           </button>
@@ -407,7 +554,7 @@ function Demo() {
           </span>
         </div>
       )}
-      <div ref={stage} style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+      <div ref={stage} data-demo-stage style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <BridgeCanvas
           key={`${variant}:${seen}:${run}`}
           ref={handle}
@@ -416,9 +563,11 @@ function Demo() {
           onSelect={setSelection}
           seenAt={SEEN[seen].value}
           starfield={stars}
+          sand={sand}
           seed="demo-user"
         />
-        {stars && theme === 'dark' && <GravityPanel />}
+        {stars && theme === 'dark' && !bare && <GravityPanel />}
+        {sand && theme === 'light' && !bare && <SandPanel />}
       </div>
     </div>
   )
