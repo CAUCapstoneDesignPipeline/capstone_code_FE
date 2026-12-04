@@ -136,6 +136,41 @@ function manyGraph(): BridgeGraph {
   })
 }
 
+/** 주제 n개를 고리처럼 잇는다 (이웃 주제끼리 연결 1~3개). 같은 노트 수라 둔덕 크기가 같다 */
+function ringGraph(n: number): BridgeGraph {
+  const topics: BridgeTopic[] = Array.from({ length: n }, (_, i) => ({
+    id: `demo-ring-${String(i).padStart(2, '0')}`,
+    name: `주제 ${i + 1}`,
+    noteCount: 6,
+    ...ZERO,
+  }))
+  const bridges: Bridge[] = []
+  const start = Date.parse('2026-09-01T00:00:00Z')
+  let index = 0
+  for (let i = 0; i < n && n > 1; i++) {
+    const j = (i + 1) % n
+    if (n === 2 && i === 1) break
+    for (let c = 0; c < 1 + (i % 3); c++) {
+      const answeredAt = new Date(start + index * 19 * 3600 * 1000).toISOString()
+      bridges.push(makeBridge(index, topics[i], topics[j], 'understood', answeredAt))
+      index += 1
+    }
+  }
+  bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt))
+  return withCounts({
+    topics,
+    unassigned: { noteCount: 0, ...ZERO },
+    bridges,
+    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+  })
+}
+
+/** slots=3,9,22: 그 색 칸들의 주제를 나란히 본다 (variant=slots). 밝게 올리면 비슷해지는 색끼리 둔덕을 비교한다 */
+const chosenSlots = (new URLSearchParams(window.location.search).get('slots') ?? '3,9,22')
+  .split(',')
+  .map(Number)
+  .filter((n) => Number.isInteger(n) && n >= 1 && n <= 24)
+
 const VARIANTS = {
   example: { label: '예시 응답', graph: () => BRIDGE_GRAPH_EXAMPLE },
   empty: {
@@ -160,6 +195,12 @@ const VARIANTS = {
       }),
   },
   many: { label: '주제 12개 · 주제 쌍 44개', graph: manyGraph },
+  all24: { label: '주제 24개 (색 칸 전부)', graph: () => ringGraph(24) },
+  slots: {
+    label: `고른 색 칸 (${chosenSlots.join(', ')})`,
+    graph: () => ringGraph(chosenSlots.length),
+    slots: chosenSlots,
+  },
   confused: {
     label: '이해 안 됨만',
     graph: () =>
@@ -168,7 +209,7 @@ const VARIANTS = {
         bridges: BRIDGE_GRAPH_EXAMPLE.bridges.map((b) => ({ ...b, status: 'confused' as const })),
       }),
   },
-} satisfies Record<string, { label: string; graph: () => BridgeGraph }>
+} satisfies Record<string, { label: string; graph: () => BridgeGraph; slots?: number[] }>
 
 type VariantKey = keyof typeof VARIANTS
 
@@ -393,12 +434,16 @@ function Demo() {
 
   const graph = useMemo(() => VARIANTS[variant].graph(), [variant])
   const model = useMemo(() => {
+    const chosen = VARIANTS[variant] as { slots?: readonly number[] }
+    const slots = chosen.slots
     const keys = new Map<string, TopicColorKey>(
-      graph.topics.slice(0, TOPIC_SLOTS).map((t, i) => [t.id, `topic-${i + 1}`]),
+      graph.topics
+        .slice(0, TOPIC_SLOTS)
+        .map((t, i) => [t.id, `topic-${slots?.[i] ?? i + 1}` as TopicColorKey]),
     )
     const full = buildBridgeModel(graph, keys)
     return confusedOnly ? confusedOnlyModel(full, graph) : full
-  }, [graph, confusedOnly])
+  }, [graph, confusedOnly, variant])
 
   // 주소로 처음 선택을 정한다 (캡처용)
   const preselect = useRef(params.get('select'))

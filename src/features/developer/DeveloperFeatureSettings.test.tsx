@@ -98,6 +98,8 @@ describe('기능 설정 카드', () => {
       '모든 사용자에게 전체 그래프 v2가 보입니다. 켤까요?',
     )
     expect(featureConfirmText('graph_v2', false)).toContain('끌까요?')
+    expect(featureConfirmText('graph_v2_sand', true)).toContain('모래알')
+    expect(featureConfirmText('graph_v2_sand', false)).toContain('2D 배경으로 돌아갑니다')
     expect(featureConfirmText('graph_v2_starfield', true)).toContain('3D 별 무리')
     expect(featureConfirmText('graph_v2_starfield', false)).toContain('2D 배경으로 돌아갑니다')
   })

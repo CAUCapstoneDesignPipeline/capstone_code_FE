@@ -86,7 +86,7 @@ export interface BridgeCanvasProps {
    */
   starfield?: boolean
   /**
-   * 라이트 모드의 배경을 모래알로 그린다. 기능 플래그가 생기기 전까지 개발용 데모에서만 켠다.
+   * 라이트 모드의 배경을 모래알로 그린다 (기능 플래그 graph_v2_sand).
    * 움직임 줄이기에서는 멈춘 그림 한 장을 그리고, WebGL2가 없거나 실패한 경우에는 2D 모래 배경을 그린다. 기본 false
    */
   sand?: boolean

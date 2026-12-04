@@ -48,6 +48,7 @@ export function featureSwitchReducer(
 /** 대시보드가 다루는 기능 플래그와 화면 이름. 이 순서로 보인다 */
 export const DEVELOPER_FEATURE_LABELS: Record<FeatureKey, string> = {
   graph_v2: '전체 그래프 v2',
+  graph_v2_sand: '전체 그래프 v2 모래알 배경',
   graph_v2_starfield: '전체 그래프 v2 별 무리 배경',
 }
 
@@ -62,6 +63,11 @@ export function objectParticle(word: string): '을' | '를' {
 
 /** 켜고 끌 때의 확인 문구 */
 export function featureConfirmText(key: FeatureKey, enabled: boolean): string {
+  if (key === 'graph_v2_sand') {
+    return enabled
+      ? '모든 사용자의 라이트 모드 전체 그래프 v2 배경이 모래알로 바뀝니다. 켤까요?'
+      : '모든 사용자의 라이트 모드 전체 그래프 v2 배경이 2D 배경으로 돌아갑니다. 끌까요?'
+  }
   if (key === 'graph_v2_starfield') {
     return enabled
       ? '모든 사용자의 다크 모드 전체 그래프 v2 배경이 3D 별 무리로 바뀝니다. 켤까요?'
