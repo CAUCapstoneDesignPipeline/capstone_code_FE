@@ -3,6 +3,8 @@
 // 배경이라 입력을 받지 않는다. 확대·이동과 주제 원의 자리, 호버·선택의 밝기는 그래프 엔진이 프레임마다 넘긴다.
 // WebGL2를 만들지 못하거나, 컨텍스트를 잃거나, 가장 낮은 성능 등급에서도 느리면 onFail로 알리고 2D 배경에 자리를 넘긴다.
 import {
+  BufferAttribute,
+  BufferGeometry,
   Color,
   PerspectiveCamera,
   SRGBColorSpace,
@@ -77,7 +79,12 @@ export interface FieldFrame {
   pointer: { x: number; y: number } | null
   /** 포인터 기울임 (-1 … 1). 기울임이 꺼진 등급이면 0 */
   tilt: { x: number; y: number }
+  /** 마우스 단추를 누르고 있다 (화면을 끌어 옮기는 중) */
+  pressed: boolean
 }
+
+/** 엔진 위에 얹는 그림의 갈래: 다크 모드의 별 무리, 라이트 모드의 모래알 */
+export type FieldKind = 'stars' | 'sand'
 
 /** 엔진 위에 얹는 그림 한 벌 (별 무리, 모래알) */
 export interface FieldLayer {
@@ -89,6 +96,11 @@ export interface FieldLayer {
   build(build: FieldBuild): void
   /** 그리기 직전에 부른다. 셰이더 값을 채우고, 층이 따로 계산할 것을 한다 */
   frame(frame: FieldFrame): void
+  /**
+   * 테마를 바꿀 때 이 층이 앞 층 위로 겹쳐 나타나는 정도 (0 … 1). 층은 자기 바탕까지 이 만큼만 덮는다.
+   * 1이면 바탕을 다 덮는다
+   */
+  setFade(fade: number): void
   /** 층이 움직이는 중이라 초당 60프레임으로 그려야 하는지 */
   busy(frame: { entered: boolean; pointer: boolean }): boolean
   dispose(): void
@@ -127,7 +139,11 @@ export const fieldDebug: {
   gpu: number[] | null
   /** 확인 도구가 장면을 들여다볼 엔진 */
   engine: unknown
-} = { preserve: false, tier: null, gpu: null, engine: null }
+  /** 부동소수 렌더 타깃이 없는 기기처럼 군다 (쓸기 자국 없이 그린다) */
+  noFloat: boolean
+  /** WebGL을 만들지 못하는 기기처럼 군다 (2D 배경으로 돌아간다) */
+  failWebgl: boolean
+} = { preserve: false, tier: null, gpu: null, engine: null, noFloat: false, failWebgl: false }
 
 const MAX_DPR: Record<StarTier, number> = { high: 2, mid: 2, low: 1.5 }
 const LOWER: Record<StarTier, StarTier | null> = { high: 'mid', mid: 'low', low: null }
@@ -143,6 +159,20 @@ const IDLE_FRAME_MS = 1000 / 30
 const ACTIVE_LINGER_MS = 700
 /** 들어올 때의 연출 길이 (s). 그래프의 선이 답한 순서대로 그려지는 시간과 같다 */
 export const ENTER_SECONDS = 1.6
+/** 테마를 바꿀 때 두 층이 겹쳐 바뀌는 시간 (ms) */
+export const FADE_MS = 600
+/** 움직임 줄이기에서 멈춰 그리는 시각 (s). 들어올 때의 연출이 끝난 뒤의 한 장면이다 */
+const STILL_CLOCK = 30
+
+/** 화면 전체를 덮는 삼각형 하나 (정점 셰이더가 position.xy를 그대로 클립 좌표로 쓴다) */
+export function fullScreen() {
+  const geometry = new BufferGeometry()
+  geometry.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
+  )
+  return geometry
+}
 
 export function fieldInput(model: BridgeModel): StarfieldInput {
   return {
@@ -166,7 +196,16 @@ export class FieldEngine {
   private readonly renderer: WebGLRenderer
   private readonly scene = new Scene()
   private readonly camera = new PerspectiveCamera()
-  private readonly layer: FieldLayer
+  private readonly factories: Record<FieldKind, FieldLayerFactory>
+  private readonly context: FieldLayerContext
+  /** 만든 층. 테마를 오갈 때 다시 만들지 않고 쓴다. stale이면 다음에 보일 때 목록을 다시 만든다 */
+  private readonly layers = new Map<FieldKind, { layer: FieldLayer; stale: boolean }>()
+  private kind: FieldKind
+  /** 테마 전환 중이면 앞 층과 시작 시각 */
+  private fading: { from: FieldKind; start: number } | null = null
+  /** 움직임 줄이기: 멈춘 그림 한 장을 그리고, 바뀔 때만 다시 그린다 */
+  private still = false
+  private dirty = true
   private readonly observer: ResizeObserver
   private readonly cleanups: (() => void)[] = []
   private readonly topics: Float32Array
@@ -190,6 +229,7 @@ export class FieldEngine {
   private readonly pointerOn: boolean
   /** 캔버스 안의 포인터 자리 (CSS px). 캔버스 밖이거나 떠났으면 null */
   private pointer: { x: number; y: number } | null = null
+  private pressed = false
 
   private raf = 0
   private clock = 0
@@ -212,7 +252,8 @@ export class FieldEngine {
     canvas: HTMLCanvasElement,
     model: BridgeModel,
     seed: string,
-    layer: FieldLayerFactory,
+    kind: FieldKind,
+    factories: Record<FieldKind, FieldLayerFactory>,
     slots: { topics: number; links: number },
     onReady: () => void,
     onFail: (reason: string) => void,
@@ -221,6 +262,8 @@ export class FieldEngine {
     this.seed = seed
     this.onReady = onReady
     this.onFail = onFail
+    this.kind = kind
+    this.factories = factories
     this.model = model
     this.input = fieldInput(model)
     this.tier = fieldDebug.tier ?? initialStarTier()
@@ -230,6 +273,7 @@ export class FieldEngine {
     this.links = new Float32Array(slots.links * 4)
 
     // WebGL2가 없으면 three.js가 여기서 던진다. 부른 쪽이 잡아 2D로 돌아간다
+    if (fieldDebug.failWebgl) throw new Error('webgl (개발용 데모가 실패를 흉내 냄)')
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: false,
@@ -241,20 +285,15 @@ export class FieldEngine {
     })
     const gl = this.renderer.getContext()
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null
-    this.layer = layer({
+    this.context = {
       canvas,
       renderer: this.renderer,
       topics: this.topics,
       links: this.links,
       maxPoint: range ? range[1] : 64,
-    })
-    // 바탕은 CSS 토큰(sRGB) 그대로. 셰이더의 색도 sRGB 값을 그대로 내보낸다
-    const clear = this.layer.clear
-    this.renderer.setClearColor(
-      new Color().setRGB(clear[0] / 255, clear[1] / 255, clear[2] / 255, SRGBColorSpace),
-      1,
-    )
-    this.scene.add(this.layer.object)
+    }
+    this.scene.add(this.ensure(kind).object)
+    this.setClear(this.layer.clear)
     this.camera.matrixAutoUpdate = true
 
     this.listen(canvas, 'webglcontextlost', (event) => {
@@ -266,6 +305,8 @@ export class FieldEngine {
     })
     if (this.tiltOn || this.pointerOn) {
       this.listen(window, 'pointermove', (event) => this.onPointer(event as PointerEvent))
+      this.listen(window, 'pointerdown', (event) => this.onPointer(event as PointerEvent))
+      this.listen(window, 'pointerup', (event) => this.onPointer(event as PointerEvent))
       this.listen(document.documentElement, 'pointerleave', () => {
         this.tiltTarget.x = 0
         this.tiltTarget.y = 0
@@ -281,6 +322,28 @@ export class FieldEngine {
     this.watchDpr()
     this.schedule()
     if (fieldDebug.preserve || fieldDebug.gpu) fieldDebug.engine = this
+  }
+
+  /** 지금 보이는 층 */
+  private get layer(): FieldLayer {
+    return this.ensure(this.kind)
+  }
+
+  private ensure(kind: FieldKind): FieldLayer {
+    let entry = this.layers.get(kind)
+    if (!entry) {
+      entry = { layer: this.factories[kind](this.context), stale: true }
+      this.layers.set(kind, entry)
+    }
+    return entry.layer
+  }
+
+  /** 바탕은 CSS 토큰(sRGB) 그대로. 셰이더의 색도 sRGB 값을 그대로 내보낸다 */
+  private setClear(clear: Rgb) {
+    this.renderer.setClearColor(
+      new Color().setRGB(clear[0] / 255, clear[1] / 255, clear[2] / 255, SRGBColorSpace),
+      1,
+    )
   }
 
   private watchDpr() {
@@ -307,7 +370,7 @@ export class FieldEngine {
     if (this.raf) cancelAnimationFrame(this.raf)
     this.observer.disconnect()
     for (const off of this.cleanups) off()
-    this.layer.dispose()
+    for (const { layer } of this.layers.values()) layer.dispose()
     this.renderer.dispose()
     // 테마를 오가며 컨텍스트가 쌓이지 않게 바로 돌려준다 (contextlost 리스너는 이미 뗐다)
     this.renderer.forceContextLoss()
@@ -328,6 +391,46 @@ export class FieldEngine {
     this.input = fieldInput(model)
     this.rebuild()
     this.wake()
+  }
+
+  /**
+   * 그릴 층을 바꾼다 (테마 전환). 렌더러와 컨텍스트는 그대로 두고 새 층을 앞 층 위로 FADE_MS 동안 겹쳐 올린다.
+   * 움직임 줄이기에서는 겹치지 않고 바로 바꾼다
+   */
+  setKind(kind: FieldKind) {
+    if (kind === this.kind || this.destroyed) return
+    const from = this.kind
+    const incoming = this.ensure(kind)
+    // 전환 중에 다시 바꾸면 겹치던 앞 층을 내린다
+    if (this.fading && this.fading.from !== kind) {
+      this.scene.remove(this.ensure(this.fading.from).object)
+    }
+    this.kind = kind
+    if (this.width > 0 && this.layers.get(kind)?.stale) this.buildLayer(kind)
+    const outgoing = this.ensure(from)
+    outgoing.object.renderOrder = 0
+    incoming.object.renderOrder = 1
+    if (!incoming.object.parent) this.scene.add(incoming.object)
+    if (this.still) {
+      this.scene.remove(outgoing.object)
+      incoming.setFade(1)
+      this.setClear(incoming.clear)
+      this.fading = null
+    } else {
+      incoming.setFade(0)
+      this.setClear(outgoing.clear)
+      this.fading = { from, start: performance.now() }
+    }
+    this.wake()
+  }
+
+  /** 움직임 줄이기를 켜고 끈다 */
+  setStill(still: boolean) {
+    if (still === this.still) return
+    this.still = still
+    this.dirty = true
+    if (still && this.fading) this.finishFade()
+    this.schedule()
   }
 
   setView(view: StarView) {
@@ -370,6 +473,7 @@ export class FieldEngine {
       out[slot * 4 + 3] = packLinkState(l.drawn, l.presence)
     }
     if (this.enterAt === null) this.enterAt = this.clock
+    this.dirty = true
     // 그래프가 그린 프레임과 같은 프레임에 그려 층이 주제 원에서 늦게 따라오지 않게 한다
     const now = performance.now()
     if (now - this.lastRender > 6) this.step(now)
@@ -399,19 +503,40 @@ export class FieldEngine {
     const slots = fieldSlots(this.input)
     this.topicSlots = slots.topicSlots
     this.linkSlots = slots.linkSlots
-    this.layer.build({
+    // 보이는 층만 다시 만들고, 숨은 층은 다음에 보일 때 만든다 (그 테마의 색 토큰을 읽을 수 있을 때)
+    for (const entry of this.layers.values()) entry.stale = true
+    this.buildLayer(this.kind)
+    if (this.fading) this.buildLayer(this.fading.from)
+    this.built = true
+  }
+
+  private buildLayer(kind: FieldKind) {
+    const entry = this.layers.get(kind)
+    if (!entry) return
+    entry.layer.build({
       input: this.input,
       seed: this.seed,
       tier: this.tier,
       viewport: { width: this.width, height: this.height },
     })
-    this.built = true
+    entry.stale = false
+  }
+
+  private finishFade() {
+    if (!this.fading) return
+    const from = this.ensure(this.fading.from)
+    this.scene.remove(from.object)
+    from.setFade(1)
+    this.layer.setFade(1)
+    this.setClear(this.layer.clear)
+    this.fading = null
   }
 
   // ── 프레임 루프 ──────────────────────────────────────────────────
 
   private wake() {
     this.activeUntil = performance.now() + ACTIVE_LINGER_MS
+    this.dirty = true
     this.schedule()
   }
 
@@ -427,12 +552,23 @@ export class FieldEngine {
       this.last = 0
       return
     }
+    if (this.still) {
+      // 멈춘 그림: 바뀐 것이 있을 때만 한 번 그리고 루프를 쉰다
+      if (this.dirty) this.step(now)
+      return
+    }
     const tilting =
       Math.abs(this.tiltTarget.x - this.tilt.x) > 0.002 ||
       Math.abs(this.tiltTarget.y - this.tilt.y) > 0.002
     const entering = this.enterAt === null || this.clock - this.enterAt < ENTER_SECONDS
     const busy = this.layer.busy({ entered: !entering, pointer: this.pointer !== null })
-    const active = now < this.activeUntil || tilting || entering || busy || !this.measured
+    const active =
+      now < this.activeUntil ||
+      tilting ||
+      entering ||
+      busy ||
+      !this.measured ||
+      this.fading !== null
     if (active || now - this.lastRender >= IDLE_FRAME_MS - 3) this.step(now)
     this.schedule()
   }
@@ -440,8 +576,10 @@ export class FieldEngine {
   private step(now: number) {
     if (this.width === 0 || this.height === 0 || !this.built) return
     // 그래프 프레임(performance.now)과 이 루프(rAF 시각)에서 모두 부르므로 시각이 거꾸로 올 수 있다
-    const dt = this.last ? Math.max(0, Math.min(100, now - this.last)) : 16
-    if (this.last && !this.measured) this.sample(now - this.last)
+    const still = this.still
+    this.dirty = false
+    const dt = still ? 0 : this.last ? Math.max(0, Math.min(100, now - this.last)) : 16
+    if (this.last && !this.measured && !still) this.sample(now - this.last)
     if (this.destroyed) return
     this.last = Math.max(this.last, now)
     this.clock += dt / 1000
@@ -449,27 +587,37 @@ export class FieldEngine {
     const ease = 1 - Math.exp(-dt / 220)
     this.tilt.x += (this.tiltTarget.x - this.tilt.x) * ease
     this.tilt.y += (this.tiltTarget.y - this.tilt.y) * ease
+    const tilt = still ? { x: 0, y: 0 } : this.tilt
 
-    const camera = starCamera(this.view, { width: this.width, height: this.height }, this.tilt)
+    const camera = starCamera(this.view, { width: this.width, height: this.height }, tilt)
     const f = cameraFrustum(camera)
     this.camera.position.set(f.position[0], f.position[1], f.position[2])
     this.camera.projectionMatrix.makePerspective(f.left, f.right, f.top, f.bottom, f.near, f.far)
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert()
 
-    this.layer.frame({
+    const frame: FieldFrame = {
       camera,
       dt: dt / 1000,
-      clock: this.clock,
-      enter: this.enterAt === null ? 0 : this.clock - this.enterAt,
-      entered: this.enterAt !== null && this.clock - this.enterAt >= ENTER_SECONDS,
+      clock: still ? STILL_CLOCK : this.clock,
+      enter: still ? STILL_CLOCK : this.enterAt === null ? 0 : this.clock - this.enterAt,
+      entered: still || (this.enterAt !== null && this.clock - this.enterAt >= ENTER_SECONDS),
       quiet: this.quiet,
       tier: this.tier,
       dpr: this.dpr,
       width: this.width,
       height: this.height,
-      pointer: this.pointer,
-      tilt: this.tilt,
-    })
+      pointer: still ? null : this.pointer,
+      tilt,
+      pressed: this.pressed,
+    }
+    if (this.fading) {
+      // 테마 전환: 앞 층을 그대로 그리고, 새 층을 그 위로 겹쳐 올린다
+      const t = Math.min(1, (now - this.fading.start) / FADE_MS)
+      this.ensure(this.fading.from).frame(frame)
+      this.layer.setFade(t * t * (3 - 2 * t))
+      if (t >= 1) this.finishFade()
+    }
+    this.layer.frame(frame)
     if (fieldDebug.gpu) this.timeGpu()
     else this.renderer.render(this.scene, this.camera)
     this.lastRender = now
@@ -540,6 +688,7 @@ export class FieldEngine {
 
   private onPointer(event: PointerEvent) {
     if (event.pointerType === 'touch') return
+    this.pressed = event.buttons !== 0
     const rect = this.canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
     const x = event.clientX - rect.left

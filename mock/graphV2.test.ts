@@ -132,6 +132,7 @@ describe('--graph-v2-demo가 없으면', () => {
     expect((await call('GET', '/features')).data).toEqual({
       graphV2Enabled: false,
       graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: false,
     })
     const r = await call('GET', '/graph/bridges')
     expect(r.status).toBe(404)
@@ -146,6 +147,7 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect((await call('GET', '/features')).data).toEqual({
       graphV2Enabled: false,
       graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: false,
     })
     const r = await call('GET', '/graph/bridges')
     expect(r.status).toBe(404)
@@ -155,6 +157,7 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect(list.cache).toBe('no-store')
     expect(list.data.features).toEqual([
       { key: 'graph_v2', enabled: false, updatedBy: null, updatedAt: expect.any(String) },
+      { key: 'graph_v2_sand', enabled: false, updatedBy: null, updatedAt: expect.any(String) },
       {
         key: 'graph_v2_starfield',
         enabled: false,
@@ -176,6 +179,7 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect((await call('GET', '/features')).data).toEqual({
       graphV2Enabled: true,
       graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: false,
     })
     const r = await call('GET', '/graph/bridges')
     expect(r.status).toBe(200)
@@ -194,6 +198,19 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect((await call('GET', '/features')).data).toEqual({
       graphV2Enabled: false,
       graphV2StarfieldEnabled: true,
+      graphV2SandEnabled: false,
+    })
+    expect((await call('GET', '/graph/bridges')).status).toBe(404)
+  })
+
+  it('모래알 배경은 v2·별 무리와 따로 켜고 끈다', async () => {
+    await start('default')
+    const on = await call('PUT', '/developer/features/graph_v2_sand', { enabled: true })
+    expect(on.status).toBe(200)
+    expect((await call('GET', '/features')).data).toEqual({
+      graphV2Enabled: false,
+      graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: true,
     })
     expect((await call('GET', '/graph/bridges')).status).toBe(404)
   })
@@ -211,6 +228,7 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect((await call('GET', '/features')).data).toEqual({
       graphV2Enabled: false,
       graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: false,
     })
   })
 
@@ -220,6 +238,7 @@ describe('기능 플래그 (--graph-v2-demo)', () => {
     expect((await call('GET', '/features')).data).toEqual({
       graphV2Enabled: true,
       graphV2StarfieldEnabled: false,
+      graphV2SandEnabled: false,
     })
     expect((await call('GET', '/graph/bridges')).status).toBe(404)
   })
