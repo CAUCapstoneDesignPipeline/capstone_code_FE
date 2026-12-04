@@ -20,6 +20,7 @@ import {
   getNoteAnalysis,
   requestNoteAnalysis,
   getRecommendationJob,
+  listRecommendations,
   getTopicGraph,
   isApiError,
   listDeveloperFeatures,
@@ -89,6 +90,8 @@ export const keys = {
   graphSearch: (q: string) => ['graphSearch', q] as const,
   /** 노트의 가장 최근 추천 작업 (이 화면에서 요청한 것). 없으면 null */
   recommendationJob: (noteId: string) => ['recommendationJob', noteId] as const,
+  /** 답할 수 있는 추천 전체 (GET /recommendations). 사이드바 개수·"발견"·노트 패널이 함께 쓴다 */
+  openRecommendations: ['openRecommendations'] as const,
   /** 노트별로 추천 패널에 쌓인 카드 (보이는 카드 + 대기 카드)와 보고 있는 카드 */
   recommendationDeck: (noteId: string) => ['recommendationDeck', noteId] as const,
   /** 이 화면에서 추천 카드에 남긴 답 (추천 id → 답) */
@@ -126,6 +129,18 @@ export function useNotesIn(topicId: string | null) {
   return useQuery({
     queryKey: keys.notesIn(topicId),
     queryFn: ({ signal }) => listNotes({ topicId }, signal),
+  })
+}
+
+/**
+ * 모든 노트 (주제 구분 없이). 접힌 주제 줄의 답 대기 합계를 셀 때 노트의 주제를 찾는 데 쓴다.
+ * 노트 목록('notes')을 다시 받을 때 함께 다시 받는다. enabled는 답 대기 추천이 있을 때다.
+ */
+export function useAllNotes(enabled: boolean) {
+  return useQuery({
+    queryKey: [...keys.noteLists, 'all'] as const,
+    queryFn: ({ signal }) => listNotes({}, signal),
+    enabled,
   })
 }
 
@@ -283,8 +298,31 @@ export function onRecommendationJobPolled(
   before: RecommendationJob | null | undefined,
   after: RecommendationJob | null,
 ) {
-  if (before?.status === 'pending' && after?.status === 'completed')
+  if (before?.status === 'pending' && after?.status === 'completed') {
     void refreshGalaxy(qc, 'recommendationCompleted')
+    // 끝난 분석이 낸 추천이 사이드바 개수·"발견"·패널에 들어간다. 그래프의 확인 전 연결도 바뀐다
+    void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+    void qc.invalidateQueries({ queryKey: keys.bridges })
+  }
+}
+
+/** 답할 수 있는 추천을 다시 받는 간격. 다른 기기에서 쓴 노트의 분석이 끝나도 사이드바 개수가 따라온다 */
+const OPEN_RECOMMENDATIONS_REFRESH_MS = 60_000
+
+/**
+ * 답할 수 있는 추천 전체 (GET /recommendations, docs api/rules.md "추천 노출과 답").
+ * 사이드바 노트 줄의 답 대기 수와 "발견" 목록, 열린 노트의 추천 패널이 같은 응답을 쓴다.
+ * 답은 바로 반영되도록 화면이 답 기록(useRecommendationAnswers)으로 한 번 더 거른다. enabled는 추천 기능이 켜졌을 때다.
+ */
+export function useOpenRecommendations(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.openRecommendations,
+    queryFn: ({ signal }) => listRecommendations(signal),
+    enabled,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: enabled ? OPEN_RECOMMENDATIONS_REFRESH_MS : false,
+  })
 }
 
 /** Galaxy 단계 데이터를 받아 둔다 (검색으로 가는 중). 캐시에 있으면 그대로 쓴다. 실패는 ApiError로 던진다 */
@@ -412,34 +450,31 @@ export function useRecommendations(noteId: string | null) {
   })
 }
 
-/** 노트별로 추천 패널에 쌓인 카드 (11/04 회의). 카드는 메모리에만 있고, 새로 고치면 최근 작업의 추천으로 다시 채운다 */
+/**
+ * 노트별로 추천 패널에 쌓인 카드 (11/04 회의). 카드는 메모리에만 있고, 새로 고치면 답할 수 있는 추천 목록으로 다시 채운다.
+ * 카드의 출처는 그 노트가 근거인 답할 수 있는 추천이다 (useOpenRecommendations, docs api/rules.md "추천 노출과 답").
+ */
 export interface RecommendationDeck {
-  /** 쌓인 카드 전체. 기본은 BE 순서, 단 보고 있는 카드와 그 앞은 고정 (mergeRecommendations) */
+  /** 쌓인 카드 전체. 기본은 목록 순서, 단 보고 있는 카드와 그 앞은 고정 (mergeRecommendations) */
   cards: Recommendation[]
   /** 보고 있는 카드. 아직 넘기지 않았으면 null (첫 카드) */
   currentId: string | null
-  /** cards에 마지막으로 합친 추천 작업. 같은 작업은 두 번 합치지 않는다 */
-  jobId: string | null
-  /** 마지막으로 합칠 때 다룬 추천 수 (mergeRecommendations의 offered). 합칠 때만 정한다 */
+  /** 마지막으로 합친 목록의 받은 시각 (dataUpdatedAt). 같은 응답은 두 번 합치지 않는다. 합친 적이 없으면 0 */
+  mergedAt: number
+  /** 지금까지 이 패널에 들어온 카드 수. 0보다 큰데 남은 카드가 없으면 "모두 확인함"(W3-11)이다 */
   offered: number
-  /**
-   * 마지막 작업이 분석 실패(outcome RECOMMENDATION_FAILED)로 끝났는지 (11/04 회의).
-   * 실패한 작업은 합치지 않으므로 쌓인 카드는 그대로다. 실패 때 남은 카드가 없었으면 true이고 실패 화면을 보인다.
-   */
-  failed: boolean
 }
 
 const EMPTY_DECK: RecommendationDeck = {
   cards: [],
   currentId: null,
-  jobId: null,
+  mergedAt: 0,
   offered: 0,
-  failed: false,
 }
 
 /**
- * 노트별 추천 카드 목록 (11/04 회의). 새 작업이 분석 중이어도 쌓인 카드를 그대로 보이고,
- * 작업이 끝나면 새 결과를 합친다. 패널과 접힌 패널의 배지(W3-14b)가 함께 쓰도록 캐시(메모리)에만 둔다.
+ * 노트별 추천 카드 목록 (11/04 회의). 다시 분석하는 동안에도 쌓인 카드를 그대로 보이고,
+ * 목록이 새로 오면 합친다. 패널과 접힌 패널의 배지(W3-14b)가 함께 쓰도록 캐시(메모리)에만 둔다.
  */
 export function useRecommendationDeck(noteId: string | null) {
   const qc = useQueryClient()
@@ -574,16 +609,19 @@ export async function submitRecommendationAnswer(
     await sendFeedbackWithRetry(recommendationId, action, options.retryDelaysMs ?? [])
     setSending(-1)
     // 어떤 답이든 이해 안 됨 표시가 바뀔 수 있다. 성공한 서버 상태를 그래프와 검색에 반영한다 (#49)
-    // 전체 그래프 v2의 연결도 답으로 생기거나 바뀐다 (이해함·이해 안 됨은 선이 되고, 알고 있던 내용은 빠진다).
+    // 전체 그래프 v2의 연결도 답으로 생기거나 바뀐다 (확인 전 점선이 줄고 답한 종류의 선이 생긴다).
+    // 답할 수 있는 추천 목록에서도 빠진다 (confused는 남는다).
     // 답 전송 전에 시작된 첫 조회(캐시 없음)까지 취소해야 오래된 응답을 재사용하지 않는다.
     await Promise.all([
       qc.cancelQueries({ queryKey: keys.galaxy }),
       qc.cancelQueries({ queryKey: keys.graphSearchAll }),
       qc.cancelQueries({ queryKey: keys.bridges }),
+      qc.cancelQueries({ queryKey: keys.openRecommendations }),
     ])
     void refreshGalaxy(qc, action)
     void qc.invalidateQueries({ queryKey: keys.graphSearchAll })
     void qc.invalidateQueries({ queryKey: keys.bridges })
+    void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   } catch (e) {
     // 답을 먼저 되돌리고 전송 중 표시를 지운다. 반대로 하면 그 사이 실패한 답이 확정된 답으로 보여
     // 추천을 합칠 때 카드가 빠질 수 있다.
@@ -651,6 +689,9 @@ export function afterNoteSaved(qc: QueryClient, note: Note) {
   )
   // 그래프의 근거 노트 제목. 그래프 화면이 닫혀 있으면 표시만 해 두고 열 때 받는다.
   void qc.invalidateQueries({ queryKey: keys.graph })
+  // 근거 문장을 지우면 그 추천은 거둬지고, 되돌리면 다시 나온다 (지금 본문과 대조). 사이드바 수와 패널이 따라온다.
+  // 그래프 v2의 연결(근거 소실 표시)은 저장마다 받지 않는다. 그래프 화면을 열 때 다시 받는다
+  void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   const capabilities = qc.getQueryData<Capabilities>(keys.capabilities)
   const job = qc.getQueryData<AnalysisJob | null>(keys.noteAnalysis(note.id))
   if (capabilities?.analysisEnabled && !isAnalysisActive(job))
@@ -876,6 +917,9 @@ export function afterNoteMoved(qc: QueryClient, moved: Note) {
   void qc.invalidateQueries({ queryKey: keys.graph })
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.topics })
+  // 추천의 근거 노트 주제가 바뀐다 ("발견"의 묶음, 그래프의 주제 쌍)
+  void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+  void qc.invalidateQueries({ queryKey: keys.bridges })
   void refreshGalaxy(qc, 'noteMoved')
 }
 
@@ -902,5 +946,7 @@ export function afterNoteDeleted(qc: QueryClient, noteId: string) {
   void qc.invalidateQueries({ queryKey: keys.graph })
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.topics })
+  void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+  void qc.invalidateQueries({ queryKey: keys.bridges })
   void refreshGalaxy(qc, 'noteDeleted')
 }

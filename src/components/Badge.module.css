@@ -12,3 +12,20 @@
   background: none;
   color: var(--color-ink);
 }
+
+/* design.md candidate-count: ink 바탕 + canvas 글자 */
+.candidate {
+  background: var(--color-ink);
+  color: var(--color-canvas);
+  font-weight: 600;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

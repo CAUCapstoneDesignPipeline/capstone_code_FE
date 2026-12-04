@@ -485,6 +485,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/graph/bridges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 추천이 이은 주제 (전체 그래프 v2)
+         * @description 사용자가 답한 추천(이해함·이해 안 됨·알고 있던 내용)을 연결(bridge)로, 답 대기 추천을 주제 쌍별 개수(pending)로 준다. 포함 규칙은 api/rules.md의 "전체 그래프 v2 연결"을 따른다.
+         *     답 대기 추천은 결론 없이 수만 준다. 결론은 사용자가 카드를 열 때 GET /recommendations로 본다.
+         *     topics는 최상위 주제 전부다(연결이 없어도 준다). 주제 쌍으로 묶는 일은 앱이 한다.
+         *     기능 플래그 graph_v2가 꺼져 있으면 404 NOT_FOUND다. 응답은 Cache-Control: no-store다.
+         *     AI-off(graphEnabled=false)에서는 앱이 요청하지 않는다. 서버는 따로 막지 않는다(Galaxy와 같다).
+         */
+        get: operations["getBridgeGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 켜진 기능
+         * @description 로그인한 사용자에게 보일 기능. 값은 모든 사용자에게 같다. 서버는 요청마다 저장된 값을 읽는다(캐시 없음).
+         *     앱은 시작할 때와 창에 다시 초점이 올 때 읽는다. 공개 GET /capabilities와는 별개다.
+         */
+        get: operations["getFeatures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notes": {
         parameters: {
             query?: never;
@@ -828,10 +873,35 @@ export interface paths {
          *     - RECOMMENDATION_FAILED: AI 호출·응답 검사 실패, 시간 초과, 취소. 내부 실패 사유는 주지 않는다.
          *     더 새 저장으로 대체된 작업은 같은 노트의 이어 실행 작업 상태를 따른다(이어 실행 대기 중이면 pending).
          *     수신 방식은 polling이다. 간격은 FE가 정한다. 추천은 한 작업에 최대 5개이며 evidenceA는 항상 요청한 페이지다.
+         *     recommendations는 이 작업이 낸 결과가 아니라, 조회 시점에 요청한 페이지가 근거(A·B 어느 쪽이든)인 답할 수 있는 추천이다(api/rules.md "추천 노출과 답").
+         *     재분석에서 다시 나오지 않은 추천도 근거 문장이 본문에 있으면 남는다. 다른 페이지가 요청한 작업에서 나온 추천도 evidenceA를 이 페이지로 돌려 준다.
          *     접수 후 15분(분석 작업 마감)까지 끝나지 않으면 completed + RECOMMENDATION_FAILED로 닫는다.
          *     끝난 작업은 페이지가 지워질 때까지 보관한다. 페이지를 지우면 함께 지워져 404다 (BE 결정 11/11, 팀 회의 확인 전).
          */
         get: operations["getRecommendationJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 답할 수 있는 추천 목록 (사이드바 개수·"발견")
+         * @description 최종 답(이해함·알고 있던 내용)이 없고 근거 문장이 모두 지금 페이지 본문에 있는 추천 전체를 준다. 규칙은 api/rules.md "추천 노출과 답"을 따른다.
+         *     status는 pending(답 대기) 또는 confused(이해가 안 됨만 남김)다. 페이지별 상한은 없고 전체 최대 500개다.
+         *     가장 새 결과가 나온 순(createdAt 최신순, 같으면 id 순)이다. evidenceA는 가장 새 결과를 낸 작업이 요청한 페이지의 근거다.
+         *     앱은 이 목록에서 사이드바 노트 줄의 답 대기 수(evidenceA·evidenceB의 페이지마다 하나)와 "발견" 목록, 열린 페이지의 추천 패널을 만든다. 응답은 Cache-Control: no-store다.
+         */
+        get: operations["listRecommendations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -857,11 +927,12 @@ export interface paths {
          * @description 추천 카드의 버튼 3개에 대응한다.
          *     - understood ("이해함"): 시스템 그래프(BE·AI 그래프)에 반영한다(검토 이벤트 accept + learning=new_understanding). 페이지 본문은 바꾸지 않는다.
          *       TBD: 페이지(문서)에 반영할 위치와 방식은 나중에 결정한다(11/4: 사용자가 허용할 때만).
-         *     - known ("알고 있던 내용"): 버린다(검토 이벤트 reject + reason=already_known). 같은 후보 지문은 다시 추천하지 않는다.
+         *     - known ("알고 있던 내용"): 이미 알던 지식으로 받아들인다(검토 이벤트 accept + learning=already_known). 같은 후보 지문은 다시 추천하지 않고, 전체 그래프 v2에 가는 실선으로 남는다.
          *     - confused ("이해가 안 됨"): 지식은 그래프에 넣지 않고, 그 추천의 경로 키워드(relatedKeywords)를 주제 그래프·검색에서 "이해 안 됨"으로 표시한다(TopicGraph의 confused 설명 참고). FE는 챗봇 화면(POST /recommendations/{recommendationId}/chat)으로 넘어간다.
          *     매핑과 revision·멱등 키 관리는 BE가 맡는다. FE는 보내지 않는다.
          *     다시 보낼 때 (BE 결정 11/11, 팀 회의 확인 전): 같은 action 재전송은 204. confused 뒤 understood·known은 204.
-         *     understood·known 뒤 다른 action은 409 REVIEW_CONFLICT. freshness가 stale·evidence_lost인 추천에는 어떤 action이든 409 RECOMMENDATION_STALE이며 답을 기록하지 않는다.
+         *     understood·known 뒤 다른 action은 409 REVIEW_CONFLICT. 근거 문장이 지금 페이지 본문에 하나라도 없는 추천에는 어떤 action이든 409 RECOMMENDATION_STALE(details.freshness=evidence_lost)이며 답을 기록하지 않는다.
+         *     재분석에서 다시 나오지 않았을 뿐(예전의 stale) 문장이 남아 있으면 답할 수 있다.
          */
         post: operations["sendRecommendationFeedback"];
         delete?: never;
@@ -965,6 +1036,51 @@ export interface paths {
          *     userId가 정규 UUID가 아니면 400, 없는 계정이면 404다. 응답은 Cache-Control: no-store다.
          */
         post: operations["resetDeveloperUserAnalysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/developer/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 기능 플래그 목록 (개발자)
+         * @description 저장된 기능 플래그를 key 순으로 준다. 응답은 Cache-Control: no-store다.
+         */
+        get: operations["listDeveloperFeatures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/developer/features/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 기능 플래그 켜기·끄기 (개발자)
+         * @description 모든 사용자에게 한꺼번에 적용된다. 서버를 다시 띄우지 않아도 다음 요청부터 반영된다. 바꾼 계정과 시각을 기록한다.
+         *     같은 값으로 다시 보내도 200이고 updatedBy·updatedAt은 새로 기록한다.
+         *     없는 key는 404, enabled가 없거나 boolean이 아니면 400이다. 응답은 Cache-Control: no-store다.
+         */
+        put: operations["setDeveloperFeature"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1201,7 +1317,9 @@ export interface components {
          * @description Galaxy 그래프 한 단계.
          *     - 키워드는 페이지 그래프와 같은 기준으로 합친다. 정규화한 이름(대소문자 무시)이 같거나 병합된 개념이면 같은 키워드다.
          *     - 키워드가 바로 속한 주제는 그 키워드가 나온 노트가 가장 많은 주제 하나다. 미분류도 한 곳으로 센다. 같으면 주제 UUID 문자열이 작은 쪽, 미분류는 주제에 밀린다. 검색(GET /graph/search)도 같은 규칙을 쓴다.
-         *     - 선은 근거를 잃지 않은 개념 사이 관계를 이 단계에 보이는 노드로 옮겨 합친 무방향 선이다. 하위 주제 안 키워드는 그 하위 주제 노드로 대신하고, 이 단계 밖 키워드와의 관계는 그리지 않는다. 같은 쌍은 하나다.
+         *     - 선은 근거를 잃지 않은 개념 사이 관계를 이 단계에 보이는 노드로 옮겨 합친 무방향 선이다. 하위 주제 안 키워드는 그 하위 주제 노드로 대신한다. 같은 쌍은 하나이고, 합쳐진 관계 수와 근거 문장을 함께 준다. as_hypothesis 관계도 구분 없이 포함한다.
+         *     - 다른 주제 키워드(external, BE #157): 주제 안 단계와 none 단계에서, 이 단계에 바로 속한 키워드와 관계가 1개 이상 있고 바로 속한 주제가 이 주제의 하위 트리 밖(none 단계에서는 주제가 있는 키워드)인 키워드를 함께 준다.
+         *       관계 수가 많은 순(같으면 id 순)으로 최대 20개다. 이 단계 노드와 다른 주제 키워드 사이 선은 그리고, 다른 주제 키워드끼리의 선은 그리지 않는다. 최상위 단계에는 없다.
          *     - "이해 안 됨"(confused)은 추천 카드에 "이해가 안 됨"으로 답한 추천의 경로 키워드(카드의 relatedKeywords)다. 한 추천에 대한 가장 최근 답이 confused일 때만 세고, 뒤이어 understood·known으로 답하면 풀린다. freshness가 evidence_lost인 추천은 세지 않는다. 다른 사용자의 답은 영향이 없다.
          *       경로 키워드가 이미 있는 키워드와 같은 개념이거나 정규화한 이름이 같을 때 그 키워드에 표시한다. 새 키워드 노드는 만들지 않는다.
          * @example {
@@ -1224,10 +1342,38 @@ export interface components {
          *           "origin": "extracted",
          *           "topicId": "0c9e1a44-5b20-4e61-8f2a-2d7f9b3a1111",
          *           "confused": false,
+         *           "external": false,
+         *           "homePath": [
+         *             {
+         *               "id": "0c9e1a44-5b20-4e61-8f2a-2d7f9b3a1111",
+         *               "name": "네트워크"
+         *             }
+         *           ],
          *           "documents": [
          *             {
          *               "noteId": "7f3b2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
          *               "title": "HTTP"
+         *             }
+         *           ]
+         *         },
+         *         {
+         *           "id": "3e4f5a6b-7c8d-3e9f-8a0b-1c2d3e4f5a6b",
+         *           "label": "트랜잭션",
+         *           "conceptCount": 1,
+         *           "origin": "extracted",
+         *           "topicId": "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d",
+         *           "confused": false,
+         *           "external": true,
+         *           "homePath": [
+         *             {
+         *               "id": "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d",
+         *               "name": "DB"
+         *             }
+         *           ],
+         *           "documents": [
+         *             {
+         *               "noteId": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+         *               "title": "트랜잭션 격리"
          *             }
          *           ]
          *         }
@@ -1235,7 +1381,24 @@ export interface components {
          *       "edges": [
          *         {
          *           "sourceId": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44",
-         *           "targetId": "9d1c3f0e-2a4b-3c5d-8e6f-7a8b9c0d1e2f"
+         *           "targetId": "9d1c3f0e-2a4b-3c5d-8e6f-7a8b9c0d1e2f",
+         *           "relationCount": 1,
+         *           "evidence": []
+         *         },
+         *         {
+         *           "sourceId": "3e4f5a6b-7c8d-3e9f-8a0b-1c2d3e4f5a6b",
+         *           "targetId": "9d1c3f0e-2a4b-3c5d-8e6f-7a8b9c0d1e2f",
+         *           "relationCount": 1,
+         *           "evidence": [
+         *             {
+         *               "noteId": "7f3b2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+         *               "noteTitle": "HTTP",
+         *               "noteVersion": 3,
+         *               "startOffset": 120,
+         *               "endOffset": 168,
+         *               "quote": "재시도해도 결과가 같도록 쓰기 요청을 멱등하게 만든다."
+         *             }
+         *           ]
          *         }
          *       ],
          *       "unassigned": null
@@ -1257,7 +1420,7 @@ export interface components {
                 /** @description 이 주제나 하위 주제에 confused=true 키워드가 있는지 */
                 hasConfused: boolean;
             }[];
-            /** @description 이 단계에 바로 속한 키워드. 대표 표기 순. 최상위에서는 빈 배열 */
+            /** @description 이 단계에 바로 속한 키워드(대표 표기 순) 뒤에 다른 주제 키워드(external=true, 대표 표기 순)가 온다. 최상위에서는 빈 배열 */
             keywords: {
                 /** @description 같은 사용자의 같은 키워드면 요청마다 같은 값 */
                 id: string;
@@ -1276,6 +1439,14 @@ export interface components {
                 topicId: string | null;
                 /** @description "이해 안 됨" 키워드인지 (규칙은 위 설명) */
                 confused: boolean;
+                /** @description 다른 주제 키워드인지 (규칙은 위 설명) */
+                external: boolean;
+                /** @description 최상위 주제부터 바로 속한 주제까지. GraphSearch의 키워드 path와 같은 형식이며 미분류면 [{ id: none, name: 미분류 }]. 다른 주제 키워드의 "원래 주제에서 보기" 이동에 쓴다 */
+                homePath: {
+                    /** @description 주제 UUID 또는 none */
+                    id: string;
+                    name: string;
+                }[];
                 /** @description 이 키워드가 나온 노트(제목 순). 다른 주제의 노트도 포함 */
                 documents: {
                     /** Format: uuid */
@@ -1288,6 +1459,19 @@ export interface components {
                 sourceId: string;
                 /** @description 주제 UUID 또는 키워드 id */
                 targetId: string;
+                /** @description 이 선으로 합쳐진 관계 수 */
+                relationCount: number;
+                /** @description 합쳐진 관계들의 근거 문장. 노트 제목, 시작 위치 순으로 최대 3개. 지워진 노트나 근거를 잃은 구간은 뺀다 */
+                evidence: {
+                    /** Format: uuid */
+                    noteId: string;
+                    /** @description 분석 당시 노트 제목 */
+                    noteTitle: string;
+                    noteVersion: number;
+                    startOffset: number;
+                    endOffset: number;
+                    quote: string;
+                }[];
             }[];
             /** @description 최상위 응답에만 있는 미분류 노드 요약. 주제 안 단계와 none 단계에서는 null. keywordCount가 0이면 앱은 미분류 노드를 그리지 않는다 */
             unassigned: null | {
@@ -1826,10 +2010,9 @@ export interface components {
             /** @description 결론·근거가 바뀔 때 오른다 */
             revision: number;
             /**
-             * @description current: 인용한 근거 문장이 페이지 본문에 그대로 있다.
-             *     evidence_lost: 근거 문장이 하나라도 사라졌거나 페이지가 지워졌다.
-             *     stale: 문장은 있지만 같은 요청 페이지의 더 새 분석에서 다시 나오지 않았거나 분석 정책이 바뀌었다.
-             *     stale·evidence_lost에 답하면 409 RECOMMENDATION_STALE이다. 문장을 되돌려도 current로 돌아오지 않는다 (BE 결정 11/11, 팀 회의 확인 전).
+             * @description current: 인용한 근거 문장이 모두 지금 페이지 본문에 그대로 있다.
+             *     근거 문장이 하나라도 없는 추천은 카드로 주지 않으므로 응답의 값은 항상 current다(api/rules.md "추천 노출과 답").
+             *     stale·evidence_lost는 예전 응답과 맞추려고 enum에 남겼다. 근거 상태는 조회할 때마다 지금 본문과 대조하므로, 지운 문장을 되돌리면 다시 카드로 나온다.
              * @enum {string}
              */
             freshness: "current" | "stale" | "evidence_lost";
@@ -2154,6 +2337,167 @@ export interface components {
             graphItems: number;
             /** @description 추천 피드백 기록 수 */
             feedback: number;
+        };
+        /**
+         * @description 로그인 사용자에게 보일 기능. 모르는 필드는 앱이 무시한다
+         * @example {
+         *       "graphV2Enabled": false,
+         *       "graphV2StarfieldEnabled": false,
+         *       "graphV2SandEnabled": false
+         *     }
+         */
+        Features: {
+            /** @description 전체 그래프 v2(기능 플래그 graph_v2). 기본 false */
+            graphV2Enabled: boolean;
+            /**
+             * @description 전체 그래프 v2의 다크 모드 3D 별 무리 배경(기능 플래그 graph_v2_starfield). 기본 false.
+             *     graph_v2와 따로 켜고 끈다. 꺼져 있으면 v2는 2D 배경을 그린다. GET /graph/bridges의 응답에는 영향이 없다
+             */
+            graphV2StarfieldEnabled: boolean;
+            /**
+             * @description 전체 그래프 v2의 라이트 모드 모래알 배경(기능 플래그 graph_v2_sand). 기본 false.
+             *     graph_v2·graph_v2_starfield와 따로 켜고 끈다. 꺼져 있으면 v2는 라이트 모드에서 2D 배경을 그린다.
+             *     GET /graph/bridges의 응답에는 영향이 없다
+             */
+            graphV2SandEnabled: boolean;
+        };
+        DeveloperFeatureList: {
+            features: components["schemas"]["DeveloperFeature"][];
+        };
+        /**
+         * @description 기능 플래그 하나
+         * @example {
+         *       "key": "graph_v2",
+         *       "enabled": false,
+         *       "updatedBy": null,
+         *       "updatedAt": "2026-12-01T12:00:00Z"
+         *     }
+         */
+        DeveloperFeature: {
+            key: string;
+            enabled: boolean;
+            /** @description 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
+            updatedBy: {
+                /** Format: uuid */
+                id: string;
+                email: string | null;
+            } | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /**
+         * @example {
+         *       "enabled": true
+         *     }
+         */
+        DeveloperFeatureUpdate: {
+            enabled: boolean;
+        };
+        /**
+         * @description 전체 그래프 v2. 노드는 최상위 주제, 연결(bridge)은 사용자가 답한 추천 하나, pending은 답 대기 추천의 주제 쌍별 개수다.
+         *     - 추천 하나는 같은 지문(recommendationId)의 가장 새 결과로 본다. 카드 조회와 같은 자격 조건을 쓴다.
+         *     - 최종 답이 understood·known이면 그 status로, 최종 답 없이 가장 최근 답이 confused면 status=confused로 bridges에 넣는다.
+         *     - 근거 문장이 지금 본문에 하나라도 없으면 지우지 않고 evidenceLost=true로 넣는다. 근거 페이지가 지워져 주제를 알 수 없으면 넣지 않고 summary.evidenceLost에만 센다.
+         *     - 답하지 않았고 근거가 살아 있는 추천은 결론 없이 pending에 주제 쌍별로 센다. 근거를 잃은 답 대기 추천은 거둬 어디에도 넣지 않는다.
+         *     - 근거 노트의 주제는 요청 시점에 그 노트가 속한 주제의 최상위 주제다. 노트를 옮기면 연결도 옮겨 간다.
+         *     - 수(topics[].*Count, unassigned, summary)는 bridges를 500개로 자르기 전의 전체를 센다. topics[].*Count는 답한 연결만 센다.
+         */
+        BridgeGraph: {
+            /** @description 최상위 주제 전부. 사이드바와 같은 sortOrder 순 */
+            topics: components["schemas"]["BridgeTopic"][];
+            /** @description 미분류(주제 없는 노트)의 수. 주제 id는 none */
+            unassigned: components["schemas"]["BridgeTopicCounts"];
+            /** @description answeredAt 최신순, 같으면 id 순 */
+            bridges: components["schemas"]["Bridge"][];
+            /** @description 답 대기 추천의 주제 쌍별 개수. a.id <= b.id(문자열 비교)로 묶고 그 순서로 정렬한다 */
+            pending: components["schemas"]["BridgePending"][];
+            summary: {
+                /** @description status=understood인 연결 수 (주제 안 연결 포함) */
+                understood: number;
+                /** @description status=confused인 연결 수 (주제 안 연결 포함) */
+                confused: number;
+                /** @description status=known인 연결 수 (주제 안 연결 포함) */
+                known: number;
+                /** @description 근거 문장을 잃은 답한 추천 수. evidenceLost=true로 그린 것과 근거 페이지가 지워져 그리지 못한 것을 모두 센다 */
+                evidenceLost: number;
+                /** @description 답 대기 추천 수 (pending[].count의 합) */
+                pending: number;
+            };
+        };
+        BridgeTopicCounts: {
+            /** @description 이 주제와 모든 하위 주제의 노트 수 (노드 크기) */
+            noteCount: number;
+            /** @description 한쪽 근거만 이 주제에 있는 연결 수 (답한 연결만) */
+            crossCount: number;
+            /** @description 두 근거가 모두 이 주제에 있는 연결 수 */
+            internalCount: number;
+            /** @description crossCount + internalCount 가운데 status=confused인 수 */
+            confusedCount: number;
+        };
+        BridgeTopic: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        } & components["schemas"]["BridgeTopicCounts"];
+        /** @description 근거 노트가 지금 속한 최상위 주제. 미분류면 id는 none, name은 미분류 */
+        BridgeTopicRef: {
+            id: string | "none";
+            name: string;
+        };
+        BridgeSide: {
+            topic: components["schemas"]["BridgeTopicRef"];
+            evidence: components["schemas"]["RecommendationEvidence"];
+        };
+        /** @description 답한 추천 하나. a는 가장 새 결과를 낸 작업이 요청한 노트의 근거, b는 다른 노트의 근거다(Recommendation의 evidenceA·evidenceB와 같은 기준) */
+        Bridge: {
+            /**
+             * Format: uuid
+             * @description 추천 id (Recommendation.id)
+             */
+            id: string;
+            revision: number;
+            /** @enum {string} */
+            status: "understood" | "confused" | "known";
+            /**
+             * Format: date-time
+             * @description status를 정한 답의 시각 (understood·known은 최종 답, confused는 가장 최근 답)
+             */
+            answeredAt: string;
+            conclusion: string;
+            relatedKeywords: string[];
+            a: components["schemas"]["BridgeSide"];
+            b: components["schemas"]["BridgeSide"];
+            externalKnowledge: components["schemas"]["ExternalKnowledge"] | null;
+            /** @description a.topic.id와 b.topic.id가 다르면 true */
+            crossTopic: boolean;
+            /** @description 근거 문장이 지금 페이지 본문에 하나라도 없으면 true (근거 소실). 문장을 되돌리면 false로 돌아온다 */
+            evidenceLost: boolean;
+        };
+        /** @description 답 대기 추천이 이을 주제 쌍과 그 수. 결론은 주지 않는다 */
+        BridgePending: {
+            a: components["schemas"]["BridgeTopicRef"];
+            b: components["schemas"]["BridgeTopicRef"];
+            count: number;
+            /** @description a.id와 b.id가 다르면 true. false면 한 주제 안의 연결이다 */
+            crossTopic: boolean;
+        };
+        RecommendationList: {
+            recommendations: components["schemas"]["RecommendationListItem"][];
+        };
+        /** @description 추천 카드(Recommendation) + 상태와 두 근거 페이지의 지금 최상위 주제 */
+        RecommendationListItem: components["schemas"]["Recommendation"] & {
+            /**
+             * @description pending은 아직 답하지 않음, confused는 이해가 안 됨만 남김
+             * @enum {string}
+             */
+            status: "pending" | "confused";
+            topicA: components["schemas"]["BridgeTopicRef"];
+            topicB: components["schemas"]["BridgeTopicRef"];
+            /**
+             * Format: date-time
+             * @description 가장 새 결과가 나온 시각
+             */
+            createdAt: string;
         };
     };
     responses: {
@@ -2596,6 +2940,23 @@ export interface components {
                  *       "error": {
                  *         "code": "NOT_FOUND",
                  *         "message": "분석 작업을 찾을 수 없습니다."
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description 기능 플래그가 꺼져 있음 */
+        FeatureDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "NOT_FOUND",
+                 *         "message": "사용할 수 없는 기능입니다."
                  *       }
                  *     }
                  */
@@ -3487,6 +3848,51 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    getBridgeGraph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BridgeGraph"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["FeatureDisabled"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getFeatures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Features"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
     listNotes: {
         parameters: {
             query?: {
@@ -4021,6 +4427,28 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    listRecommendations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
     sendRecommendationFeedback: {
         parameters: {
             query?: never;
@@ -4071,7 +4499,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["RecommendationNotFound"];
-            /** @description 최종 답 뒤 다른 답(REVIEW_CONFLICT) 또는 근거가 바뀌거나 사라진 추천(RECOMMENDATION_STALE) */
+            /** @description 최종 답 뒤 다른 답(REVIEW_CONFLICT) 또는 근거 문장이 본문에서 사라진 추천(RECOMMENDATION_STALE) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4291,6 +4719,77 @@ export interface operations {
                      *       "error": {
                      *         "code": "NOT_FOUND",
                      *         "message": "없는 사용자입니다."
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
+    listDeveloperFeatures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperFeatureList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["DeveloperForbidden"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    setDeveloperFeature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeveloperFeatureUpdate"];
+            };
+        };
+        responses: {
+            /** @description 바뀐 플래그 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeveloperFeature"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["DeveloperForbidden"];
+            /** @description 없는 기능 플래그 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "NOT_FOUND",
+                     *         "message": "없는 기능입니다."
                      *       }
                      *     }
                      */

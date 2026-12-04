@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from 'node:crypto'
 // 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그(GET /features, 개발자 플래그 API)의 가짜 데이터.
 // `npm run mock -- --graph-v2-demo [변형]`일 때만 쓴다. 응답 모양은 src/api/bridges.ts·src/api/features.ts를 따른다.
 //
@@ -7,12 +8,15 @@
 // 그래서 id(추천 id 제외)와 noteVersion은 예시와 다르다. 근거 문장은 노트 본문에 들어 있고 offset은 그 위치다.
 //
 // 응답은 요청마다 저장소에서 다시 만든다. 사이드바에서 노트를 다른 주제로 옮기거나 주제를 지우면
-// 연결의 주제(근거 노트가 지금 속한 최상위 주제)와 수가 따라 바뀐다. 근거 노트를 지우면 그 연결은 빠지고 evidenceLost로 센다.
-// 앱에서 추천 카드에 답해도 여기 연결은 바뀌지 않는다 (추천 흉내 fakeRecommend.mjs와 잇지 않았다).
+// 연결의 주제(근거 노트가 지금 속한 최상위 주제)와 수가 따라 바뀐다. 근거 문장을 지우면 그 연결은 근거 소실(evidenceLost)로
+// 남고, 근거 노트를 지우면 빠지고 summary.evidenceLost로만 센다.
+// 고정 연결 말고도 답 대기 추천(확인 전 연결)을 추천 흉내(fakeRecommend.mjs)에 등록한다. 앱에서 카드에 답하면
+// 그 추천은 pending에서 빠지고 답한 종류의 연결이 된다. 앱에서 분석해 만든 추천도 같다.
 //
 // 변형 (화면 확인용):
 //   default  예시 응답과 같은 데이터 (주제 8개, 연결 13개, 미분류 연결 1개)
-//   empty    연결 0개 (주제만 있다. 빈 상태 문구)
+//   empty    연결 0개, 확인 전 연결 0개 (주제만 있다. 빈 상태 문구)
+//   pending  답한 연결 0개, 확인 전 연결만 (점선과 "점선을 눌러 연결을 확인해 보세요")
 //   one      연결 1개 (들어올 때의 애니메이션이 선 하나일 때)
 //   single   주제 1개 (주제 안 연결만 있다)
 //   many     주제 12개, 연결 46개 (원 위 노드 겹침, 굵은 선, 성능)
@@ -22,9 +26,11 @@
  * @typedef {{ name: string, noteCount: number }} DemoTopic noteCount만큼 노트가 되도록 빈 노트를 채운다
  * @typedef {{ key: string, title: string, topic: string | null }} DemoNote topic은 최상위 주제 이름 (null이면 미분류)
  * @typedef {{ note: string, quote: string }} DemoSide
- * @typedef {{ id: string, revision: number, status: 'understood' | 'confused', answeredAt: string, conclusion: string,
+ * @typedef {{ id: string, revision: number, status: 'understood' | 'confused' | 'known', answeredAt: string, conclusion: string,
  *   relatedKeywords: string[], a: DemoSide, b: DemoSide, externalKnowledge: { summary: string, sourceUrl: string } | null }} DemoBridge
- * @typedef {{ topics: DemoTopic[], unassignedNoteCount?: number, notes: DemoNote[], bridges: DemoBridge[], known: number, evidenceLost: number }} DemoSet
+ * @typedef {{ topics: DemoTopic[], unassignedNoteCount?: number, notes: DemoNote[], bridges: DemoBridge[], known: number, evidenceLost: number,
+ *   pending?: number, sides?: DemoBridge[] }} DemoSet known·evidenceLost는 만들 알고 있던 내용·근거 소실 연결 수,
+ *   pending은 등록할 답 대기 추천 수, sides는 근거 문장을 고를 연결 (없으면 bridges)
  * @typedef {{ id: string, parentId: string | null, name: string }} StoreTopic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number }} StoreNote
  * @typedef {{
@@ -34,12 +40,16 @@
  *   createNote: (input: unknown) => { id: string },
  *   updateNote: (id: string, input: unknown) => unknown,
  *   getNote: (id: string) => StoreNote,
+ *   registerRecommendation?: (card: any, action?: string | null) => void,
+ *   answeredRecommendations?: () => { card: any, action: string, answeredAt: string, intact: boolean, exists: boolean }[],
+ *   listRecommendations?: () => { recommendations: any[] },
  * }} BridgeStore server.mjs createStore 중 여기서 쓰는 것
  */
 
 export const GRAPH_V2_VARIANTS = /** @type {const} */ ([
   'default',
   'empty',
+  'pending',
   'one',
   'single',
   'many',
@@ -47,6 +57,12 @@ export const GRAPH_V2_VARIANTS = /** @type {const} */ ([
 /** @typedef {(typeof GRAPH_V2_VARIANTS)[number]} GraphV2Variant */
 
 const UNASSIGNED = { id: 'none', name: '미분류' }
+
+/** 데모 연결·추천의 고정 id (UUID 모양). 같은 글이면 늘 같은 id다 @param {string} text */
+function demoId(text) {
+  const h = createHash('sha1').update(text).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
 /**
  * 기능 플래그 (key 순). graph_v2_starfield는 v2의 다크 모드 3D 별 무리 배경, graph_v2_sand는 라이트 모드 모래알 배경이다
  * (graph_v2와 따로 켜고 끈다)
@@ -57,9 +73,25 @@ const FEATURE_KEYS = ['graph_v2', 'graph_v2_sand', 'graph_v2_starfield']
 export function demoSet(variant) {
   switch (variant) {
     case 'empty':
-      return { ...FIXTURE_SET, bridges: [], known: 0, evidenceLost: 0 }
+      return { ...FIXTURE_SET, bridges: [], known: 0, evidenceLost: 0, pending: 0 }
+    case 'pending':
+      return {
+        ...FIXTURE_SET,
+        bridges: [],
+        known: 0,
+        evidenceLost: 0,
+        pending: 7,
+        sides: FIXTURE_SET.bridges,
+      }
     case 'one':
-      return { ...FIXTURE_SET, bridges: FIXTURE_SET.bridges.slice(0, 1), known: 0, evidenceLost: 0 }
+      return {
+        ...FIXTURE_SET,
+        bridges: FIXTURE_SET.bridges.slice(0, 1),
+        known: 0,
+        evidenceLost: 0,
+        pending: 2,
+        sides: FIXTURE_SET.bridges,
+      }
     case 'single':
       return SINGLE_SET
     case 'many':
@@ -88,7 +120,7 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
   // 노트마다 들어갈 근거 문장 (같은 문장은 한 번만)
   /** @type {Map<string, string[]>} */
   const quotesOf = new Map()
-  for (const b of set.bridges)
+  for (const b of set.sides ?? set.bridges)
     for (const side of [b.a, b.b]) {
       const list = quotesOf.get(side.note) ?? []
       if (!list.includes(side.quote)) list.push(side.quote)
@@ -133,6 +165,86 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
   for (const t of set.topics) fill(t.name, t.noteCount)
   if (set.unassignedNoteCount) fill(null, set.unassignedNoteCount)
 
+  // 근거 문장 후보: 노트 key와 그 노트에 넣은 문장 (같은 문장은 한 번만)
+  /** @type {DemoSide[]} */
+  const sides = []
+  for (const [note, quotes] of quotesOf) for (const quote of quotes) sides.push({ note, quote })
+  const pairKey = (/** @type {string} */ x, /** @type {string} */ y) => [x, y].sort().join('|')
+  const used = new Set(set.bridges.map((b) => pairKey(b.a.note, b.b.note)))
+  /** 아직 연결이 없는 노트 쌍의 근거 문장 쌍을 차례로 n개. 쌍마다 한 번만 쓴다 @param {number} n */
+  const freshPairs = (n) => {
+    /** @type {[DemoSide, DemoSide][]} */
+    const out = []
+    for (let gap = 1; gap < sides.length && out.length < n; gap++)
+      for (let i = 0; i + gap < sides.length && out.length < n; i += 2) {
+        const x = sides[i]
+        const y = sides[i + gap]
+        if (x.note === y.note || used.has(pairKey(x.note, y.note))) continue
+        used.add(pairKey(x.note, y.note))
+        out.push([x, y])
+      }
+    return out
+  }
+  const titleOf = (/** @type {string} */ key) => set.notes.find((n) => n.key === key)?.title ?? key
+  /** 고정 연결: 예시 연결 + 알고 있던 내용 + 근거 소실(근거 문장이 본문에 없다) */
+  /** @type {(DemoBridge & { lost?: boolean })[]} */
+  const fixed = [...set.bridges]
+  freshPairs(set.known).forEach(([x, y], i) => {
+    fixed.push({
+      id: demoId(`known|${x.note}|${y.note}`),
+      revision: 1,
+      status: 'known',
+      answeredAt: `2026-11-${String(10 + (i % 15)).padStart(2, '0')}T09:00:00Z`,
+      conclusion: `'${titleOf(x.note)}'와 '${titleOf(y.note)}'는 이미 알던 내용으로 이어집니다. (가짜 서버의 예시 결론)`,
+      relatedKeywords: [],
+      a: x,
+      b: y,
+      externalKnowledge: null,
+    })
+  })
+  freshPairs(set.evidenceLost).forEach(([x, y], i) => {
+    fixed.push({
+      id: demoId(`lost|${x.note}|${y.note}`),
+      revision: 1,
+      status: i % 2 === 0 ? 'understood' : 'confused',
+      answeredAt: `2026-11-0${1 + (i % 8)}T09:00:00Z`,
+      conclusion: `'${titleOf(x.note)}'의 근거 문장이 지워져 근거가 사라진 연결입니다. (가짜 서버의 예시 결론)`,
+      relatedKeywords: [],
+      a: { note: x.note, quote: '지운 근거 문장입니다. (가짜 서버 예시)' },
+      b: y,
+      externalKnowledge: null,
+      lost: true,
+    })
+  })
+  // 답 대기 추천: 추천 흉내에 등록해 GET /recommendations·답·챗봇이 그대로 동작하게 한다
+  if (store.registerRecommendation) {
+    for (const [x, y] of freshPairs(set.pending ?? 4)) {
+      /** @param {DemoSide} side */
+      const evidence = (side) => {
+        const note = store.getNote(/** @type {string} */ (noteIds.get(side.note)))
+        const start = Math.max(0, note.body.indexOf(side.quote))
+        return {
+          noteId: note.id,
+          noteTitle: note.title,
+          noteVersion: note.version,
+          startOffset: start,
+          endOffset: start + side.quote.length,
+          quote: side.quote,
+        }
+      }
+      store.registerRecommendation({
+        id: demoId(`pending|${x.note}|${y.note}`),
+        revision: 1,
+        freshness: 'current',
+        evidenceA: evidence(x),
+        evidenceB: evidence(y),
+        externalKnowledge: null,
+        conclusion: `'${titleOf(x.note)}'에서 본 내용이 '${titleOf(y.note)}'의 내용을 새롭게 읽게 합니다. (가짜 서버의 예시 결론)`,
+        relatedKeywords: [],
+      })
+    }
+  }
+
   /** @type {Map<string, { enabled: boolean, updatedBy: { id: string, email: string | null } | null, updatedAt: string }>} */
   const flags = new Map(
     FEATURE_KEYS.map((key) => [key, { enabled: false, updatedBy: null, updatedAt: now() }]),
@@ -158,9 +270,21 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
     for (const n of store.listNotes(new URLSearchParams()).notes)
       /** @type {ReturnType<typeof zero>} */ (counts.get(rootOf(byId, n.topicId).id)).noteCount++
 
-    let evidenceLost = set.evidenceLost
+    let evidenceLost = 0
+    /** @type {any[]} */
     const bridges = []
-    for (const b of set.bridges) {
+    /** @param {any} a @param {any} c @param {string} status */
+    const tally = (a, c, status) => {
+      const crossTopic = a.topic.id !== c.topic.id
+      for (const topicId of crossTopic ? [a.topic.id, c.topic.id] : [a.topic.id]) {
+        const count = /** @type {ReturnType<typeof zero>} */ (counts.get(topicId))
+        if (crossTopic) count.crossCount++
+        else count.internalCount++
+        if (status === 'confused') count.confusedCount++
+      }
+      return crossTopic
+    }
+    for (const b of fixed) {
       const sides = [b.a, b.b].map((side) => {
         const id = noteIds.get(side.note)
         let note
@@ -169,32 +293,32 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
         } catch {
           note = undefined // 지운 노트
         }
-        const start = note ? note.body.indexOf(side.quote) : -1
-        if (!note || start < 0) return null
+        if (!note) return null
+        const start = note.body.indexOf(side.quote)
         return {
-          topic: rootOf(byId, note.topicId),
-          evidence: {
-            noteId: note.id,
-            noteTitle: note.title,
-            noteVersion: note.version,
-            startOffset: start,
-            endOffset: start + side.quote.length,
-            quote: side.quote,
+          lost: start < 0,
+          side: {
+            topic: rootOf(byId, note.topicId),
+            evidence: {
+              noteId: note.id,
+              noteTitle: note.title,
+              noteVersion: note.version,
+              startOffset: Math.max(0, start),
+              endOffset: Math.max(0, start) + side.quote.length,
+              quote: side.quote,
+            },
           },
         }
       })
       const [a, c] = sides
+      // 근거 노트가 지워지면 주제를 알 수 없어 그리지 않는다
       if (!a || !c) {
         evidenceLost++
         continue
       }
-      const crossTopic = a.topic.id !== c.topic.id
-      for (const topicId of crossTopic ? [a.topic.id, c.topic.id] : [a.topic.id]) {
-        const count = /** @type {ReturnType<typeof zero>} */ (counts.get(topicId))
-        if (crossTopic) count.crossCount++
-        else count.internalCount++
-        if (b.status === 'confused') count.confusedCount++
-      }
+      const lost = a.lost || c.lost
+      if (lost) evidenceLost++
+      const crossTopic = tally(a.side, c.side, b.status)
       bridges.push({
         id: b.id,
         revision: b.revision,
@@ -202,22 +326,65 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
         answeredAt: b.answeredAt,
         conclusion: b.conclusion,
         relatedKeywords: b.relatedKeywords,
-        a,
-        b: c,
+        a: a.side,
+        b: c.side,
         externalKnowledge: b.externalKnowledge,
         crossTopic,
+        evidenceLost: lost,
+      })
+    }
+    // 앱에서 답한 추천 (데모의 답 대기 추천, 앱에서 분석한 추천)
+    for (const r of store.answeredRecommendations?.() ?? []) {
+      if (!r.exists) {
+        evidenceLost++
+        continue
+      }
+      if (!r.intact) evidenceLost++
+      /** @param {any} e */
+      const side = (e) => ({ topic: rootOf(byId, store.getNote(e.noteId).topicId), evidence: e })
+      const a = side(r.card.evidenceA)
+      const c = side(r.card.evidenceB)
+      const crossTopic = tally(a, c, r.action)
+      bridges.push({
+        id: r.card.id,
+        revision: r.card.revision,
+        status: r.action,
+        answeredAt: r.answeredAt,
+        conclusion: r.card.conclusion,
+        relatedKeywords: r.card.relatedKeywords,
+        a,
+        b: c,
+        externalKnowledge: r.card.externalKnowledge,
+        crossTopic,
+        evidenceLost: !r.intact,
       })
     }
     bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt) || x.id.localeCompare(y.id))
+    // 확인 전 연결: 답 대기 추천의 주제 쌍별 수 (결론은 주지 않는다)
+    /** @type {Map<string, { a: { id: string, name: string }, b: { id: string, name: string }, count: number, crossTopic: boolean }>} */
+    const pending = new Map()
+    for (const r of store.listRecommendations?.().recommendations ?? []) {
+      if (r.status !== 'pending') continue
+      const [a, c] = [r.topicA, r.topicB].sort((x, y) => x.id.localeCompare(y.id))
+      const key = `${a.id}~${c.id}`
+      const got = pending.get(key)
+      if (got) got.count++
+      else pending.set(key, { a, b: c, count: 1, crossTopic: a.id !== c.id })
+    }
+    const pendingList = [...pending.entries()]
+      .sort(([x], [y]) => x.localeCompare(y))
+      .map(([, v]) => v)
     return {
       topics: roots.map((t) => ({ id: t.id, name: t.name, ...counts.get(t.id) })),
       unassigned: counts.get(UNASSIGNED.id),
       bridges: bridges.slice(0, 500),
+      pending: pendingList,
       summary: {
         understood: bridges.filter((x) => x.status === 'understood').length,
         confused: bridges.filter((x) => x.status === 'confused').length,
-        known: set.known,
+        known: bridges.filter((x) => x.status === 'known').length,
         evidenceLost,
+        pending: pendingList.reduce((n, x) => n + x.count, 0),
       },
     }
   }
@@ -660,6 +827,7 @@ const FIXTURE_SET = {
   ],
   known: 4,
   evidenceLost: 1,
+  pending: 6,
 }
 
 /** @type {DemoSet} 주제 1개: 운영체제 안의 연결만 있다 */
@@ -716,6 +884,7 @@ const SINGLE_SET = {
   ],
   known: 1,
   evidenceLost: 0,
+  pending: 2,
 }
 
 /** @type {DemoSet} 주제 12개, 연결 46개 (주제 안 연결 5개, 미분류 연결 3개) */
@@ -1534,4 +1703,5 @@ const MANY_SET = {
   ],
   known: 6,
   evidenceLost: 2,
+  pending: 12,
 }

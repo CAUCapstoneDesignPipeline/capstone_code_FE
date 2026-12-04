@@ -6,8 +6,7 @@ import {
   isRecommendationStale,
   sendRecommendationFeedback,
 } from '../api'
-import type { Recommendation } from '../api'
-import { markStale, type RecommendationAnswer } from '../lib/recommendations'
+import { STALE_ANSWER_TOAST, type RecommendationAnswer } from '../lib/recommendations'
 import { keys, onRecommendationJobPolled, submitRecommendationAnswer } from './queries'
 
 vi.mock('../api', async (importOriginal) => ({
@@ -37,26 +36,15 @@ describe('추천 답 보내기', () => {
 
   it('409 RECOMMENDATION_STALE이면 답 기록에 남지 않고, stale로 판단할 수 있는 오류를 던진다', async () => {
     send.mockRejectedValue(
-      new ApiError('RECOMMENDATION_STALE', '근거가 바뀌어 답할 수 없습니다.', 409),
+      new ApiError('RECOMMENDATION_STALE', '근거 문장이 노트에서 사라져 답할 수 없습니다.', 409),
     )
     const error = await submitRecommendationAnswer(qc, 'b', 'understood').catch((e: unknown) => e)
     expect(isRecommendationStale(error)).toBe(true)
     expect(answers()).toEqual({})
     expect(sending()).toEqual({})
 
-    // 패널은 이 오류를 받아 카드를 stale로 바꾼다 (답 버튼이 막힌다)
-    const cards = [
-      { id: 'a', freshness: 'current' },
-      { id: 'b', freshness: 'current' },
-      { id: 'c', freshness: 'evidence_lost' },
-    ] as Recommendation[]
-    expect(markStale(cards, 'b').map((r) => r.freshness)).toEqual([
-      'current',
-      'stale',
-      'evidence_lost',
-    ])
-    // 이미 막힌 카드는 그 상태를 둔다
-    expect(markStale(cards, 'c')[2].freshness).toBe('evidence_lost')
+    // 패널은 이 오류를 받아 카드를 거두고(closeCard) 이유를 알린다. 답할 수 없는 카드는 두지 않는다
+    expect(STALE_ANSWER_TOAST).toBe('근거 문장이 노트에서 사라져 이 추천을 거뒀습니다.')
   })
 
   it('409 REVIEW_CONFLICT는 stale이 아니라 이미 답한 추천으로 판단한다', async () => {

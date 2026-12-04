@@ -1,6 +1,6 @@
 import { useCallback, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Topic } from '../../api'
-import { CountBadge } from '../../components/Badge'
+import { CandidateCountBadge, CountBadge } from '../../components/Badge'
 import { ContextMenu } from '../../components/ContextMenu'
 import { Icon } from '../../components/Icon'
 import { useNotesIn, useRenameTopic } from '../../data/queries'
@@ -34,6 +34,10 @@ interface Props {
   onDropNote: (drag: NoteDrag) => void
   selectedNoteId: string | null
   onSelectNote: (noteId: string) => void
+  /** 이 주제와 하위 주제의 노트가 근거인 답 대기 추천 수. 접혀 있을 때만 줄에 보인다 (design.md 발견) */
+  waiting?: number
+  /** 노트 id → 그 노트가 근거인 답 대기 추천 수 (노트 줄의 candidate-count 배지) */
+  waitingByNote?: ReadonlyMap<string, number>
 }
 
 /**
@@ -116,6 +120,8 @@ export function TopicNode(props: Props) {
           <Icon name={topic ? 'topic' : 'unassigned'} />
           <span className={styles.label}>{label}</span>
           <CountBadge count={count} />
+          {/* 펼치면 노트 줄마다 보이므로 접혀 있을 때만 합계를 함께 보인다 */}
+          {!expanded && (props.waiting ?? 0) > 0 && <CandidateCountBadge count={props.waiting!} />}
         </button>
       )}
       {menu && topic && (
@@ -166,6 +172,7 @@ export function TopicNode(props: Props) {
           topicId={topic?.id ?? null}
           selectedNoteId={props.selectedNoteId}
           onSelectNote={props.onSelectNote}
+          waitingByNote={props.waitingByNote}
         />
       )}
     </li>
@@ -178,10 +185,17 @@ interface NoteListProps {
   topicId: string | null
   selectedNoteId: string | null
   onSelectNote: (noteId: string) => void
+  waitingByNote?: ReadonlyMap<string, number>
 }
 
-/** Figma TreeItem Kind=note: 24px 들여쓰기 + 노트 아이콘 */
-function NoteList({ hasChildTopics, topicId, selectedNoteId, onSelectNote }: NoteListProps) {
+/** Figma TreeItem Kind=note: 24px 들여쓰기 + 노트 아이콘 (+ 답 대기 추천 수) */
+function NoteList({
+  hasChildTopics,
+  topicId,
+  selectedNoteId,
+  onSelectNote,
+  waitingByNote,
+}: NoteListProps) {
   const notes = useNotesIn(topicId)
 
   if (notes.isPending) return <p className={styles.notesStatus}>불러오는 중…</p>
@@ -207,6 +221,9 @@ function NoteList({ hasChildTopics, topicId, selectedNoteId, onSelectNote }: Not
           >
             <Icon name="note" />
             <span className={styles.label}>{n.title}</span>
+            {(waitingByNote?.get(n.id) ?? 0) > 0 && (
+              <CandidateCountBadge count={waitingByNote!.get(n.id)!} />
+            )}
           </button>
         </li>
       ))}

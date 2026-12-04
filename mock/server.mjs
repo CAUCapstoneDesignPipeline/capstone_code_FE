@@ -19,7 +19,7 @@
 //   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   주제 계층은 저장소(사이드바)를 따르고, 키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
 //   (경로가 없는 서버. 앱은 페이지 그래프로 돌아간다). Galaxy 검색(GET /graph/search?q=, 계약 GraphSearch · BE #144)도 이 옵션일 때만 있다.
-//   --graph-v2-demo [default|empty|one|single|many]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
+//   --graph-v2-demo [default|empty|pending|one|single|many]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
 //   (GET /features, GET /developer/features, PUT /developer/features/graph_v2)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있어 /graph/bridges가 404 NOT_FOUND다. PUT으로 켜면 200이다.
 //   플래그 graph_v2_starfield(다크 모드 3D 별 무리 배경)와 graph_v2_sand(라이트 모드 모래알 배경)도 같은 방법으로 켜고 끈다.
@@ -138,8 +138,24 @@ export function createStore(analysisOptions) {
     },
     analysisOptions,
   )
+  /** 노트가 지금 속한 최상위 주제 (미분류는 none) @param {string} noteId */
+  const rootTopicOf = (noteId) => {
+    const note = notes.get(noteId)
+    let topic = note?.topicId ? topics.get(note.topicId) : undefined
+    const seen = new Set()
+    while (topic && topic.parentId && topics.has(topic.parentId) && !seen.has(topic.id)) {
+      seen.add(topic.id)
+      topic = topics.get(topic.parentId)
+    }
+    return topic ? { id: topic.id, name: topic.name } : { id: 'none', name: '미분류' }
+  }
   const recommendations = createRecommendationQueue(
-    { getNote: (id) => notes.get(id), allNotes: () => [...notes.values()], now },
+    {
+      getNote: (id) => notes.get(id),
+      allNotes: () => [...notes.values()],
+      now,
+      topicOf: rootTopicOf,
+    },
     {
       runMs: analysisOptions?.runMs,
       fail: analysisOptions?.fail,
@@ -222,6 +238,10 @@ export function createStore(analysisOptions) {
     answeredKnowledge: () => recommendations.answeredKnowledge(),
     /** @param {any} card @param {string | null} [action] */
     registerRecommendation: (card, action) => recommendations.register(card, action),
+    /** 그래프 v2 데모의 연결: 답한 추천 (fakeRecommend answered) */
+    answeredRecommendations: () => recommendations.answered(),
+    /** GET /recommendations: 답할 수 있는 추천 전체 (docs api/rules.md "추천 노출과 답") */
+    listRecommendations: () => ({ recommendations: recommendations.open() }),
 
     /** 모든 깊이의 주제를 한 배열로. 앱이 parentId로 트리를 만든다 (docs Topic, BE #141) */
     listTopics() {
@@ -454,7 +474,6 @@ export function createStore(analysisOptions) {
       assertTitleFree(note.topicId, title, id)
       Object.assign(note, { title, body: text, version: note.version + 1, updatedAt: now() })
       analysis.inputChanged(note)
-      recommendations.refreshEvidence()
       return { ...note }
     },
 
@@ -462,7 +481,6 @@ export function createStore(analysisOptions) {
     deleteNote(id) {
       noteOr404(id)
       notes.delete(id)
-      recommendations.refreshEvidence()
       analysis.forget(id)
     },
 
@@ -552,9 +570,16 @@ export function createStore(analysisOptions) {
         throw new HttpError(500, 'INTERNAL', '답을 기록하지 못했습니다. (--fail-feedback)')
       const result = recommendations.feedback(id, action)
       if (result === 'missing') throw new HttpError(404, 'NOT_FOUND', '추천을 찾을 수 없습니다.')
-      // 근거가 바뀌었거나 사라진 추천 (11/04 회의, docs PR #22). 답을 기록하지 않는다
+      // 근거 문장이 지금 본문에 없는 추천. 답을 기록하지 않는다
       if (result === 'stale')
-        throw new HttpError(409, 'RECOMMENDATION_STALE', '근거가 바뀌어 답할 수 없습니다.')
+        throw new HttpError(
+          409,
+          'RECOMMENDATION_STALE',
+          '근거 문장이 노트에서 사라져 답할 수 없습니다.',
+          {
+            freshness: 'evidence_lost',
+          },
+        )
       // 최종 답(understood·known) 뒤 다른 답 (docs PR #22)
       if (result === 'conflict')
         throw new HttpError(409, 'REVIEW_CONFLICT', '이미 답한 추천입니다.')
@@ -889,6 +914,8 @@ function route(
   }
   if (resource === 'recommendation-jobs' && id && !sub && method === 'GET')
     return { status: 200, body: store.getRecommendationJob(id) }
+  if (resource === 'recommendations' && !id && method === 'GET')
+    return { status: 200, body: store.listRecommendations() }
   if (resource === 'recommendations' && id && sub === 'feedback' && method === 'POST')
     return (store.sendRecommendationFeedback(id, body), { status: 204 })
   if (resource === 'recommendations' && id && sub === 'chat' && method === 'POST')
@@ -964,7 +991,11 @@ export function createMockServer({
     // 실제 BE 주소(/api)와 Prism 주소(/) 모두 받는다.
     const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
     if (parts[0] === 'api') parts.shift()
-    if (parts[0] === 'developer' || (parts[0] === 'graph' && parts[1] === 'bridges'))
+    if (
+      parts[0] === 'developer' ||
+      (parts[0] === 'graph' && parts[1] === 'bridges') ||
+      (parts[0] === 'recommendations' && parts.length === 1)
+    )
       res.setHeader('Cache-Control', 'no-store')
 
     /** @type {Reply} */

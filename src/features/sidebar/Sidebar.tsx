@@ -3,14 +3,24 @@ import type { Topic } from '../../api'
 import { Button, PanelToggleButton } from '../../components/Button'
 import { Icon } from '../../components/Icon'
 import { useToast } from '../../components/toastContext'
+import { CandidateCountBadge } from '../../components/Badge'
 import {
+  useAllNotes,
+  useCapabilities,
   useCreateTopic,
   useFeatures,
   useMoveNote,
   useNoteTopicId,
+  useOpenRecommendations,
+  useRecommendationAnswers,
   useSwapTopicOrder,
   useTopics,
 } from '../../data/queries'
+import {
+  waitingCountsByNote,
+  waitingCountsByTopic,
+  waitingRecommendations,
+} from '../../lib/openRecommendations'
 import { ImportDialog } from '../import/ImportDialog'
 import { summarize, useImportRunner } from '../import/useImportRunner'
 import { moveNoteErrorMessage } from '../../lib/errorMessages'
@@ -37,6 +47,10 @@ interface Props {
   onOpenGraph: () => void
   /** 전체 그래프 v2를 연다 (기능 플래그 graph_v2가 켜진 때만 항목이 보인다) */
   onOpenGraphV2: () => void
+  /** "발견"(답 대기 추천 모아 보기)을 보고 있는지 */
+  discoverOpen: boolean
+  /** "발견"을 연다 */
+  onOpenDiscover: () => void
   /** 트리에 새 주제 입력칸을 띄웠는지 (빈 화면의 "새 주제" 버튼과 공유) */
   addingTopic: boolean
   onAddingTopicChange: (adding: boolean) => void
@@ -54,6 +68,7 @@ const nodeKey = (topicId: string | null) => topicId ?? 'none'
 
 const SEARCH_MAX = 100
 const SEARCH_DELAY_MS = 300
+const NO_RECOMMENDATIONS: never[] = []
 
 /** Figma W1-05 Sidebar: 머리 · 검색 · "주제" · 트리 · 미분류 · (아래) 가져오기 · 새 주제 · 새 노트 */
 export function Sidebar(props: Props) {
@@ -77,7 +92,26 @@ export function Sidebar(props: Props) {
   const toast = useToast()
   const selectedTopicId = useNoteTopicId(selectedNoteId)
   // 그래프를 보는 동안에는 트리에서 노트를 강조하지 않는다
-  const currentNoteId = graphOpen ? null : selectedNoteId
+  const currentNoteId = graphOpen || props.discoverOpen ? null : selectedNoteId
+
+  // 답 대기 추천 수 (design.md 발견): 노트 줄, 접힌 주제 줄, "발견". 분석이 끝나도 알림 없이 수만 바뀐다
+  const discoveries = useCapabilities()?.discoveriesEnabled === true
+  const open = useOpenRecommendations(discoveries)
+  const { answers } = useRecommendationAnswers()
+  const openList = open.data?.recommendations ?? NO_RECOMMENDATIONS
+  const waitingTotal = useMemo(
+    () => waitingRecommendations(openList, answers).length,
+    [openList, answers],
+  )
+  const waitingByNote = useMemo(() => waitingCountsByNote(openList, answers), [openList, answers])
+  // 접힌 주제 줄의 합계는 노트의 주제를 알아야 센다. 답 대기 추천이 있을 때만 모든 노트를 받는다
+  const allNotes = useAllNotes(discoveries && waitingTotal > 0)
+  const waitingByTopic = useMemo(() => {
+    if (!allNotes.data || !topics.data) return new Map<string, number>()
+    const noteTopic = new Map(allNotes.data.map((n) => [n.id, n.topicId]))
+    const parentOf = new Map(topics.data.topics.map((t) => [t.id, t.parentId]))
+    return waitingCountsByTopic(openList, answers, noteTopic, parentOf)
+  }, [allNotes.data, topics.data, openList, answers])
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [deletingTopic, setDeletingTopic] = useState<Topic | null>(null)
   const [movingTopic, setMovingTopic] = useState<Topic | null>(null)
@@ -198,6 +232,8 @@ export function Sidebar(props: Props) {
         onDropNote={(drag) => handleDropNote(topicId, drag)}
         selectedNoteId={currentNoteId}
         onSelectNote={onSelectNote}
+        waiting={waitingByTopic.get(nodeKey(topicId)) ?? 0}
+        waitingByNote={waitingByNote}
       />
     )
   }
@@ -243,7 +279,24 @@ export function Sidebar(props: Props) {
           />
         ) : (
           <>
-            {/* W3-13: 검색 바로 아래 "전체 그래프" (위에 붙던 "발견" 이름은 뺐다) */}
+            {/* 검색 바로 아래 "발견": 답 대기 추천을 모아 본다 (design.md 발견, #107) */}
+            {discoveries && (
+              <ul className={styles.list} aria-label="발견">
+                <li>
+                  <button
+                    type="button"
+                    className={styles.item}
+                    aria-current={props.discoverOpen}
+                    onClick={props.onOpenDiscover}
+                  >
+                    <Icon name="compass" />
+                    <span className={styles.label}>발견</span>
+                    {waitingTotal > 0 && <CandidateCountBadge count={waitingTotal} />}
+                  </button>
+                </li>
+              </ul>
+            )}
+            {/* W3-13: "전체 그래프" */}
             <ul className={styles.list} aria-label="그래프">
               <li>
                 <button

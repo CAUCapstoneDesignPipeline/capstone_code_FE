@@ -117,6 +117,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
         sourceUrl: 'https://dev.mysql.com/doc/refman/8.4/en/innodb-parameters.html',
       },
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '5d6c5659-9ebc-5825-b428-e35927b59249',
@@ -156,6 +157,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: 'bf8a2549-bd61-5990-be2a-fb11d32f8bb6',
@@ -195,6 +197,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '5692f482-0913-50cc-96d9-080402e812b3',
@@ -236,6 +239,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
         sourceUrl: 'https://www.postgresql.org/docs/current/runtime-config-wal.html',
       },
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '249c5cdc-0478-58c3-bcda-5353e11a3cc0',
@@ -275,6 +279,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: 'cc3c65eb-5b5c-54f9-aa6e-aa61a73a214d',
@@ -316,6 +321,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
         sourceUrl: 'https://www.rfc-editor.org/rfc/rfc8446',
       },
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '717b6c5c-d8a7-5dbe-9c42-7990ed587c25',
@@ -355,6 +361,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '5479c139-22fd-5ba9-a13e-8f426eb86aff',
@@ -393,6 +400,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '7a6f0e2a-115a-53d8-9bab-942853908346',
@@ -431,6 +439,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '323ab5aa-1af2-550e-bc63-0be66bdb3aa1',
@@ -470,6 +479,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
     },
     {
       id: '4ed6743d-48a0-5ce9-9ec0-31511b9a879e',
@@ -508,6 +518,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: false,
+      evidenceLost: false,
     },
     {
       id: '5eb4b342-955b-56f8-928b-c2a2aac21a65',
@@ -546,6 +557,7 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: false,
+      evidenceLost: false,
     },
     {
       id: '6312696b-62f6-5ef8-8928-2a9fabc75060',
@@ -584,6 +596,27 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
       },
       externalKnowledge: null,
       crossTopic: true,
+      evidenceLost: false,
+    },
+  ],
+  pending: [
+    {
+      a: { id: '05889df7-3cbf-5bd3-886c-4c7aa02b1ac5', name: '인공지능' },
+      b: { id: '3a75d86e-318f-5966-a352-753a1aac510a', name: '데이터사이언스' },
+      count: 3,
+      crossTopic: true,
+    },
+    {
+      a: { id: '9c00b054-e3fd-5f6a-8a80-0f16b44f92c3', name: '보안' },
+      b: { id: 'd209413c-3628-5cd4-b731-b8d6d3e4f152', name: '운영체제' },
+      count: 2,
+      crossTopic: true,
+    },
+    {
+      a: { id: 'bfdce372-6158-5ad5-91e9-a3e3b712f87a', name: '네트워크' },
+      b: { id: 'bfdce372-6158-5ad5-91e9-a3e3b712f87a', name: '네트워크' },
+      count: 1,
+      crossTopic: false,
     },
   ],
   summary: {
@@ -591,5 +624,6 @@ export const BRIDGE_GRAPH_EXAMPLE: BridgeGraph = {
     confused: 2,
     known: 4,
     evidenceLost: 1,
+    pending: 6,
   },
 }

@@ -182,13 +182,16 @@ export function fieldInput(model: BridgeModel): StarfieldInput {
       noteCount: n.noteCount,
       connected: n.connected,
     })),
-    links: model.links.map((l) => ({
-      id: l.id,
-      sourceId: l.sourceId,
-      targetId: l.targetId,
-      count: l.count,
-      confusedCount: l.confusedCount,
-    })),
+    // 배경의 흐름은 답한 연결만 만든다. 확인 전 연결만 있는 쌍은 흐르지 않는다
+    links: model.links
+      .filter((l) => l.count > 0)
+      .map((l) => ({
+        id: l.id,
+        sourceId: l.sourceId,
+        targetId: l.targetId,
+        count: l.count,
+        confusedCount: l.confusedCount,
+      })),
   }
 }
 

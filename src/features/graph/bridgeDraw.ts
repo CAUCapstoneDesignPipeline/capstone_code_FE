@@ -1,6 +1,8 @@
 // 전체 그래프 v2의 한 프레임을 그린다 (설계서 4.6 "그리기"). 상태는 BridgeCanvas의 엔진이 갖고, 여기는 받은 장면을 그리기만 한다.
 // 순서: 선의 번짐 → 선 → 빛 점 → 노드 후광 → 노드 → (화면 좌표로) 선의 숫자, 주제 이름.
-import type { BridgeLink, BridgeNode } from './bridges'
+// 한 주제 쌍은 가닥 셋까지 그린다. 색이 아니라 선 모양으로 구분한다 (design.md 발견):
+// 이해함은 실선(이해 안 됨이 섞이면 가운데에 점선), 알고 있던 내용은 가는 실선, 확인 전은 가는 점선과 "확인할 연결 N".
+import type { BridgeLink, BridgeNode, StrandKind } from './bridges'
 import type { BridgeLayout } from './bridgeGeometry'
 import { HALO_SPREAD, rgba, type BridgePalette, type NodeSprite, type Rgb } from './bridgeSprites'
 
@@ -42,6 +44,13 @@ export interface SceneNode {
 
 export interface SceneLink {
   link: BridgeLink
+  kind: StrandKind
+  /** 이 가닥의 수 (answered면 이해함·이해 안 됨, known이면 알고 있던 내용, pending이면 확인 전) */
+  count: number
+  /** 같은 쌍에서 몇 번째 가닥인지 (0부터) */
+  lane: number
+  /** 곡선을 원의 중심 쪽으로 당기는 비율 (strandPull) */
+  pull: number
   a: SceneNode
   b: SceneNode
   /** a의 색에서 b의 색으로 가는 색 띠 (blendStops) */
@@ -187,7 +196,7 @@ function linkPasses(scene: Scene): LinkPass[] {
     const last = link.colors.length - 1
     link.colors.forEach((color, i) => gradient.addColorStop(i / last, color))
     let blink = 1
-    if (link.link.confusedCount > 0 && scene.motion) {
+    if (link.kind === 'answered' && link.link.confusedCount > 0 && scene.motion) {
       const depth = 0.5 * (1 - 0.65 * scene.quiet) * (1 - 0.6 * Math.min(1, hot))
       blink = 1 - depth * (0.5 - 0.5 * Math.cos(TAU * (scene.time / 3.6 + link.phase)))
     }
@@ -222,7 +231,9 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
   ctx.setLineDash([])
   ctx.globalCompositeOperation = palette.glow
   for (const p of passes) {
-    const lift = 0.5 + p.link.emph * 0.2 + p.hot * 0.9
+    // 확인 전 가닥은 번지지 않는다 (아직 확인한 지식이 아니다). 알고 있던 내용은 옅게 번진다
+    if (p.link.kind === 'pending') continue
+    const lift = (0.5 + p.link.emph * 0.2 + p.hot * 0.9) * (p.link.kind === 'known' ? 0.45 : 1)
     const a = p.alpha * p.blink * lift
     if (a <= 0.003) continue
     ctx.strokeStyle = p.gradient
@@ -244,6 +255,27 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
     )
     ctx.strokeStyle = p.gradient
     ctx.lineWidth = p.width
+    if (link.kind === 'pending') {
+      // 확인 전: 가는 점선. 움직임을 켜 두면 점선이 천천히 흘러 확인할 곳임을 알린다
+      ctx.globalAlpha = p.alpha * Math.min(1, core * 0.82 + p.hot * 0.25)
+      ctx.lineCap = 'butt'
+      const dash = Math.max(3, p.width * 2.6)
+      ctx.setLineDash([dash, dash * 1.45])
+      ctx.lineDashOffset = scene.motion ? -(scene.travel * 0.35) % (dash * 2.45) : 0
+      trace(ctx, link.points, p.t0, p.tip)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.lineDashOffset = 0
+      ctx.lineCap = 'round'
+      continue
+    }
+    if (link.kind === 'known') {
+      // 알고 있던 내용: 가는 실선
+      ctx.globalAlpha = p.alpha * core * 0.9
+      trace(ctx, link.points, p.t0, p.tip)
+      ctx.stroke()
+      continue
+    }
     const confused = link.link.confusedCount
     if (confused <= 0) {
       ctx.globalAlpha = p.alpha * core
@@ -252,7 +284,7 @@ function drawLinks(scene: Scene, passes: LinkPass[]) {
       continue
     }
     // 이해 안 됨이 섞인 선: 가운데에 점선 구간을 넣는다. 모두 이해 안 됨이면 전체가 점선이다
-    const share = confused / Math.max(1, link.link.count)
+    const share = confused / Math.max(1, link.count)
     const span = share >= 1 ? 1 : Math.max(0.38, share * 0.9)
     const lo = share >= 1 ? p.t0 : 0.5 - span / 2
     const hi = share >= 1 ? p.t1 : 0.5 + span / 2
@@ -327,13 +359,14 @@ function drawSparks(scene: Scene, passes: LinkPass[]) {
       stamp(scene, link, p.tip, dotSize * 1.5, p.alpha * head * crowd, true)
     }
     // 새로 생긴 선을 한 번 훑는 빛
-    if (link.flash >= 0) {
+    if (link.flash >= 0 && link.kind !== 'pending') {
       const at = p.t0 + span * easeInOutCubic(link.flash)
       stamp(scene, link, at, dotSize * 1.7, p.alpha * Math.sin(Math.PI * link.flash) * crowd, true)
     }
     // 이해함 선을 따라 천천히 흐르는 빛 점 (선당 최대 5개)
+    if (link.kind !== 'answered') continue
     if (!scene.motion || link.dots <= 0.01 || link.link.confusedCount > 0) continue
-    const count = Math.min(perLink, Math.max(1, link.link.count))
+    const count = Math.min(perLink, Math.max(1, link.count))
     const lit = link.emph < 0 ? 1 + link.emph : 1
     const fade = 14 / Math.max(40, link.length)
     for (let j = 0; j < count; j++) {
@@ -417,6 +450,34 @@ function drawNodes(scene: Scene) {
       const m = ctx.measureText(text)
       ctx.fillText(text, bx, by + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
     }
+
+    // 주제 안 확인 전 연결 수 배지 (아래쪽 테두리, 점선 테두리). 답한 배지와 테두리 모양으로 구분한다
+    const waiting = n.node.pendingInternal
+    if (waiting > 0) {
+      const br = layout.compact ? 7.5 : 8.5
+      const bx = n.x + r * Math.SQRT1_2 * (n.label.dx > 0.3 ? -1 : 1)
+      // 이름이 아래에 놓인 노드는 배지를 위로 올려 이름과 겹치지 않게 한다 (안 연결 배지의 반대편)
+      const by = n.label.dy > 0.3 ? n.y - r * Math.SQRT1_2 : n.y + r * Math.SQRT1_2
+      const onTop = n.label.dy > 0.3 && inner > 0
+      const x = onTop ? n.x - r * Math.SQRT1_2 * (n.label.dx > 0.3 ? -1 : 1) : bx
+      ctx.globalAlpha = alpha * (n.emph < 0 ? 1 + n.emph * 0.5 : 1)
+      ctx.fillStyle = rgba(palette.raised)
+      ctx.beginPath()
+      ctx.arc(x, by, br, 0, TAU)
+      ctx.fill()
+      ctx.strokeStyle = rgba(palette.ink, dark ? 0.72 : 0.62)
+      ctx.lineWidth = 1.25
+      ctx.setLineDash([2.2, 2])
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.fillStyle = rgba(palette.ink)
+      ctx.font = `600 ${waiting > 9 ? br * 1.05 : br * 1.25}px ${palette.font}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'alphabetic'
+      const text = waiting > 99 ? '99+' : String(waiting)
+      const m = ctx.measureText(text)
+      ctx.fillText(text, x, by + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
+    }
   }
   ctx.globalAlpha = 1
 }
@@ -448,21 +509,29 @@ function drawLabels(scene: Scene) {
   for (const link of scene.links) {
     const alpha = link.label * link.presence * (link.emph < 0 ? 1 + link.emph * 0.7 : 1)
     if (alpha <= 0.01 || link.drawn < 1) continue
+    const pending = link.kind === 'pending'
     const [wx, wy] = pointAt(link.points, 0.5)
     const x = wx * view.k + view.x
     const y = wy * view.k + view.y
-    const text = String(link.link.count)
+    // 확인 전은 결론 없이 수만 보인다. 좁은 화면에서는 짧게 쓴다
+    const text = pending
+      ? `${layout.compact ? '확인' : '확인할 연결'} ${link.count}`
+      : String(link.count)
+    ctx.font = `${pending ? 500 : 600} ${pending ? pill * 0.94 : pill}px ${palette.font}`
     const m = ctx.measureText(text)
     const h = pill + 6
-    const w = Math.max(h, m.width + 9)
+    const w = Math.max(h, m.width + (pending ? 14 : 9))
     ctx.globalAlpha = alpha
     roundRect(ctx, x - w / 2, y - h / 2, w, h, h / 2)
     ctx.fillStyle = rgba(palette.raised, dark ? 0.94 : 0.97)
     ctx.fill()
-    ctx.strokeStyle = rgba(palette.ink, dark ? 0.34 : 0.26)
+    ctx.strokeStyle = rgba(palette.ink, pending ? (dark ? 0.62 : 0.5) : dark ? 0.34 : 0.26)
     ctx.lineWidth = 1
+    // 확인 전 수는 점선 테두리로 답한 연결의 수와 구분한다
+    if (pending) ctx.setLineDash([3, 2.5])
     ctx.stroke()
-    ctx.fillStyle = rgba(palette.ink)
+    ctx.setLineDash([])
+    ctx.fillStyle = rgba(palette.ink, pending ? 0.86 : 1)
     ctx.fillText(text, x, y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
   }
 

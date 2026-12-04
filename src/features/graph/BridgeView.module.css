@@ -178,6 +178,90 @@
   border-top-style: dashed;
 }
 
+/* 알고 있던 내용: 가는 실선. 확인 전: 가는 점선 (캔버스의 가닥과 같은 모양) */
+.thin {
+  border-top-width: 1px;
+}
+
+.dotted {
+  border-top-style: dashed;
+  opacity: 0.85;
+}
+
+/* 답한 연결이 없고 확인할 연결만 있을 때: 캔버스 위쪽 가운데의 안내 (선을 가리지 않게 가운데를 비운다) */
+.pendingHint {
+  position: absolute;
+  top: var(--space-16);
+  left: 50%;
+  margin: 0;
+  padding: 6px var(--space-12);
+  border: 1px dashed var(--color-border-ghost);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* 패널 위쪽: 확인할 연결 카드 */
+.pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-bottom: var(--space-12);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.pendingHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.pendingPager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.pagerButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pagerButton:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+.pagerButton:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+.pendingCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12) var(--space-12);
+  border: 1px dashed var(--color-border-ghost);
+  border-radius: var(--radius-card);
+  background: var(--color-canvas);
+}
+
+.pendingActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
 .zoomBar {
   position: absolute;
   bottom: var(--space-16);
@@ -320,6 +404,41 @@
   border-color: var(--color-status-danger);
   border-style: dashed;
   background: none;
+}
+
+/* 알고 있던 내용은 가는 테두리의 빈 점 (글자로도 적는다) */
+.markerKnown {
+  border-width: 1px;
+  background: none;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+}
+
+.knownTag {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+}
+
+/* design.md Badge evidence-lost: border-ghost 테두리 + 경고 아이콘 */
+.lostBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-pill);
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+}
+
+.lostBadge > :first-child {
+  width: 12px;
+  height: 12px;
 }
 
 .bridgeSummary {

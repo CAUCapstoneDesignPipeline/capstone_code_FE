@@ -10,7 +10,13 @@ import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } 
 import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import '../../index.css'
-import type { Bridge, BridgeGraph, BridgeStatus, BridgeTopic } from '../../api/bridges'
+import type {
+  Bridge,
+  BridgeGraph,
+  BridgePending,
+  BridgeStatus,
+  BridgeTopic,
+} from '../../api/bridges'
 import { setThemePref, useTheme } from '../../lib/theme'
 import { TOPIC_SLOTS, type TopicColorKey } from '../../lib/topicColors'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
@@ -48,6 +54,8 @@ function withCounts(graph: BridgeGraph): BridgeGraph {
       ...graph.summary,
       understood: graph.bridges.filter((b) => b.status === 'understood').length,
       confused: graph.bridges.filter((b) => b.status === 'confused').length,
+      known: graph.bridges.filter((b) => b.status === 'known').length,
+      pending: graph.pending.reduce((n, p) => n + p.count, 0),
     },
   }
 }
@@ -81,6 +89,7 @@ function makeBridge(
     b: side(b, 'b'),
     externalKnowledge: null,
     crossTopic: a.id !== b.id,
+    evidenceLost: index % 23 === 5,
   }
 }
 
@@ -117,7 +126,8 @@ function manyGraph(): BridgeGraph {
       pair += 1
       const count = 1 + ((i * 3 + j * 7) % 5) + (pair % 9 === 0 ? 4 : 0)
       for (let c = 0; c < count; c++) {
-        const status: BridgeStatus = (pair + c * 2) % 7 === 0 ? 'confused' : 'understood'
+        const status: BridgeStatus =
+          (pair + c * 2) % 7 === 0 ? 'confused' : (pair + c) % 5 === 0 ? 'known' : 'understood'
         const answeredAt = new Date(start + index * 19 * 3600 * 1000).toISOString()
         bridges.push(makeBridge(index, topics[i], topics[j], status, answeredAt))
         index += 1
@@ -128,11 +138,23 @@ function manyGraph(): BridgeGraph {
     bridges.push(makeBridge(index + c, topics[0], topics[0], 'understood', '2026-08-20T00:00:00Z'))
   }
   bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt))
+  // 확인 전 연결: 네 칸 건너 주제 쌍마다, 그리고 첫 주제 안에 몇 개
+  const pending: BridgePending[] = []
+  for (let i = 0; i + 4 < topics.length; i += 2) {
+    const [a, b] = [topics[i], topics[i + 4]].sort((x, y) => x.id.localeCompare(y.id))
+    pending.push({ a, b, count: 1 + (i % 3), crossTopic: true })
+  }
+  pending.push({ a: topics[2], b: topics[2], count: 2, crossTopic: false })
   return withCounts({
     topics,
     unassigned: { noteCount: 0, ...ZERO },
     bridges,
-    summary: { understood: 0, confused: 0, known: 6, evidenceLost: 0 },
+    pending: pending.map((p) => ({
+      ...p,
+      a: { id: p.a.id, name: p.a.name },
+      b: { id: p.b.id, name: p.b.name },
+    })),
+    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 2, pending: 0 },
   })
 }
 
@@ -161,7 +183,8 @@ function ringGraph(n: number): BridgeGraph {
     topics,
     unassigned: { noteCount: 0, ...ZERO },
     bridges,
-    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+    pending: [],
+    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0, pending: 0 },
   })
 }
 
@@ -175,6 +198,10 @@ const VARIANTS = {
   example: { label: '예시 응답', graph: () => BRIDGE_GRAPH_EXAMPLE },
   empty: {
     label: '연결 0개',
+    graph: () => withCounts({ ...BRIDGE_GRAPH_EXAMPLE, bridges: [], pending: [] }),
+  },
+  pending: {
+    label: '확인 전 연결만',
     graph: () => withCounts({ ...BRIDGE_GRAPH_EXAMPLE, bridges: [] }),
   },
   one: {

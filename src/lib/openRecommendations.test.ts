@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest'
+import type { OpenRecommendation } from '../api'
+import {
+  cardsForNote,
+  discoveryGroups,
+  topicPairId,
+  waitingCountsByNote,
+  waitingCountsByTopic,
+  waitingForSelection,
+} from './openRecommendations'
+
+const OS = { id: 'os', name: '운영체제' }
+const DB = { id: 'db', name: '데이터베이스' }
+const NONE = { id: 'none', name: '미분류' }
+
+function rec(
+  id: string,
+  a: string,
+  b: string,
+  topicA = OS,
+  topicB = DB,
+  extra: Partial<OpenRecommendation> = {},
+): OpenRecommendation {
+  const ev = (noteId: string) => ({
+    noteId,
+    noteTitle: `${noteId} 제목`,
+    noteVersion: 1,
+    startOffset: 0,
+    endOffset: 2,
+    quote: `${noteId} 문장`,
+  })
+  return {
+    id,
+    revision: 1,
+    freshness: 'current',
+    evidenceA: ev(a),
+    evidenceB: ev(b),
+    externalKnowledge: null,
+    conclusion: `${id} 결론`,
+    relatedKeywords: [],
+    status: 'pending',
+    topicA,
+    topicB,
+    createdAt: '2026-12-01T00:00:00Z',
+    ...extra,
+  }
+}
+
+describe('노트 패널의 카드 (cardsForNote)', () => {
+  it('근거 B 쪽 노트를 열어도 카드가 오고, 근거 A가 그 노트가 되게 돌린다', () => {
+    const list = [rec('r1', 'p', 'q'), rec('r2', 'x', 'y')]
+    expect(cardsForNote(list, 'p').map((c) => c.evidenceA.noteId)).toEqual(['p'])
+    const fromB = cardsForNote(list, 'q')
+    expect(fromB.map((c) => [c.id, c.evidenceA.noteId, c.evidenceB.noteId])).toEqual([
+      ['r1', 'q', 'p'],
+    ])
+    // 목록 항목의 덧붙은 값(status, topicA 등)은 카드에 넣지 않는다
+    expect(Object.keys(fromB[0]).sort()).toEqual(
+      [
+        'conclusion',
+        'evidenceA',
+        'evidenceB',
+        'externalKnowledge',
+        'freshness',
+        'id',
+        'relatedKeywords',
+        'revision',
+      ].sort(),
+    )
+  })
+
+  it('이해가 안 됨만 남긴 추천도 패널에는 남는다', () => {
+    const list = [rec('r1', 'p', 'q', OS, DB, { status: 'confused' })]
+    expect(cardsForNote(list, 'p')).toHaveLength(1)
+  })
+})
+
+describe('답 대기 수 (사이드바)', () => {
+  it('노트마다 그 노트가 근거인 답 대기 추천을 센다. 이해가 안 됨과 이 화면에서 답한 추천은 뺀다', () => {
+    const list = [
+      rec('r1', 'p', 'q'),
+      rec('r2', 'p', 'r'),
+      rec('r3', 'p', 'q', OS, DB, { status: 'confused' }),
+      rec('r4', 'q', 'r'),
+    ]
+    const counts = waitingCountsByNote(list, { r4: 'understood' })
+    expect(Object.fromEntries(counts)).toEqual({ p: 2, q: 1, r: 1 })
+  })
+
+  it('주제 합계는 하위 주제의 노트까지 위로 올려 세고, 한 추천은 한 주제에 한 번만 센다', () => {
+    const list = [rec('r1', 'p', 'q'), rec('r2', 'q', 'u')]
+    const noteTopic = new Map<string, string | null>([
+      ['p', 'mem'],
+      ['q', 'os'],
+      ['u', null],
+    ])
+    const parentOf = new Map<string, string | null>([
+      ['mem', 'os'],
+      ['os', null],
+    ])
+    const counts = waitingCountsByTopic(list, {}, noteTopic, parentOf)
+    expect(Object.fromEntries(counts)).toEqual({ os: 2, mem: 1, none: 1 })
+  })
+})
+
+describe('"발견" 묶음', () => {
+  it('주제 쌍으로 묶고, 많은 묶음부터. 한 주제 안은 "안"으로, 미분류는 뒤에 쓴다', () => {
+    const list = [
+      rec('r1', 'p', 'q', OS, DB),
+      rec('r2', 'p', 'q', DB, OS, { createdAt: '2026-12-02T00:00:00Z' }),
+      rec('r3', 'p', 'q', OS, OS),
+      rec('r4', 'p', 'q', NONE, DB),
+      rec('r5', 'p', 'q', OS, DB, { status: 'confused' }),
+    ]
+    const groups = discoveryGroups(list, {})
+    expect(groups.map((g) => [g.title, g.items.map((r) => r.id)])).toEqual([
+      ['운영체제 – 데이터베이스', ['r1', 'r2']],
+      ['데이터베이스 – 미분류', ['r4']],
+      ['운영체제 안', ['r3']],
+    ])
+    expect(groups[0].id).toBe(topicPairId('db', 'os'))
+  })
+
+  it('답한 추천은 바로 빠진다', () => {
+    expect(discoveryGroups([rec('r1', 'p', 'q')], { r1: 'known' })).toEqual([])
+  })
+})
+
+describe('그래프 v2 패널의 카드 (waitingForSelection)', () => {
+  const list = [
+    rec('r1', 'p', 'q', OS, DB),
+    rec('r2', 'p', 'q', DB, DB),
+    rec('r3', 'p', 'q', OS, OS),
+  ]
+
+  it('선을 고르면 그 주제 쌍의 답 대기 추천', () => {
+    const picked = waitingForSelection(list, {}, { kind: 'link', id: topicPairId('os', 'db') })
+    expect(picked.map((r) => r.id)).toEqual(['r1'])
+  })
+
+  it('주제를 고르면 그 주제에 닿은 추천. 고른 주제가 근거 A 쪽이 되게 돌린다', () => {
+    const picked = waitingForSelection(list, {}, { kind: 'topic', id: 'db' })
+    expect(picked.map((r) => [r.id, r.topicA.id, r.evidenceA.noteId])).toEqual([
+      ['r1', 'db', 'q'],
+      ['r2', 'db', 'p'],
+    ])
+  })
+})

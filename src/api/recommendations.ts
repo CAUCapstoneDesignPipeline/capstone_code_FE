@@ -1,6 +1,11 @@
 import { openStream, request } from './client'
 import { readSse } from './sse'
-import type { RecommendationChatRequest, RecommendationFeedback, RecommendationJob } from './types'
+import type {
+  OpenRecommendationList,
+  RecommendationChatRequest,
+  RecommendationFeedback,
+  RecommendationJob,
+} from './types'
 
 // 사용자가 모르는 지식 추천 (docs PR #17 v0.4.0-draft, BE 결정은 docs PR #22). 작업 id를 받고 결과를 polling한다.
 
@@ -21,10 +26,18 @@ export function getRecommendationJob(
 }
 
 /**
+ * 사용자가 지금 답할 수 있는 추천 전체 (사이드바의 노트별 개수, "발견" 목록, 노트 패널의 카드).
+ * 최종 답이 없고 근거 문장이 모두 지금 본문에 있는 추천이다 (docs api/rules.md "추천 노출과 답").
+ */
+export function listRecommendations(signal?: AbortSignal): Promise<OpenRecommendationList> {
+  return request('GET', '/recommendations', { signal })
+}
+
+/**
  * 추천 카드의 답 (W3-02 버튼 3개). understood = 이해함, known = 알고 있던 내용, confused = 이해가 안 됨. 204.
  * 같은 답 재전송·confused 뒤 최종 답은 204다. 409는 두 가지다 (docs PR #22):
  * - REVIEW_CONFLICT: 최종 답(understood·known) 뒤 다른 답
- * - RECOMMENDATION_STALE: freshness가 stale·evidence_lost인 추천. 답은 기록되지 않는다
+ * - RECOMMENDATION_STALE: 근거 문장이 지금 본문에서 사라진 추천. 답은 기록되지 않는다
  */
 export function sendRecommendationFeedback(
   recommendationId: string,

@@ -5,11 +5,35 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { isApiError, type RecommendationEvidence } from '../../api'
+import {
+  isApiError,
+  isRecommendationAnswered,
+  isRecommendationStale,
+  type OpenRecommendation,
+  type RecommendationEvidence,
+} from '../../api'
 import type { Bridge, BridgeGraph } from '../../api/bridges'
 import { Button } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
-import { useBridgeGraph, useCapabilities, useFeatures, useTopics } from '../../data/queries'
+import { Icon } from '../../components/Icon'
+import { useToast } from '../../components/toastContext'
+import {
+  useBridgeGraph,
+  useCapabilities,
+  useFeatures,
+  useOpenRecommendations,
+  useRecommendationAnswers,
+  useTopics,
+} from '../../data/queries'
+import { waitingForSelection } from '../../lib/openRecommendations'
+import {
+  ALREADY_ANSWERED_TOAST,
+  ANSWER_FAILED_TOAST,
+  ANSWER_TOAST,
+  CONFUSED_RECORDED_TOAST,
+  STALE_ANSWER_TOAST,
+  type RecommendationAnswer,
+} from '../../lib/recommendations'
 import type { TopicColorKey } from '../../lib/topicColors'
 import { useAuth } from '../auth/authContext'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
@@ -19,6 +43,7 @@ import {
   buildBridgeModel,
   confusedOnlyModel,
   crossBridgeCount,
+  linkSummaryText,
   readBridgeSeenAt,
   selectedBridges,
   writeBridgeSeenAt,
@@ -28,6 +53,7 @@ import {
 } from './bridges'
 import styles from './BridgeView.module.css'
 import { graphErrorMessage } from './pageGraph'
+import { PendingCards } from './PendingCards'
 import { useTopicColorKeys } from './useTopicColorKeys'
 
 export interface BridgeViewProps {
@@ -37,14 +63,26 @@ export interface BridgeViewProps {
   onUnavailable: () => void
 }
 
-/** 답한 추천이 없을 때 (설계서 4.4) */
-export const BRIDGE_EMPTY_TEXT =
-  '아직 이어진 연결이 없습니다. 추천 카드를 노트에 넣으면 여기에 선이 생깁니다.'
+/** 답한 추천도 확인할 연결도 없을 때 (설계서 4.4). 노트에 넣기만이 아니라 답하면 선이 생긴다 (#108) */
+export const BRIDGE_EMPTY_TEXT = '아직 이어진 연결이 없습니다. 추천에 답하면 여기에 선이 생깁니다.'
+/** 답한 연결은 없지만 확인할 연결(점선)이 있을 때 */
+export const BRIDGE_PENDING_HINT = '점선을 눌러 연결을 확인해 보세요.'
 /** AI 기능이 꺼졌을 때. v1(페이지 그래프)의 꺼짐 안내와 같다 */
 export const BRIDGE_OFF_TEXT =
   '그래프는 아직 사용할 수 없습니다. AI 분석이 켜지면 같은 키워드를 공유하는 페이지가 선으로 이어집니다.'
 /** "이해 안 됨" 표시. 색과 점선만으로 구분하지 않는다 (설계서 4.5) */
 export const BRIDGE_CONFUSED_TEXT = '이해 안 됨'
+/** "알고 있던 내용" 연결의 표시 (가는 실선) */
+export const BRIDGE_KNOWN_TEXT = '알고 있던 내용'
+/** 근거 문장을 잃은 연결의 표시 (design.md evidence-lost 배지) */
+export const BRIDGE_LOST_TEXT = '근거 소실'
+
+/** 답한 종류의 글. 목록 항목과 펼친 연결의 끝 줄에 쓴다 */
+const STATUS_TEXT: Record<Bridge['status'], string> = {
+  understood: '이해함',
+  confused: BRIDGE_CONFUSED_TEXT,
+  known: BRIDGE_KNOWN_TEXT,
+}
 
 const TITLE = '전체 그래프 v2'
 /** 확대·축소 버튼 한 번의 배율 */
@@ -79,6 +117,22 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
     if (ready) writeBridgeSeenAt(user.id, new Date().toISOString())
   }, [ready, user.id])
 
+  // 확인 전 연결의 카드 (패널에서 그 자리에서 답한다, #108)
+  const open = useOpenRecommendations(graphOn && capabilities?.discoveriesEnabled !== false)
+  const { answers, answer } = useRecommendationAnswers()
+  const toast = useToast()
+  const onAnswer = (id: string, action: RecommendationAnswer) => {
+    answer(id, action).then(
+      () => toast('info', action === 'confused' ? CONFUSED_RECORDED_TOAST : ANSWER_TOAST[action]!),
+      (e: unknown) => {
+        // 답은 이미 되돌려졌다. 근거가 사라졌거나 이미 답한 추천은 목록을 다시 받으면 빠진다
+        if (isRecommendationStale(e)) toast('info', STALE_ANSWER_TOAST)
+        else if (isRecommendationAnswered(e)) toast('info', ALREADY_ANSWERED_TOAST)
+        else toast('error', ANSWER_FAILED_TOAST)
+      },
+    )
+  }
+
   const state: BridgeScreenState =
     capabilities?.graphEnabled === false
       ? { kind: 'off' }
@@ -92,6 +146,9 @@ export function BridgeView({ onOpenEvidence, onUnavailable }: BridgeViewProps) {
       state={state}
       seenAt={seenAt}
       onOpenEvidence={onOpenEvidence}
+      open={open.data?.recommendations}
+      answers={answers}
+      onAnswer={onAnswer}
       starfield={starfield}
       sand={sand}
       seed={user.id}
@@ -109,6 +166,12 @@ interface BridgeScreenProps {
   state: BridgeScreenState
   seenAt: string | null
   onOpenEvidence: (evidence: RecommendationEvidence) => void
+  /** 답할 수 있는 추천 (GET /recommendations). 패널 위쪽의 확인할 연결 카드를 여기서 고른다. 없으면 카드를 보이지 않는다 */
+  open?: readonly OpenRecommendation[]
+  /** 이 화면과 다른 화면에서 남긴 답 (useRecommendationAnswers). 답한 카드는 바로 뺀다 */
+  answers?: Readonly<Record<string, RecommendationAnswer>>
+  /** 패널의 카드에 답한다 */
+  onAnswer?: (id: string, action: RecommendationAnswer) => void
   /** 처음 선택 (테스트·되돌아오기용). 없으면 아무것도 고르지 않는다 */
   initialSelection?: BridgeSelection
   /** "이해 안 됨만 보기"의 처음 값 */
@@ -184,6 +247,9 @@ function BridgeContent({
   starfield = false,
   sand = false,
   seed,
+  open,
+  answers,
+  onAnswer,
 }: BridgeScreenProps & { graph: BridgeGraph; colorKeys: ReadonlyMap<string, TopicColorKey> }) {
   const [selection, setSelection] = useState<BridgeSelection>(initialSelection)
   const [confusedOnly, setConfusedOnly] = useState(initialConfusedOnly)
@@ -197,6 +263,9 @@ function BridgeContent({
   )
   const names = useMemo(() => new Map(fullModel.nodes.map((n) => [n.id, n.name])), [fullModel])
   const noBridges = graph.bridges.length === 0
+  const hasPending = graph.pending.length > 0
+  // 답한 연결도 확인할 연결도 없으면 빈 상태다
+  const empty = noBridges && !hasPending
   // 주제가 하나뿐이면 노드 하나와 그 주제 안 연결 목록만 보인다 (설계서 4.4)
   const single = fullModel.nodes.length === 1 ? fullModel.nodes[0] : undefined
   const shown: BridgeSelection = single
@@ -219,7 +288,10 @@ function BridgeContent({
         <h1 className={styles.title}>{TITLE}</h1>
         <span className={styles.caption}>
           과목을 넘는 연결 {crossBridgeCount(graph)} · 이해함 {graph.summary.understood} ·{' '}
-          {BRIDGE_CONFUSED_TEXT} {graph.summary.confused} · 이미 알던 연결 {graph.summary.known}
+          {BRIDGE_CONFUSED_TEXT} {graph.summary.confused} · {BRIDGE_KNOWN_TEXT}{' '}
+          {graph.summary.known}
+          {graph.summary.pending > 0 && ` · 확인할 연결 ${graph.summary.pending}`}
+          {graph.summary.evidenceLost > 0 && ` · ${BRIDGE_LOST_TEXT} ${graph.summary.evidenceLost}`}
         </span>
       </header>
       <div className={styles.body}>
@@ -237,10 +309,15 @@ function BridgeContent({
               className={styles.canvas}
             />
           </div>
-          {(noBridges || fullModel.nodes.length === 0) && (
+          {(empty || fullModel.nodes.length === 0) && (
             <div className={styles.overlay}>
               <p className={styles.hint}>{BRIDGE_EMPTY_TEXT}</p>
             </div>
+          )}
+          {noBridges && hasPending && fullModel.nodes.length > 0 && (
+            <p className={styles.pendingHint} role="status">
+              {BRIDGE_PENDING_HINT}
+            </p>
           )}
           {!noBridges && (
             <div className={styles.toolbar}>
@@ -262,7 +339,15 @@ function BridgeContent({
               </li>
               <li className={styles.legendItem}>
                 <span className={`${styles.line} ${styles.dashed}`} aria-hidden />
-                점선 {BRIDGE_CONFUSED_TEXT}
+                점선 섞임 {BRIDGE_CONFUSED_TEXT}
+              </li>
+              <li className={styles.legendItem}>
+                <span className={`${styles.line} ${styles.thin}`} aria-hidden />
+                가는 실선 {BRIDGE_KNOWN_TEXT}
+              </li>
+              <li className={styles.legendItem}>
+                <span className={`${styles.line} ${styles.thin} ${styles.dotted}`} aria-hidden />
+                가는 점선 확인 전
               </li>
             </ul>
             <p className={styles.legendNote}>굵기 = 연결 수</p>
@@ -294,7 +379,7 @@ function BridgeContent({
           </div>
           <BridgeScreenReaderList model={model} names={names} />
         </div>
-        {!noBridges && (
+        {!empty && (
           <BridgePanel
             graph={graph}
             model={model}
@@ -304,6 +389,9 @@ function BridgeContent({
             canClear={!single}
             onSelect={setSelection}
             onOpenEvidence={onOpenEvidence}
+            open={open}
+            answers={answers}
+            onAnswer={onAnswer}
           />
         )}
       </div>
@@ -330,8 +418,7 @@ function BridgeScreenReaderList({
       <ul>
         {model.links.map((l) => (
           <li key={l.id}>
-            {pairName(l, names)}: 연결 {l.count}
-            {l.confusedCount > 0 && `, ${BRIDGE_CONFUSED_TEXT} ${l.confusedCount}`}
+            {pairName(l, names)}: {linkSummaryText(l)}
           </li>
         ))}
         {internal.map((n) => (
@@ -339,6 +426,13 @@ function BridgeScreenReaderList({
             {n.name} 안의 연결 {n.internalCount}
           </li>
         ))}
+        {model.nodes
+          .filter((n) => n.pendingInternal > 0)
+          .map((n) => (
+            <li key={`pending-${n.id}`}>
+              {n.name} 안의 확인할 연결 {n.pendingInternal}
+            </li>
+          ))}
       </ul>
       {isolated.length > 0 && <p>아직 연결 없음: {isolated.map((n) => n.name).join(', ')}</p>}
     </section>
@@ -356,11 +450,20 @@ interface BridgePanelProps {
   canClear: boolean
   onSelect: (selection: BridgeSelection) => void
   onOpenEvidence: (evidence: RecommendationEvidence) => void
+  open?: readonly OpenRecommendation[]
+  answers?: Readonly<Record<string, RecommendationAnswer>>
+  onAnswer?: (id: string, action: RecommendationAnswer) => void
 }
 
-/** 오른쪽 패널 (설계서 4.3): 고르지 않았으면 전체 요약, 선이면 그 쌍의 연결, 주제면 그 주제의 연결 전부 */
+const NO_ANSWERS: Readonly<Record<string, RecommendationAnswer>> = {}
+
+/**
+ * 오른쪽 패널 (설계서 4.3): 고르지 않았으면 전체 요약, 선이면 그 쌍의 연결, 주제면 그 주제의 연결 전부.
+ * 선이나 주제를 고르면 위쪽에 그 쌍(주제)의 확인할 연결 카드가 오고 그 자리에서 답한다 (#108).
+ */
 export function BridgePanel(props: BridgePanelProps) {
   const { graph, model, names, selection, confusedOnly, canClear, onSelect, onOpenEvidence } = props
+  const { open, answers = NO_ANSWERS, onAnswer } = props
   if (!selection) {
     const overview = bridgeOverview(
       confusedOnly
@@ -373,6 +476,25 @@ export function BridgePanel(props: BridgePanelProps) {
         <h2 id="bridge-panel-title" className={styles.panelTitle}>
           전체 요약
         </h2>
+        {!confusedOnly && overview.pendingLinks.length > 0 && (
+          <>
+            <h3 className={styles.panelLabel}>확인할 연결이 많은 주제</h3>
+            <ul className={styles.pairList}>
+              {overview.pendingLinks.map((l) => (
+                <li key={l.id}>
+                  <button
+                    type="button"
+                    className={styles.pair}
+                    onClick={() => onSelect({ kind: 'link', id: l.id })}
+                  >
+                    <span className={styles.pairName}>{pairName(l, names)}</span>
+                    <span className={styles.caption}>확인할 연결 {l.pendingCount}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         <h3 className={styles.panelLabel}>가장 많이 이어진 주제</h3>
         {overview.topLinks.length > 0 ? (
           <ul className={styles.pairList}>
@@ -415,6 +537,7 @@ export function BridgePanel(props: BridgePanelProps) {
   const confused = list.filter((b) => b.status === 'confused').length
   const link = selection.kind === 'link' ? model.links.find((l) => l.id === selection.id) : null
   const title = link ? pairName(link, names) : (names.get(selection.id) ?? selection.id)
+  const cards = open && !confusedOnly ? waitingForSelection(open, answers, selection) : []
   return (
     <aside className={styles.panel} aria-labelledby="bridge-panel-title">
       <header className={styles.panelHeader}>
@@ -427,6 +550,16 @@ export function BridgePanel(props: BridgePanelProps) {
           </Button>
         )}
       </header>
+      {onAnswer && (
+        <PendingCards
+          // 다른 것을 고르면 첫 카드부터 본다 (아래 연결 목록과 key가 겹치지 않게 앞에 붙인다)
+          key={`pending:${selection.kind}:${selection.id}`}
+          cards={cards}
+          onAnswer={onAnswer}
+          onOpenEvidence={onOpenEvidence}
+        />
+      )}
+      <h3 className={styles.panelLabel}>답한 연결</h3>
       <p className={styles.caption}>
         연결 {list.length}
         {confused > 0 && (
@@ -527,6 +660,7 @@ export function BridgeItem({
   onOpenEvidence: (evidence: RecommendationEvidence) => void
 }) {
   const confused = bridge.status === 'confused'
+  const known = bridge.status === 'known'
   const bodyId = `bridge-${bridge.id}`
   const topicName = (side: Bridge['a']) => names.get(side.topic.id) ?? side.topic.name
   return (
@@ -539,9 +673,23 @@ export function BridgeItem({
         aria-controls={bodyId}
         onClick={onToggle}
       >
-        <span className={`${styles.marker} ${confused ? styles.markerConfused : ''}`} aria-hidden />
+        <span
+          className={`${styles.marker} ${confused ? styles.markerConfused : ''} ${known ? styles.markerKnown : ''}`}
+          aria-hidden
+        />
         <span className={styles.bridgeSummary}>
-          {confused && <span className={styles.confusedTag}>{BRIDGE_CONFUSED_TEXT}</span>}
+          {(confused || known || bridge.evidenceLost) && (
+            <span className={styles.tags}>
+              {confused && <span className={styles.confusedTag}>{BRIDGE_CONFUSED_TEXT}</span>}
+              {known && <span className={styles.knownTag}>{BRIDGE_KNOWN_TEXT}</span>}
+              {bridge.evidenceLost && (
+                <span className={styles.lostBadge}>
+                  <Icon name="alert" />
+                  {BRIDGE_LOST_TEXT}
+                </span>
+              )}
+            </span>
+          )}
           <span className={styles.bridgeConclusion}>{bridge.conclusion}</span>
           {showTopics && (
             <span className={styles.caption}>
@@ -593,8 +741,13 @@ export function BridgeItem({
               ))}
             </ul>
           )}
+          {bridge.evidenceLost && (
+            <p className={styles.caption}>
+              근거 문장이 지금 노트에 없습니다. 문장을 되돌리면 근거 소실 표시가 사라집니다.
+            </p>
+          )}
           <p className={styles.caption}>
-            {dateText(bridge.answeredAt)} 답함 · {confused ? BRIDGE_CONFUSED_TEXT : '이해함'}
+            {dateText(bridge.answeredAt)} 답함 · {STATUS_TEXT[bridge.status]}
           </p>
         </div>
       )}

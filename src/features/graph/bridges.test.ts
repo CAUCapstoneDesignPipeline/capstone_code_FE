@@ -14,6 +14,8 @@ import {
   buildBridgeModel,
   confusedOnlyModel,
   crossBridgeCount,
+  linkStrands,
+  linkSummaryText,
   readBridgeSeenAt,
   selectedBridges,
   writeBridgeSeenAt,
@@ -72,6 +74,7 @@ function bridge(
     b: side(b),
     externalKnowledge: null,
     crossTopic: a !== b,
+    evidenceLost: false,
   }
 }
 
@@ -85,7 +88,8 @@ function graph(topics: BridgeTopic[], bridges: Bridge[], unassigned = topic('x')
       confusedCount: unassigned.confusedCount,
     },
     bridges,
-    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0 },
+    pending: [],
+    summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0, pending: 0 },
   }
 }
 
@@ -236,8 +240,10 @@ describe('confusedOnlyModel', () => {
     expect(osDb.lastAnsweredAt).toBe('2026-11-29T11:40:00Z')
   })
 
-  it('노드는 그대로 둔다', () => {
-    expect(only.nodes).toBe(model.nodes)
+  it('노드는 그대로 두고 주제 안 확인 전 수만 지운다', () => {
+    expect(only.nodes.map((n) => n.id)).toEqual(model.nodes.map((n) => n.id))
+    expect(only.nodes.every((n) => n.pendingInternal === 0)).toBe(true)
+    expect(only.links.every((l) => l.pendingCount === 0)).toBe(true)
   })
 })
 
@@ -296,7 +302,11 @@ describe('bridgeOverview', () => {
 
   it('연결이 없으면 둘 다 비어 있다', () => {
     const g = graph([topic('a')], [], EMPTY_UNASSIGNED)
-    expect(bridgeOverview(g, buildBridgeModel(g, new Map()))).toEqual({ topLinks: [], recent: [] })
+    expect(bridgeOverview(g, buildBridgeModel(g, new Map()))).toEqual({
+      topLinks: [],
+      recent: [],
+      pendingLinks: [],
+    })
   })
 })
 
@@ -362,5 +372,86 @@ describe('readBridgeSeenAt / writeBridgeSeenAt', () => {
     vi.stubGlobal('localStorage', undefined)
     expect(() => writeBridgeSeenAt('u1', '2026-11-30T00:00:00Z')).not.toThrow()
     expect(readBridgeSeenAt('u1')).toBeNull()
+  })
+})
+
+describe('확인 전 연결과 알고 있던 내용 (#108)', () => {
+  const pend = (a: string, b: string, count: number) => ({
+    a: { id: a, name: a },
+    b: { id: b, name: b },
+    count,
+    crossTopic: a !== b,
+  })
+  const topics = [topic('a'), topic('b'), topic('c')]
+
+  it('답한 연결이 없어도 확인 전 연결이 있으면 선이 되고 두 주제는 연결된 것으로 본다', () => {
+    const g = { ...graph(topics, []), pending: [pend('a', 'b', 3)] }
+    const model = buildBridgeModel(g, new Map())
+    expect(model.links).toHaveLength(1)
+    expect(model.links[0]).toMatchObject({ count: 0, pendingCount: 3, firstAnsweredAt: '' })
+    expect(model.nodes.filter((n) => n.connected).map((n) => n.id)).toEqual(['a', 'b'])
+  })
+
+  it('한 주제 쌍에 답한 연결과 확인 전 연결이 함께 있으면 한 선에 센다. 확인 전만 있는 쌍은 뒤에 둔다', () => {
+    const g = {
+      ...graph(topics, [
+        bridge('1', 'a', 'b', '2026-11-01T00:00:00Z'),
+        bridge('2', 'a', 'b', '2026-11-02T00:00:00Z', 'known'),
+        { ...bridge('3', 'b', 'a', '2026-11-03T00:00:00Z', 'confused'), evidenceLost: true },
+      ]),
+      pending: [pend('b', 'c', 1), pend('a', 'b', 2)],
+    }
+    const { links } = buildBridgeModel(g, new Map())
+    expect(links.map((l) => l.id)).toEqual([bridgeLinkId('a', 'b'), bridgeLinkId('b', 'c')])
+    expect(links[0]).toMatchObject({
+      count: 3,
+      confusedCount: 1,
+      knownCount: 1,
+      lostCount: 1,
+      pendingCount: 2,
+    })
+    expect(linkSummaryText(links[0])).toBe(
+      '연결 3 · 이해 안 됨 1 · 알고 있던 내용 1 · 근거 소실 1 · 확인할 연결 2',
+    )
+  })
+
+  it('가닥은 이해함·이해 안 됨, 알고 있던 내용, 확인 전 순으로 수가 있는 것만', () => {
+    const g = {
+      ...graph(topics, [
+        bridge('1', 'a', 'b', '2026-11-01T00:00:00Z'),
+        bridge('2', 'a', 'b', '2026-11-02T00:00:00Z', 'known'),
+      ]),
+      pending: [pend('a', 'b', 4), pend('b', 'c', 1)],
+    }
+    const [ab, bc] = buildBridgeModel(g, new Map()).links
+    expect(linkStrands(ab)).toEqual([
+      { kind: 'answered', count: 1 },
+      { kind: 'known', count: 1 },
+      { kind: 'pending', count: 4 },
+    ])
+    expect(linkStrands(bc)).toEqual([{ kind: 'pending', count: 1 }])
+  })
+
+  it('주제 안 확인 전 연결은 노드의 수로 센다. 미분류에 닿으면 미분류 노드를 붙인다', () => {
+    const g = {
+      ...graph(topics, [], EMPTY_UNASSIGNED),
+      pending: [pend('a', 'a', 2), pend(BRIDGE_UNASSIGNED_ID, 'c', 1)],
+    }
+    const model = buildBridgeModel(g, new Map())
+    expect(model.nodes.find((n) => n.id === 'a')?.pendingInternal).toBe(2)
+    expect(model.nodes.map((n) => n.id)).toContain(BRIDGE_UNASSIGNED_ID)
+  })
+
+  it('전체 요약은 확인할 연결이 많은 쌍을 따로 보이고, 가장 많이 이어진 주제에는 답한 쌍만 둔다', () => {
+    const g = {
+      ...graph(topics, [bridge('1', 'a', 'b', '2026-11-01T00:00:00Z')]),
+      pending: [pend('b', 'c', 1), pend('a', 'c', 5)],
+    }
+    const overview = bridgeOverview(g, buildBridgeModel(g, new Map()))
+    expect(overview.topLinks.map((l) => l.id)).toEqual([bridgeLinkId('a', 'b')])
+    expect(overview.pendingLinks.map((l) => l.id)).toEqual([
+      bridgeLinkId('a', 'c'),
+      bridgeLinkId('b', 'c'),
+    ])
   })
 })
