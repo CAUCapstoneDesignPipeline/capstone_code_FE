@@ -130,8 +130,8 @@ describe('추천 패널: 비슷한 개념 카드가 있을 때', () => {
     const html = render(mixed)
     const sections = sectionsOf(html)
     expect(sections).not.toBeNull()
-    expect(text(sections!)).toBe(`새로운 지식2${ANALOGY_KIND_LABEL}1`)
-    expect(pressedOf(sections!)).toEqual(['새로운 지식2'])
+    expect(text(sections!)).toBe(`새 결론2${ANALOGY_KIND_LABEL}1`)
+    expect(pressedOf(sections!)).toEqual(['새 결론2'])
     // 보이는 카드는 새 결론 추천이고, 넘기기는 그 구역의 묶음만 센다
     expect(text(html)).toContain('r1 결론')
     expect(html).not.toContain('<table')
@@ -160,7 +160,7 @@ describe('추천 패널: 비슷한 개념 카드가 있을 때', () => {
   it('비슷한 개념 카드만 있으면 그 구역을 열고, 비어 있는 새 결론 구역은 고를 수 없다', () => {
     const html = render([openAnalogy()])
     const sections = sectionsOf(html)!
-    expect(text(sections)).toBe(`새로운 지식0${ANALOGY_KIND_LABEL}1`)
+    expect(text(sections)).toBe(`새 결론0${ANALOGY_KIND_LABEL}1`)
     expect(sections).toContain('disabled=""')
     expect(pressedOf(sections)).toEqual([`${ANALOGY_KIND_LABEL}1`])
     expect(html).toContain('<table')

@@ -561,7 +561,7 @@ export function RecommendPanel({
 
 /** 패널의 구역. 처음 열리는 구역은 새 결론 추천이다 (제안서 5.7) */
 const SECTIONS: readonly { kind: RecommendationKind; label: string }[] = [
-  { kind: 'conclusion', label: '새로운 지식' },
+  { kind: 'conclusion', label: '새 결론' },
   { kind: 'analogy', label: ANALOGY_KIND_LABEL },
 ]
 
