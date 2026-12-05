@@ -292,16 +292,6 @@
   gap: var(--space-8);
 }
 
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* 오른쪽 패널: 추천 패널과 같은 폭 */
 .panel {
   display: flex;
