@@ -202,7 +202,7 @@ const QUOTE_PREFIX = /^>[ \t]?/
  * 넣은 지식 블록(첫 줄이 "**새로 이해한 지식**"인 맨 바깥 인용) 바로 안의 표이고, 표의 줄마다 앞에 인용 기호 하나만 있는지.
  * 비슷한 개념 카드를 넣은 블록의 대응 표다 (insertedKnowledge.ts). 이런 표는 줄째 바꿔 블록 상자 안의 표로 그린다
  */
-function inKnowledgeQuote(state: EditorState, table: SyntaxNode): boolean {
+export function inKnowledgeQuote(state: EditorState, table: SyntaxNode): boolean {
   const quote = table.parent
   if (quote?.name !== 'Blockquote' || quote.parent?.name !== 'Document') return false
   const doc = state.doc
