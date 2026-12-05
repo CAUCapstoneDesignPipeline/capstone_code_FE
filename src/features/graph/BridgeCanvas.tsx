@@ -45,6 +45,7 @@ import {
   type Point,
 } from './bridgeGeometry'
 import type { Curve } from './bridgeGeometry'
+import { isTap, zoomArmAfterCollapse, zoomGestureEnd } from './bridgeExpansion'
 import { useReducedMotion } from './bridgeMotion'
 import type { BridgeFieldHandle } from './BridgeField'
 import {
@@ -66,7 +67,9 @@ import {
   strokeRgb,
   type BridgePalette,
 } from './bridgeSprites'
+import { FrameLoop } from './frameLoop'
 import { starfieldSupported } from './starfieldSupport'
+import { ZOOM_MAX, ZOOM_MIN } from './zoomScale'
 
 // three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
 const BridgeField = lazy(() => import('./BridgeField'))
@@ -76,6 +79,10 @@ export interface BridgeCanvasHandle {
   zoomBy: (factor: number) => void
   /** 확대·이동을 처음 상태로 되돌린다 */
   resetView: () => void
+  /** 화면 가운데를 기준으로 이 배율로 바로 옮긴다 (슬라이더를 끄는 동안). 확대로 펼치기는 settleZoom에서 잰다 */
+  zoomTo: (scale: number) => void
+  /** 슬라이더에서 손을 뗐다. 배율이 바뀌었으면(moved) 확대로 펼치기·접기를 한 번 잰다 */
+  settleZoom: (moved: boolean) => void
 }
 
 export interface BridgeCanvasProps {
@@ -116,13 +123,15 @@ export interface BridgeCanvasProps {
   sand?: boolean
   /** 별 배치의 씨앗 (사용자 id). 같은 씨앗이면 열 때마다 같은 하늘이다 */
   seed?: string
+  /** 배율이 바뀌었다 (휠·트랙패드·단추·슬라이더 모두). 확대·이동마다 불린다 */
+  onScale?: (k: number) => void
   className?: string
   ref?: Ref<BridgeCanvasHandle>
 }
 
 /** 화면 배율 상한. 이보다 촘촘한 화면에서는 그리는 양만 늘고 눈에 띄게 또렷해지지 않는다 */
 const MAX_DPR = 2
-const ZOOM_EXTENT: [number, number] = [0.5, 4]
+const ZOOM_EXTENT: [number, number] = [ZOOM_MIN, ZOOM_MAX]
 /** 선의 숫자가 호버 없이도 보이기 시작하는 확대 배율 */
 const LABEL_ZOOM = 1.3
 /** 호버·선택의 밝기가 바뀌는 시간 (ms). 설계서 4.6: 150~200ms */
@@ -143,9 +152,6 @@ const SIM_STEP_MS = 1000 / 60
 /** 마지막 입력 뒤에도 이만큼은 초당 60프레임으로 그린다 (ms). 포인터가 움직이는 동안 반응이 끊기지 않는다 */
 const INPUT_LINGER_MS = 600
 const ISOLATED_TEXT = '아직 연결 없음'
-/** 확대로 펼치는 배율과, 확대로 펼친 주제를 접는 배율. 사이를 두어 문턱에서 깜박이지 않게 한다 */
-const EXPAND_ZOOM = 1.8
-const COLLAPSE_ZOOM = 1.35
 /** 펼침·접힘 전환의 길이 (ms): 주제 원이 커지며 옅어지고, 선이 새 끝점으로 넘어간다 */
 const OPEN_MS = 420
 const SWAP_MS = 400
@@ -267,8 +273,15 @@ class BridgeEngine {
   private pin: { id: string; angle: number } | null = null
   /** 지금 펼친 주제 (바뀌면 선이 새 끝점으로 옮겨 가는 전환이다) */
   private expandedKey = ''
-  /** 보기가 펼친 묶음에 맞춰 자동으로 줄어든 상태인지 (모두 접으면 처음 보기로 돌아간다) */
-  private autoFit = false
+  /**
+   * 보기를 펼친 묶음에 맞춰 자동으로 줄였으면 줄이기 전의 보기. 모두 접으면 그 보기로 돌아간다.
+   * 그 사이 사용자가 직접 확대하거나 옮기면 null (사용자의 보기를 건드리지 않는다)
+   */
+  private autoFitFrom: View | null = null
+  /** 확대로 펼치기가 켜져 있는지. 펼치는 문턱 위에서 사용자가 접으면 꺼지고, 문턱 아래로 내려가면 다시 켜진다 */
+  private zoomArmed = true
+  /** 지금 확대·이동이 시작될 때의 보기 (끝날 때 보기가 바뀌었는지 본다) */
+  private gestureFrom: View | null = null
   /** 확대로 펼치기·접기를 알린 시각 (performance.now). 곧 오는 모델은 그 결과다 (보기를 그 주제에 붙여 둔다) */
   private zoomDrivenAt = Number.NEGATIVE_INFINITY
   /** 지금 확대·이동이 사용자의 입력에서 왔는지 (끝날 때 확대로 펼치기를 잰다) */
@@ -302,7 +315,7 @@ class BridgeEngine {
   private simDebt = 0
   private calm = 0
 
-  private raf = 0
+  private readonly loop = new FrameLoop((now) => this.frame(now))
   private mode: LoopMode = 'stopped'
   private lastDraw = 0
   private destroyed = false
@@ -347,6 +360,7 @@ class BridgeEngine {
       .filter((event: Event) => this.allowZoom(event))
       .on('start', (event: D3ZoomEvent<HTMLCanvasElement, unknown>) => {
         this.gesture = !!event.sourceEvent
+        this.gestureFrom = { ...this.view }
         const type = event.sourceEvent?.type
         if (type === 'mousedown' || type === 'touchstart') {
           this.panning = true
@@ -356,7 +370,11 @@ class BridgeEngine {
       .on('zoom', (event: D3ZoomEvent<HTMLCanvasElement, unknown>) => {
         const { x, y, k } = event.transform
         this.view = { x, y, k }
-        if (event.sourceEvent) this.viewTween = null
+        if (event.sourceEvent) {
+          this.viewTween = null
+          // 사용자가 직접 보기를 바꿨다. 접을 때 자동으로 되돌리지 않는다
+          this.autoFitFrom = null
+        }
         this.hooks.view(x, y, k)
         this.touched()
       })
@@ -364,8 +382,13 @@ class BridgeEngine {
         this.panning = false
         this.setCursor()
         this.rehover()
-        if (this.gesture) this.checkZoomExpand()
+        const from = this.gestureFrom
+        const moved =
+          !!from && (from.x !== this.view.x || from.y !== this.view.y || from.k !== this.view.k)
+        // 그냥 누른 것(보기가 그대로)은 확대로 펼치기를 재지 않는다
+        if (this.gesture) this.checkZoomExpand(moved)
         this.gesture = false
+        this.gestureFrom = null
       })
     this.target.call(this.zoomer).on('dblclick.zoom', null)
 
@@ -416,7 +439,7 @@ class BridgeEngine {
 
   destroy() {
     this.destroyed = true
-    if (this.raf) cancelAnimationFrame(this.raf)
+    this.loop.cancel()
     this.observer.disconnect()
     this.target.on('.zoom', null)
     this.sim.stop()
@@ -439,7 +462,18 @@ class BridgeEngine {
       .map((n) => n.id)
       .join('|')
     const swap = this.entered && expandedKey !== this.expandedKey
-    if (swap) this.pinToggled(model)
+    if (swap) {
+      this.pinToggled(model)
+      // 사용자가 접었다(확대·축소로 바뀐 것이 아니다). 펼치는 문턱 위였으면 확대로 다시 펼치지 않는다
+      const now = new Set(model.nodes.filter((n) => n.expanded).map((n) => n.id))
+      const closed = this.nodes.some((n) => n.node.expanded && !now.has(n.node.id))
+      const byZoom = performance.now() - this.zoomDrivenAt < 600
+      if (closed && !byZoom) this.zoomArmed = zoomArmAfterCollapse(this.view.k)
+      // 모두 접었고 사용자가 확대해 보던 중이 아니면 원을 돌리지 않던 처음 배치로 돌아간다.
+      // 확대해 보던 중이면 보던 자리가 화면에서 달아나지 않게 고정한 각도를 지킨다
+      const atStart = this.autoFitFrom !== null || Math.abs(this.view.k - 1) < 0.01
+      if (now.size === 0 && !byZoom && atStart) this.pin = null
+    }
     this.expandedKey = expandedKey
     const oldNodes = new Map(this.nodes.map((n) => [n.node.id, n]))
     const live = model.nodes.map((node) => {
@@ -587,9 +621,10 @@ class BridgeEngine {
     const b = layout.bounds
     const fits = b.minX >= 0 && b.minY >= 0 && b.maxX <= this.width && b.maxY <= this.height
     if (fits) {
-      if (this.autoFit) {
-        this.autoFit = false
-        this.moveView({ x: 0, y: 0, k: 1 })
+      if (this.autoFitFrom) {
+        const back = this.autoFitFrom
+        this.autoFitFrom = null
+        this.moveView(back)
       }
       return
     }
@@ -605,7 +640,8 @@ class BridgeEngine {
       ZOOM_EXTENT[0],
       Math.min(1, this.width / (b.maxX - b.minX), this.height / (b.maxY - b.minY)),
     )
-    this.autoFit = true
+    // 이미 줄여 둔 상태에서 다시 맞추면 맨 처음 보기를 기억해 둔다
+    if (!this.autoFitFrom) this.autoFitFrom = { ...view }
     this.moveView({
       x: (this.width - (b.minX + b.maxX) * k) / 2,
       y: (this.height - (b.minY + b.maxY) * k) / 2,
@@ -614,16 +650,18 @@ class BridgeEngine {
   }
 
   /** 확대·이동이 끝났다. 문턱을 넘었으면 가운데 주제를 펼치고, 문턱 아래면 확대로 펼친 주제를 접는다 */
-  private checkZoomExpand() {
+  private checkZoomExpand(moved = true) {
     const { k } = this.view
-    if (k < COLLAPSE_ZOOM) {
+    const step = zoomGestureEnd(this.zoomArmed, k, moved)
+    this.zoomArmed = step.armed
+    if (step.action === 'close') {
       if (this.nodes.some((n) => n.node.expanded)) {
         this.zoomDrivenAt = performance.now()
         this.hooks.zoomExpand('close', null)
       }
       return
     }
-    if (k < EXPAND_ZOOM) return
+    if (step.action !== 'open') return
     const c = this.world({ x: this.width / 2, y: this.height / 2 })
     const reach = (0.38 * Math.min(this.width, this.height)) / k
     let best: EngineNode | null = null
@@ -667,6 +705,8 @@ class BridgeEngine {
   }
 
   zoomBy(factor: number) {
+    // 확대 단추도 사용자가 직접 바꾼 보기다
+    this.autoFitFrom = null
     const { x, y, k } = this.viewTween?.to ?? this.view
     const next = Math.max(ZOOM_EXTENT[0], Math.min(ZOOM_EXTENT[1], k * factor))
     const cx = this.width / 2
@@ -681,8 +721,29 @@ class BridgeEngine {
     if (!this.viewTween) this.checkZoomExpand()
   }
 
+  zoomTo(scale: number) {
+    // 슬라이더도 사용자가 직접 바꾼 보기다
+    this.autoFitFrom = null
+    this.viewTween = null
+    this.tweenCheck = false
+    const { x, y, k } = this.view
+    const next = Math.max(ZOOM_EXTENT[0], Math.min(ZOOM_EXTENT[1], scale))
+    if (next === k) return
+    const cx = this.width / 2
+    const cy = this.height / 2
+    this.applyView({
+      x: cx - (cx - x) * (next / k),
+      y: cy - (cy - y) * (next / k),
+      k: next,
+    })
+  }
+
+  settleZoom(moved: boolean) {
+    if (!this.viewTween) this.checkZoomExpand(moved)
+  }
+
   resetView() {
-    this.autoFit = false
+    this.autoFitFrom = null
     this.moveView({ x: 0, y: 0, k: 1 })
     this.tweenCheck = true
     if (!this.viewTween) this.checkZoomExpand()
@@ -993,9 +1054,9 @@ class BridgeEngine {
   private wake() {
     if (this.destroyed) return
     this.mode = 'active'
-    if (this.raf || document.hidden) return
+    if (this.loop.pending || document.hidden) return
     this.lastDraw = performance.now() - SIM_STEP_MS
-    this.raf = requestAnimationFrame(this.frame)
+    this.loop.request()
   }
 
   /** 입력이 있었다. 한동안 초당 60프레임으로 그린다 */
@@ -1009,13 +1070,16 @@ class BridgeEngine {
     this.calm = 0
   }
 
-  private readonly frame = (now: number) => {
-    this.raf = 0
+  /**
+   * 한 프레임. 그리는 도중 보기를 옮기면 zoom 이벤트로 wake가 다시 불린다.
+   * 다음 프레임은 FrameLoop가 하나만 걸어 두므로 루프가 겹치지 않는다
+   */
+  private frame(now: number) {
     if (this.destroyed || document.hidden) return
     if (this.width === 0 || this.height === 0 || !this.layout) return
     // 빛 점만 흐를 때는 초당 30프레임으로 건너뛴다
     if (this.mode === 'ambient' && now - this.lastDraw < AMBIENT_FRAME_MS - 3) {
-      this.raf = requestAnimationFrame(this.frame)
+      this.loop.request()
       return
     }
     const dt = Math.max(0, Math.min(100, now - this.lastDraw))
@@ -1029,7 +1093,7 @@ class BridgeEngine {
     this.note(now, performance.now() - started)
 
     this.mode = busy ? 'active' : this.hasAmbient() ? 'ambient' : 'stopped'
-    if (this.mode !== 'stopped') this.raf = requestAnimationFrame(this.frame)
+    if (this.mode !== 'stopped') this.loop.request()
     else this.flushStats(now)
   }
 
@@ -1430,7 +1494,7 @@ class BridgeEngine {
     const press = this.press
     this.touched()
     if (press && event.pointerId === press.pointerId) {
-      if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) > (press.touch ? 8 : 4)) {
+      if (!press.moved && !isTap(p.x - press.x, p.y - press.y, press.touch)) {
         press.moved = true
         if (press.node) {
           press.dragging = true
@@ -1574,6 +1638,7 @@ export function BridgeCanvas({
   starfield = false,
   sand = false,
   seed = 'capstone',
+  onScale,
   className,
   ref,
 }: BridgeCanvasProps) {
@@ -1594,6 +1659,7 @@ export function BridgeCanvas({
   const onSelectRef = useRef(onSelect)
   const onOpenNoteRef = useRef(onOpenNote)
   const onZoomExpandRef = useRef(onZoomExpand)
+  const onScaleRef = useRef(onScale)
   // 들어올 때의 반짝임은 화면에 들어온 순간의 seenAt으로 정한다. 보는 중에 바뀌어도 다시 반짝이지 않는다
   const seenAtRef = useRef(seenAt)
   const latest = useRef({ model, selection, theme, reduced })
@@ -1602,6 +1668,7 @@ export function BridgeCanvas({
     onSelectRef.current = onSelect
     onOpenNoteRef.current = onOpenNote
     onZoomExpandRef.current = onZoomExpand
+    onScaleRef.current = onScale
     latest.current = { model, selection, theme, reduced }
   })
 
@@ -1620,6 +1687,7 @@ export function BridgeCanvas({
         openNote: (noteId) => onOpenNoteRef.current?.(noteId),
         zoomExpand: (action, topicId) => onZoomExpandRef.current?.(action, topicId),
         view: (x, y, k) => {
+          onScaleRef.current?.(k)
           backdropRef.current?.setView(x, y, k)
           starRef.current?.setView(x, y, k)
         },
@@ -1666,6 +1734,8 @@ export function BridgeCanvas({
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => engineRef.current?.zoomBy(factor),
     resetView: () => engineRef.current?.resetView(),
+    zoomTo: (scale) => engineRef.current?.zoomTo(scale),
+    settleZoom: (moved) => engineRef.current?.settleZoom(moved),
   }))
 
   return (
