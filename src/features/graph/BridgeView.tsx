@@ -38,6 +38,7 @@ import type { TopicColorKey } from '../../lib/topicColors'
 import { useAuth } from '../auth/authContext'
 import { BridgeCanvas, type BridgeCanvasHandle } from './BridgeCanvas'
 import { BRIDGE_COMPACT_WIDTH } from './bridgeGeometry'
+import { BridgeZoomBar } from './BridgeZoomBar'
 import {
   bridgeOverview,
   buildBridgeModel,
@@ -57,6 +58,7 @@ import styles from './BridgeView.module.css'
 import { graphErrorMessage } from './pageGraph'
 import { PendingCards } from './PendingCards'
 import { useTopicColorKeys } from './useTopicColorKeys'
+import { createScaleStore } from './zoomScale'
 
 export interface BridgeViewProps {
   /** 패널의 근거 문장을 눌렀다. App의 openEvidence에 잇는다 (노트를 열고 문장을 강조) */
@@ -92,8 +94,6 @@ const STATUS_TEXT: Record<Bridge['status'], string> = {
 }
 
 const TITLE = '전체 그래프 v2'
-/** 확대·축소 버튼 한 번의 배율 */
-const ZOOM_STEP = 1.25
 
 /** 전체 그래프 v2 화면 (설계서 4장): 상단 요약, 캔버스, 오른쪽 패널, 빈 상태. App이 lazy로 불러온다 */
 export function BridgeView({ onOpenEvidence, onUnavailable, onOpenNote }: BridgeViewProps) {
@@ -273,6 +273,7 @@ function BridgeContent({
   const [selection, setSelection] = useState<BridgeSelection>(initialSelection)
   const [confusedOnly, setConfusedOnly] = useState(initialConfusedOnly)
   const canvasRef = useRef<BridgeCanvasHandle>(null)
+  const [scale] = useState(createScaleStore)
   const { ref: rootRef, compact } = useCompact()
 
   // 펼친 주제와 그 까닭 (노트 단계). 주제를 누르면 펼치고 다시 누르면 접는다. 주제 사이 선을 누르면 양쪽을 펼친다.
@@ -374,6 +375,7 @@ function BridgeContent({
               starfield={starfield}
               sand={sand}
               seed={seed}
+              onScale={scale.set}
               className={styles.canvas}
             />
           </div>
@@ -432,31 +434,7 @@ function BridgeContent({
             </ul>
             <p className={styles.legendNote}>굵기 = 연결 수</p>
           </section>
-          <div className={styles.zoomBar} role="group" aria-label="그래프 보기">
-            <button
-              type="button"
-              className={styles.zoomButton}
-              aria-label="축소"
-              onClick={() => canvasRef.current?.zoomBy(1 / ZOOM_STEP)}
-            >
-              −
-            </button>
-            <button
-              type="button"
-              className={styles.zoomButton}
-              onClick={() => canvasRef.current?.resetView()}
-            >
-              처음으로
-            </button>
-            <button
-              type="button"
-              className={styles.zoomButton}
-              aria-label="확대"
-              onClick={() => canvasRef.current?.zoomBy(ZOOM_STEP)}
-            >
-              +
-            </button>
-          </div>
+          <BridgeZoomBar canvas={canvasRef} scale={scale} />
           <BridgeScreenReaderList model={model} names={names} />
         </div>
         {!empty && (

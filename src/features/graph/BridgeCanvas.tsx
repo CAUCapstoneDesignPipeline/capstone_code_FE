@@ -69,6 +69,7 @@ import {
 } from './bridgeSprites'
 import { FrameLoop } from './frameLoop'
 import { starfieldSupported } from './starfieldSupport'
+import { ZOOM_MAX, ZOOM_MIN } from './zoomScale'
 
 // three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
 const BridgeField = lazy(() => import('./BridgeField'))
@@ -78,6 +79,10 @@ export interface BridgeCanvasHandle {
   zoomBy: (factor: number) => void
   /** 확대·이동을 처음 상태로 되돌린다 */
   resetView: () => void
+  /** 화면 가운데를 기준으로 이 배율로 바로 옮긴다 (슬라이더를 끄는 동안). 확대로 펼치기는 settleZoom에서 잰다 */
+  zoomTo: (scale: number) => void
+  /** 슬라이더에서 손을 뗐다. 배율이 바뀌었으면(moved) 확대로 펼치기·접기를 한 번 잰다 */
+  settleZoom: (moved: boolean) => void
 }
 
 export interface BridgeCanvasProps {
@@ -118,13 +123,15 @@ export interface BridgeCanvasProps {
   sand?: boolean
   /** 별 배치의 씨앗 (사용자 id). 같은 씨앗이면 열 때마다 같은 하늘이다 */
   seed?: string
+  /** 배율이 바뀌었다 (휠·트랙패드·단추·슬라이더 모두). 확대·이동마다 불린다 */
+  onScale?: (k: number) => void
   className?: string
   ref?: Ref<BridgeCanvasHandle>
 }
 
 /** 화면 배율 상한. 이보다 촘촘한 화면에서는 그리는 양만 늘고 눈에 띄게 또렷해지지 않는다 */
 const MAX_DPR = 2
-const ZOOM_EXTENT: [number, number] = [0.5, 4]
+const ZOOM_EXTENT: [number, number] = [ZOOM_MIN, ZOOM_MAX]
 /** 선의 숫자가 호버 없이도 보이기 시작하는 확대 배율 */
 const LABEL_ZOOM = 1.3
 /** 호버·선택의 밝기가 바뀌는 시간 (ms). 설계서 4.6: 150~200ms */
@@ -712,6 +719,27 @@ class BridgeEngine {
     // 확대 단추로도 확대로 펼치기가 된다 (이동이 끝난 뒤에 잰다)
     this.tweenCheck = true
     if (!this.viewTween) this.checkZoomExpand()
+  }
+
+  zoomTo(scale: number) {
+    // 슬라이더도 사용자가 직접 바꾼 보기다
+    this.autoFitFrom = null
+    this.viewTween = null
+    this.tweenCheck = false
+    const { x, y, k } = this.view
+    const next = Math.max(ZOOM_EXTENT[0], Math.min(ZOOM_EXTENT[1], scale))
+    if (next === k) return
+    const cx = this.width / 2
+    const cy = this.height / 2
+    this.applyView({
+      x: cx - (cx - x) * (next / k),
+      y: cy - (cy - y) * (next / k),
+      k: next,
+    })
+  }
+
+  settleZoom(moved: boolean) {
+    if (!this.viewTween) this.checkZoomExpand(moved)
   }
 
   resetView() {
@@ -1610,6 +1638,7 @@ export function BridgeCanvas({
   starfield = false,
   sand = false,
   seed = 'capstone',
+  onScale,
   className,
   ref,
 }: BridgeCanvasProps) {
@@ -1630,6 +1659,7 @@ export function BridgeCanvas({
   const onSelectRef = useRef(onSelect)
   const onOpenNoteRef = useRef(onOpenNote)
   const onZoomExpandRef = useRef(onZoomExpand)
+  const onScaleRef = useRef(onScale)
   // 들어올 때의 반짝임은 화면에 들어온 순간의 seenAt으로 정한다. 보는 중에 바뀌어도 다시 반짝이지 않는다
   const seenAtRef = useRef(seenAt)
   const latest = useRef({ model, selection, theme, reduced })
@@ -1638,6 +1668,7 @@ export function BridgeCanvas({
     onSelectRef.current = onSelect
     onOpenNoteRef.current = onOpenNote
     onZoomExpandRef.current = onZoomExpand
+    onScaleRef.current = onScale
     latest.current = { model, selection, theme, reduced }
   })
 
@@ -1656,6 +1687,7 @@ export function BridgeCanvas({
         openNote: (noteId) => onOpenNoteRef.current?.(noteId),
         zoomExpand: (action, topicId) => onZoomExpandRef.current?.(action, topicId),
         view: (x, y, k) => {
+          onScaleRef.current?.(k)
           backdropRef.current?.setView(x, y, k)
           starRef.current?.setView(x, y, k)
         },
@@ -1702,6 +1734,8 @@ export function BridgeCanvas({
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => engineRef.current?.zoomBy(factor),
     resetView: () => engineRef.current?.resetView(),
+    zoomTo: (scale) => engineRef.current?.zoomTo(scale),
+    settleZoom: (moved) => engineRef.current?.settleZoom(moved),
   }))
 
   return (
