@@ -4,6 +4,8 @@ import { Button } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { FieldError } from '../../components/FieldError'
 import { Icon } from '../../components/Icon'
+import { TopicMark } from '../../components/TopicMark'
+import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { useToast } from '../../components/toastContext'
 import { useMoveTopic } from '../../data/queries'
 import { withRo } from '../../lib/korean'
@@ -33,6 +35,8 @@ export function MoveTopicDialog({ topic, topics, onMoved, onClose }: Props) {
   const toast = useToast()
   const targets = useMemo(() => moveTargets(topicChildren(topics), topic), [topics, topic])
   const [chosen, setChosen] = useState<string | null>(null)
+  // 사이드바와 같은 주제 색 표식 (최상위 자리는 지금 아이콘 그대로)
+  const colors = useTopicColorKeys(topics)
   const nothing = !targets.topLevel && targets.topics.every((t) => t.current)
 
   if (nothing) {
@@ -77,7 +81,11 @@ export function MoveTopicDialog({ topic, topics, onMoved, onClose }: Props) {
           title={value === TOP ? label : topicPathName(topics, value)}
           onClick={() => setChosen(value)}
         >
-          <Icon name={value === TOP ? 'unassigned' : 'topic'} />
+          {value === TOP ? (
+            <Icon name="unassigned" />
+          ) : (
+            <TopicMark colorKey={colors?.get(value) ?? 'topic-other'} />
+          )}
           <span className={styles.label}>{label}</span>
           {current && <span className={styles.current}>지금 위치</span>}
           {selected && <Icon name="check" />}

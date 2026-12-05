@@ -8,8 +8,10 @@ import {
   topicPathName,
 } from '../lib/topicTree'
 import { usePopover } from '../lib/usePopover'
+import { useTopicColorKeys } from '../lib/useTopicColorKeys'
 import menuStyles from './ContextMenu.module.css'
 import { Icon } from './Icon'
+import { TopicMark } from './TopicMark'
 import styles from './TopicSelect.module.css'
 
 interface Props {
@@ -38,6 +40,14 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
   const currentPath =
     value === null || !topics ? currentName : topicPathName(topics, value) || currentName
   const ordered = useMemo(() => (topics ? flattenTopics(topicChildren(topics)) : []), [topics])
+  // 사이드바와 같은 색 (서버 colorSlot). 하위 주제는 최상위 주제의 색이다 (주제색·라벨 설계서 4장)
+  const colors = useTopicColorKeys(topics)
+  const mark = (topicId: string | null) =>
+    topicId === null ? (
+      <Icon name="unassigned" />
+    ) : (
+      <TopicMark colorKey={colors?.get(topicId) ?? 'topic-other'} />
+    )
 
   function choose(topicId: string | null, name: string) {
     setOpen(false)
@@ -70,7 +80,7 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
           // 같은 이름의 하위 주제가 있어도 알 수 있게 경로를 넘긴다 (옮긴 뒤 안내 등)
           onClick={() => choose(topicId, parents ? `${parents} › ${name}` : name)}
         >
-          <Icon name={topicId === null ? 'unassigned' : 'topic'} />
+          {mark(topicId)}
           <span className={menuStyles.itemLabel}>
             {name}
             {parents && <span className={styles.optionPath}> · {parents}</span>}
@@ -94,7 +104,7 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
         disabled={disabled || !topics}
         onClick={() => setOpen((v) => !v)}
       >
-        <Icon name={value === null ? 'unassigned' : 'topic'} />
+        {mark(value)}
         <span className={styles.triggerLabel}>{currentPath}</span>
         <Icon name="chevron-down" />
       </button>
