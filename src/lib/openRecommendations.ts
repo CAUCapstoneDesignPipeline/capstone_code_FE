@@ -1,6 +1,7 @@
 // 답할 수 있는 추천 목록(GET /recommendations)을 화면별로 나누는 순수 함수 (docs api/rules.md "추천 노출과 답").
 // 노트 패널의 카드, 사이드바 노트 줄의 답 대기 수, "발견" 목록, 그래프 v2 패널의 카드가 같은 목록을 쓴다.
 import type { OpenRecommendation, Recommendation } from '../api'
+import { josaWa } from './korean'
 import { groupByNotePair, notePairKey, type RecommendationAnswer } from './recommendations'
 
 /** 미분류를 가리키는 주제 id (BridgeTopicRef와 같다) */
@@ -84,6 +85,8 @@ export interface DiscoveryGroup {
   title: string
   /** 같은 주제 안의 연결인지 */
   internal: boolean
+  /** 묶음 머리의 주제 (과목 안이면 하나, 과목 사이면 둘. 미분류는 뒤) */
+  topics: { id: string; name: string }[]
   items: OpenRecommendation[]
   /** items를 같은 두 노트로 다시 묶은 것. 화면은 대표 하나와 "비슷한 연결 n"으로 접는다 */
   pairs: NotePairGroup[]
@@ -115,6 +118,7 @@ export function discoveryGroups(
         id,
         title: internal ? `${first.name} 안` : `${first.name} – ${second.name}`,
         internal,
+        topics: (internal ? [first] : [first, second]).map((t) => ({ id: t.id, name: t.name })),
         items: [],
         pairs: [],
       }
@@ -135,6 +139,27 @@ export function discoveryGroups(
       newest(y).localeCompare(newest(x)) ||
       x.id.localeCompare(y.id),
   )
+}
+
+/**
+ * "발견"의 두 구역 (주제색·라벨 설계서 8장): 과목을 넘는 연결을 위에, 과목 안의 연결을 아래에 둔다.
+ * 각 구역 안은 discoveryGroups의 순서(많은 순, 같으면 새 것 순) 그대로다.
+ */
+export function discoverySections(groups: readonly DiscoveryGroup[]): {
+  cross: DiscoveryGroup[]
+  internal: DiscoveryGroup[]
+} {
+  return {
+    cross: groups.filter((g) => !g.internal),
+    internal: groups.filter((g) => g.internal),
+  }
+}
+
+/** 묶음 머리를 화면 낭독기가 읽는 문장: "컴파일러와 컴퓨터구조의 연결 1개", "알고리즘 안의 연결 3개" */
+export function discoveryGroupLabel(group: DiscoveryGroup): string {
+  const [a, b] = group.topics
+  const what = b ? `${a.name}${josaWa(a.name)} ${b.name}의 연결` : `${a.name} 안의 연결`
+  return `${what} ${group.items.length}개`
 }
 
 /**

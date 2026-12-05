@@ -1,4 +1,4 @@
-/* "발견" (design.md 발견): 그래프 v2 화면과 같은 상단 막대, 가운데 폭은 에디터와 같다 */
+/* "발견" (design.md 발견, 주제색·라벨 설계서 8장 · Figma TC-08): 그래프 v2 화면과 같은 상단 막대, 가운데 폭은 에디터와 같다 */
 .view {
   display: flex;
   flex-direction: column;
@@ -24,9 +24,9 @@
   font: var(--text-ui-body-sm-strong);
 }
 
-.caption {
-  color: var(--color-ink-muted);
-  font: var(--text-ui-caption);
+/* 오른쪽 끝의 "간단히 보기"·"모두 펼치기" */
+.compactToggle {
+  margin-left: auto;
 }
 
 .body {
@@ -64,20 +64,71 @@
   font: var(--text-ui-body-sm);
 }
 
+/* 구역 제목: 회색 작은 글자. 두 번째 구역은 위를 띄운다 */
+.section + .section {
+  margin-top: 20px;
+}
+
+.sectionLabel {
+  margin: 0 0 var(--space-4);
+  padding: 0 var(--space-8);
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+  font-weight: 400;
+}
+
+/* 묶음: 머리와 항목 사이 2, 아래 8 */
 .group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  margin-bottom: var(--space-24);
+  gap: var(--space-2);
+  padding-bottom: var(--space-8);
 }
 
-.groupTitle {
+.groupHeading {
+  margin: 0;
+  font: inherit;
+}
+
+/* Figma GroupHeader: 꺾쇠 16 + 알약, 위아래 6 · 왼쪽 4 · 오른쪽 8, 사이 4. 줄 전체가 접고 펴는 손잡이 */
+.groupHeader {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-8);
-  margin: 0 0 var(--space-4);
-  padding: 0 var(--space-8);
-  font: var(--text-ui-label);
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+  padding: 6px var(--space-8) 6px var(--space-4);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.groupHeader:hover {
+  background: var(--color-surface-emphasis);
+}
+
+.groupHeader:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+.groupHeader > * {
+  min-width: 0;
+}
+
+/* 두 알약 사이 "확인 전" 점선: 4px 조각 셋, 사이 2 (그래프 범례의 가는 점선) */
+.connector {
+  flex: none;
+  width: 16px;
+  height: 1.5px;
+  background: repeating-linear-gradient(to right, var(--color-ink) 0 4px, transparent 4px 6px);
+}
+
+.spacer {
+  flex: 1;
 }
 
 .list {
@@ -88,22 +139,33 @@
   list-style: none;
 }
 
+/* 항목 줄: 누르는 항목과 오른쪽 끝의 "비슷한 연결" 손잡이. 항목에 올리면 줄 전체에 음영 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding-right: var(--space-8);
+  border-radius: var(--radius-card);
+}
+
+.row:has(> .item:hover) {
+  background: var(--color-surface-emphasis);
+}
+
+/* Figma Item: 묶음 머리의 알약 시작 위치(28)에 맞춰 들여 쓴다 */
 .item {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-8);
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
+  flex: 1;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+  padding: var(--space-8) 0 var(--space-8) 28px;
+  border: 0;
+  border-radius: var(--radius-card);
   background: none;
   color: var(--color-ink);
   text-align: left;
   cursor: pointer;
-}
-
-.item:hover {
-  background: var(--color-surface-emphasis);
 }
 
 .item:focus-visible {
@@ -111,34 +173,93 @@
   outline-offset: -2px;
 }
 
-/* 결론 한 줄. 넘치면 줄인다 (전체 문장은 카드에서 본다) */
+.itemBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* 결론은 두 줄까지 (전체 문장은 카드에서 본다) */
 .conclusion {
+  display: -webkit-box;
   overflow: hidden;
   font: var(--text-ui-body-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* 노트 줄: 노트 아이콘 + 제목 ↔ 노트 아이콘 + 제목 (+ 이미 답한 연결). 제목은 각각 줄인다 */
+.notes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.note {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.noteTitle {
+  min-width: 0;
+  /* 긴 제목 하나가 다른 제목을 밀어내지 않게 (Figma 240) */
+  max-width: 240px;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 같은 두 노트의 묶음 (#110): 대표 아래에 "비슷한 연결 n"과 이미 답한 수 */
-.pairMeta {
-  display: flex;
-  flex-wrap: wrap;
+.answered {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-4) var(--space-12);
-  padding: 0 var(--space-8) var(--space-4);
+  gap: var(--space-2);
+  padding-left: var(--space-8);
+  white-space: nowrap;
 }
 
+.smallIcon {
+  width: 12px;
+  height: 12px;
+  mask-size: 12px 12px;
+}
+
+/* 올리면 보이는 오른쪽 화살표 (위쪽 화살표를 돌려 쓴다) */
+.openArrow {
+  color: var(--color-ink-muted);
+  opacity: 0;
+  transform: rotate(90deg);
+}
+
+.item:hover .openArrow,
+.item:focus-visible .openArrow {
+  opacity: 1;
+}
+
+/* 비슷한 연결: 항목 오른쪽 끝의 작은 회색 글자 + 꺾쇠 (묶음 머리와 다른 손잡이) */
 .similarToggle {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-4);
-  padding: 0;
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
   border: 0;
   background: none;
-  color: var(--color-ink);
+  color: var(--color-ink-muted);
   font: var(--text-ui-caption);
-  font-weight: 500;
   cursor: pointer;
+}
+
+.similarToggle:hover {
+  color: var(--color-ink);
 }
 
 .similarToggle:focus-visible {
@@ -146,9 +267,64 @@
   outline-offset: 2px;
 }
 
-/* 펼친 비슷한 연결은 한 칸 들여 쓴다 */
+/* 펼친 비슷한 연결은 한 칸 더 들여 쓴다 */
 .similarList {
-  margin-left: var(--space-16);
-  padding-left: var(--space-8);
+  margin-left: 28px;
   border-left: 1px solid var(--color-border-subtle);
+}
+
+.similarList .item {
+  padding-left: var(--space-12);
+}
+
+/* "N개 더 보기" */
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 0 6px 28px;
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  cursor: pointer;
+}
+
+.more:hover {
+  text-decoration: underline;
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 사이드바 주제 줄과 같은 꺾쇠 회전과 펼침 (transitions.dev accordion) */
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chevron {
+    transition: transform var(--duration-open) var(--ease-out);
+  }
+
+  .group > .list,
+  .similarList {
+    animation: global(t-reveal-down) var(--duration-open) var(--ease-out);
+  }
+
+  .openArrow {
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
 }

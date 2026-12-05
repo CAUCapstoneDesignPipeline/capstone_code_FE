@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { OpenRecommendation } from '../api'
 import {
   cardsForNote,
+  discoveryGroupLabel,
   discoveryGroups,
+  discoverySections,
   topicPairId,
   waitingCountsByNote,
   waitingCountsByTopic,
@@ -120,6 +122,38 @@ describe('"발견" 묶음', () => {
       ['운영체제 안', ['r3']],
     ])
     expect(groups[0].id).toBe(topicPairId('db', 'os'))
+  })
+
+  it('구역: 과목을 넘는 연결이 위, 과목 안의 연결이 아래. 구역 안 순서는 그대로', () => {
+    const list = [
+      rec('r1', 'p', 'q', OS, OS),
+      rec('r2', 'p', 'q', OS, OS),
+      rec('r3', 'p', 'q', OS, DB),
+      rec('r6', 'p', 'q', DB, OS),
+      rec('r4', 'p', 'q', NONE, DB),
+      rec('r5', 'p', 'q', DB, DB),
+    ]
+    const { cross, internal } = discoverySections(discoveryGroups(list, {}))
+    expect(cross.map((g) => g.topics.map((t) => t.name))).toEqual([
+      ['운영체제', '데이터베이스'],
+      ['데이터베이스', '미분류'],
+    ])
+    expect(internal.map((g) => [g.topics.map((t) => t.id), g.items.length])).toEqual([
+      [['os'], 2],
+      [['db'], 1],
+    ])
+    expect(discoverySections([])).toEqual({ cross: [], internal: [] })
+  })
+
+  it('묶음 머리는 화면 낭독기에 주제 이름과 수로 읽힌다', () => {
+    const groups = discoveryGroups(
+      [rec('r1', 'p', 'q', OS, DB), rec('r2', 'p', 'q', DB, OS), rec('r3', 'p', 'q', OS, OS)],
+      {},
+    )
+    expect(groups.map(discoveryGroupLabel)).toEqual([
+      '운영체제와 데이터베이스의 연결 2개',
+      '운영체제 안의 연결 1개',
+    ])
   })
 
   it('답한 추천은 바로 빠진다', () => {
