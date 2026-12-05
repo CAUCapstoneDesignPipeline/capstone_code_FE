@@ -263,7 +263,7 @@ function Stat({ stat, index }: { stat: (typeof STATS)[number]; index: number }) 
   return (
     <div ref={ref} className={styles.stat}>
       <p className={styles.statValue}>
-        <span className={styles.srOnly}>{stat.value}</span>
+        <span className="sr-only">{stat.value}</span>
         <Marker color={stat.color} play={go} delay={COUNT_MS} duration={480}>
           <span aria-hidden="true" className={styles.tabular}>
             {text}
@@ -357,7 +357,7 @@ function How({ stacked }: { stacked: boolean }) {
             <div className={styles.pinStage}>
               <div className={styles.pinSteps}>
                 <StepList active={SCENE_STEP[scene]} />
-                <p className={styles.srOnly} aria-live="polite">
+                <p className="sr-only" aria-live="polite">
                   {SCENE_LABELS[scene]}
                 </p>
               </div>

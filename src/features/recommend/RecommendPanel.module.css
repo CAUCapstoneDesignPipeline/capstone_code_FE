@@ -1,5 +1,7 @@
-/* Figma W3-02 RightPanel: 폭 300, surface-card, 왼쪽 border-subtle 1px, 여백 16, 항목 사이 16 */
+/* Figma W3-02 RightPanel: 폭 300, surface-card, 왼쪽 border-subtle 1px, 여백 16, 항목 사이 16.
+   position은 안의 숨김 글자(.sr-only)가 이 스크롤 영역을 기준으로 놓이게 한다 (#135) */
 .panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-16);
@@ -271,17 +273,6 @@
   width: 14px;
   height: 14px;
   mask-size: 14px 14px;
-}
-
-/* 화면에는 보이지 않고 화면 읽기 프로그램만 읽는다 */
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 /* transitions.dev skeleton reveal: 자리 표시가 빠지면 카드가 흐림에서 또렷해지며 나타난다 */

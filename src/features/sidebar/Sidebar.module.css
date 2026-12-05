@@ -57,7 +57,9 @@
   list-style: none;
 }
 
+/* 목록 안의 숨김 글자(배지의 .sr-only)가 이 영역을 기준으로 놓이게 한다. 없으면 body 기준이라 문서가 길어진다 (#135) */
 .scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

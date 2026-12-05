@@ -234,6 +234,20 @@ a {
   color: var(--color-accent-link);
 }
 
+/*
+ * 화면 낭독기만 읽는 숨김 글자. position: absolute라 가장 가까운 기준 요소(position이 있는 조상) 안에 놓인다.
+ * 스크롤 영역 안에 쓸 때는 그 영역에 position: relative를 주어야 문서 높이가 늘지 않는다 (#135).
+ */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* 검색어: 굵게 + ink + surface-selected 배경 (Figma SearchResultItem). 사이드바·그래프 검색이 함께 쓴다 */
 mark {
   border-radius: 2px;
