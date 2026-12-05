@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
+import { useIconOnly } from './useIconOnly'
 import type { Topic } from '../../api'
 import { Button, PanelToggleButton } from '../../components/Button'
 import { Icon } from '../../components/Icon'
+import { Tooltip } from '../../components/Tooltip'
 import { useToast } from '../../components/toastContext'
 import { CandidateCountBadge } from '../../components/Badge'
 import {
@@ -78,6 +80,14 @@ const SEARCH_DELAY_MS = 300
 const NO_RECOMMENDATIONS: never[] = []
 
 /** Figma W1-05 Sidebar: 머리 · 검색 · "주제" · 트리 · 미분류 · (아래) 가져오기 · 새 주제 · 새 노트 */
+const NEW_TOPIC_TEXT = '새 주제'
+const NEW_NOTE_TEXT = '새 노트'
+/**
+ * 맨 아래 줄의 글자가 모두 들어가는 최소 너비 (px, 줄의 안쪽 너비). 테마 단추 28 + 간격 8×2 + 글자 버튼 82×2.
+ * 이보다 좁으면 새 주제·새 노트 두 버튼 모두 아이콘만 남긴다
+ */
+const ACTIONS_TEXT_MIN = 210
+
 export function Sidebar(props: Props) {
   const {
     selectedNoteId,
@@ -145,6 +155,8 @@ export function Sidebar(props: Props) {
   }
   const importer = useImportRunner()
   const [query, setQuery] = useState('')
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const iconOnly = useIconOnly(actionsRef, ACTIONS_TEXT_MIN)
   const q = normalizeName(useDebouncedValue(query, SEARCH_DELAY_MS))
   const searching = query.trim() !== ''
 
@@ -427,30 +439,40 @@ export function Sidebar(props: Props) {
         </Button>
       </div>
 
-      <div className={styles.actions}>
+      {/* 테마 단추는 제 크기, 새 주제·새 노트는 남는 너비를 똑같이 나눈다. 사이드바가 좁아 글자가 들어가지 않으면
+          두 버튼 모두 아이콘만 남기고 이름은 aria-label과 툴팁으로 알린다 (#143) */}
+      <div ref={actionsRef} className={styles.actions} data-icon-only={iconOnly}>
         <ThemeToggle />
-        <Button
-          variant="secondary"
-          icon="plus"
-          onClick={() => {
-            setQuery('')
-            onAddingTopicChange(true)
-          }}
-        >
-          새 주제
-        </Button>
-        <Button
-          variant="secondary"
-          icon="plus"
-          disabled={props.creatingNote}
-          // 열린 노트의 주제에 만든다. 열린 노트가 없으면 미분류 (W1-01 안내 문구)
-          onClick={() => {
-            setQuery('')
-            props.onCreateNote(selectedTopicId ?? null)
-          }}
-        >
-          새 노트
-        </Button>
+        <Tooltip text={NEW_TOPIC_TEXT} disabled={!iconOnly} className={styles.actionSlot}>
+          <Button
+            variant="secondary"
+            icon="plus"
+            aria-label={NEW_TOPIC_TEXT}
+            className={styles.actionButton}
+            onClick={() => {
+              setQuery('')
+              onAddingTopicChange(true)
+            }}
+          >
+            {!iconOnly && NEW_TOPIC_TEXT}
+          </Button>
+        </Tooltip>
+        <Tooltip text={NEW_NOTE_TEXT} disabled={!iconOnly} className={styles.actionSlot}>
+          <Button
+            variant="secondary"
+            icon="plus"
+            aria-label={NEW_NOTE_TEXT}
+            className={styles.actionButton}
+            disabled={props.creatingNote}
+            // 열린 노트의 주제에 만든다. 열린 노트가 없으면 미분류 (W1-01 안내 문구)
+            onClick={() => {
+              setQuery('')
+              props.onCreateNote(selectedTopicId ?? null)
+            }}
+          >
+            {!iconOnly && NEW_NOTE_TEXT}
+          </Button>
+        </Tooltip>
       </div>
 
       {deletingTopic && (

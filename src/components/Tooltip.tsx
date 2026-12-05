@@ -13,7 +13,19 @@ const EDGE = 8
  * 화면 낭독기는 배지 안의 글을 읽으므로 툴팁은 읽히지 않게 둔다.
  * 사이드바·패널의 스크롤 상자에 잘리지 않게 body에 그린다.
  */
-export function Tooltip({ text, children }: { text: string; children: ReactNode }) {
+export function Tooltip({
+  text,
+  children,
+  disabled = false,
+  className,
+}: {
+  text: string
+  children: ReactNode
+  /** 띄우지 않는다 (가리키는 요소에 글자가 이미 보일 때) */
+  disabled?: boolean
+  /** 감싸는 칸의 클래스 (배치에 맞춰 늘릴 때) */
+  className?: string
+}) {
   const anchorRef = useRef<HTMLSpanElement>(null)
   const tipRef = useRef<HTMLSpanElement>(null)
   const [shown, setShown] = useState(false)
@@ -58,9 +70,10 @@ export function Tooltip({ text, children }: { text: string; children: ReactNode 
   }, [shown])
 
   return (
-    <span ref={anchorRef} className={styles.anchor}>
+    <span ref={anchorRef} className={className ? `${styles.anchor} ${className}` : styles.anchor}>
       {children}
       {shown &&
+        !disabled &&
         createPortal(
           <span ref={tipRef} aria-hidden className={styles.tip} style={{ visibility: 'hidden' }}>
             {text}
