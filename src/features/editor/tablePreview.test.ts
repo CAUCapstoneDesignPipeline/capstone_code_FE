@@ -4,6 +4,7 @@ import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import { EditorView } from '@codemirror/view'
 import {
+  type InlinePart,
   buildTableDecorations,
   parseTable,
   tableDecorations,
@@ -11,7 +12,13 @@ import {
   type TableModel,
 } from './tablePreview'
 import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
-import { analogyCard } from '../../test/analogyFixture'
+import {
+  ANALOGY,
+  analogyCard,
+  ETHERNET_ID,
+  evidence,
+  SCHEDULING_ID,
+} from '../../test/analogyFixture'
 
 function stateOf(doc: string, cursor: number) {
   const base = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
@@ -86,6 +93,58 @@ describe('표', () => {
     // 커서가 표에 닿으면 원문
     const inTable = doc.indexOf('> | --- |') + 3
     expect(decorate(doc, inTable).tables).toEqual([])
+  })
+
+  it('항목 이름·근거·제목 경로에 |, 백틱, 줄바꿈이 있어도 넣은 블록의 대응 표는 2열 그대로 읽힌다', () => {
+    const a = (quote: string) => evidence(ETHERNET_ID, '이더넷 | 링크 계층', quote)
+    const b = (quote: string) => evidence(SCHEDULING_ID, 'CPU `스케줄링`', quote)
+    const analogy = {
+      ...ANALOGY,
+      mappings: [
+        {
+          itemA: '버스 | 공유 매체',
+          itemB: '`CPU`',
+          evidenceA: a('노드들이 | 버스 하나를\n함께 쓴다.'),
+          evidenceB: b('`FCFS`에서는 | 먼저 온\n프로세스가 끝까지 쓴다.'),
+        },
+        {
+          itemA: '프레임\n길이 상한',
+          itemB: 'time | quantum',
+          evidenceA: a('길이를 `1500` 바이트로 제한'),
+          evidenceB: b('quantum이 끝나면 || 선점'),
+        },
+      ],
+      headingPathA: ['이더넷 | 링크 계층', '프레임 | 상한'],
+      headingPathB: ['CPU `스케줄링`', 'Round\nRobin'],
+    }
+    const card = { ...analogyCard('an-x', analogy), evidenceA: a('x'), evidenceB: b('y') }
+    const doc = `앞 문단\n\n${insertedKnowledgeMarkdown(card)}\n\n끝`
+    const { tables } = decorate(doc, doc.length)
+    expect(tables).toHaveLength(1)
+    const [source, model] = tables[0]
+    // 원문은 머리글·구분·대응 2줄의 4줄이고, 편집기의 표 파서로 읽은 모든 줄이 2칸이다
+    expect(source.split('\n')).toHaveLength(4)
+    expect(model.align).toHaveLength(2)
+    expect(model.rows.map((row) => row.length)).toEqual([2, 2, 2])
+    // 칸의 글은 이스케이프를 푼 원래 글이다 (줄바꿈은 공백으로)
+    const flat = (parts: InlinePart[]): string =>
+      parts
+        .map((p) => (typeof p === 'string' ? p : 'children' in p ? flat(p.children) : p.tex))
+        .join('')
+    expect(model.rows.map((row) => row.map(flat))).toEqual([
+      ['이더넷 | 링크 계층 › 프레임 | 상한', 'CPU `스케줄링` › Round Robin'],
+      [
+        '버스 | 공유 매체 · 노드들이 | 버스 하나를 함께 쓴다.',
+        '`CPU` · `FCFS`에서는 | 먼저 온 프로세스가 끝까지 쓴다.',
+      ],
+      [
+        '프레임 길이 상한 · 길이를 `1500` 바이트로 제한',
+        'time | quantum · quantum이 끝나면 || 선점',
+      ],
+    ])
+    // 항목 이름은 굵게, 근거는 보통 글로 (백틱이 코드로 읽히지 않는다)
+    expect(model.rows[1][1][0]).toEqual({ tag: 'strong', children: ['`', 'CPU', '`'] })
+    expect(JSON.stringify(model.rows)).not.toContain('"code"')
   })
 
   it('넣은 지식 블록이 아닌 인용, 겹친 인용 안의 표는 그대로 원문이다', () => {
