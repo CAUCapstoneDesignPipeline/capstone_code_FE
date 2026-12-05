@@ -50,6 +50,7 @@ const input: StarfieldInput = {
     id: `t${i}`,
     colorKey: `topic-${i + 1}` as TopicColorKey,
     noteCount: 2 + ((i * 5) % 9),
+    linkCount: i === 7 ? 0 : 2 + ((i * 5) % 9),
     connected: i !== 7,
   })),
   links: [
@@ -96,13 +97,22 @@ describe('duneProfile', () => {
     }
   })
 
-  it('노트가 많을수록 둔덕이 높고 넓다. 이어지지 않은 주제는 낮다', () => {
-    const small = { id: 'a', colorKey: 'topic-1' as const, noteCount: 1, connected: true }
-    const big = { ...small, noteCount: 16 }
+  it('연결이 많을수록 둔덕이 높고 넓다. 이어지지 않은 주제는 낮고 좁다', () => {
+    const small = {
+      id: 'a',
+      colorKey: 'topic-1' as const,
+      noteCount: 9,
+      linkCount: 1,
+      connected: true,
+    }
+    const big = { ...small, linkCount: 16 }
     expect(duneHeight(big, 16, false)).toBeGreaterThan(duneHeight(small, 16, false))
     expect(duneRadius(big, 16, false)).toBeGreaterThan(duneRadius(small, 16, false))
     expect(duneHeight({ ...big, connected: false }, 16, false)).toBeLessThan(
-      duneHeight(big, 16, false) * 0.6,
+      duneHeight(small, 16, false) * 0.6,
+    )
+    expect(duneRadius({ ...big, connected: false }, 16, false)).toBeLessThan(
+      duneRadius(small, 16, false) * 0.5,
     )
   })
 })

@@ -6,8 +6,12 @@ import {
   distanceToCurve,
   hitTest,
   linkCurve,
+  ISOLATED_HIT,
+  ISOLATED_RADIUS,
   linkWidth,
+  mostLinks,
   nodeRadius,
+  topicRadius,
   type BridgeLayout,
   type Point,
   type Size,
@@ -262,7 +266,7 @@ describe('bridgeLayout', () => {
 })
 
 describe('nodeRadius', () => {
-  it('노트 수의 제곱근에 비례하고 최소·최대가 있다', () => {
+  it('연결 수의 제곱근에 비례하고 최소·최대가 있다', () => {
     const min = nodeRadius(0, 10, false)
     const max = nodeRadius(10, 10, false)
     expect(min).toBeLessThan(max)
@@ -275,6 +279,43 @@ describe('nodeRadius', () => {
   it('좁은 화면에서 더 작다', () => {
     expect(nodeRadius(10, 10, true)).toBeLessThan(nodeRadius(10, 10, false))
     expect(nodeRadius(0, 10, true)).toBeLessThan(nodeRadius(0, 10, false))
+  })
+})
+
+describe('topicRadius', () => {
+  it('연결 수로 정하고, 가장 큰 노드가 가장 작은 노드의 두 배를 넘지 않는다', () => {
+    const topics = [
+      { connected: true, linkCount: 1 },
+      { connected: true, linkCount: 30 },
+      { connected: false, linkCount: 0 },
+    ]
+    const most = mostLinks(topics)
+    expect(most).toBe(30)
+    const small = topicRadius(topics[0], most, false)
+    const big = topicRadius(topics[1], most, false)
+    expect(big).toBeGreaterThan(small)
+    expect(big).toBeLessThanOrEqual(nodeRadius(0, most, false) * 2)
+  })
+
+  it('연결 없는 주제는 작은 점이고, 연결 수가 많아도 견줄 값에 들지 않는다', () => {
+    expect(topicRadius({ connected: false, linkCount: 99 }, 10, false)).toBe(ISOLATED_RADIUS)
+    expect(
+      mostLinks([
+        { connected: false, linkCount: 99 },
+        { connected: true, linkCount: 3 },
+      ]),
+    ).toBe(3)
+  })
+
+  it('작은 점으로 줄인 만큼 아래 줄이 얕아져 원이 커진다', () => {
+    const layout = bridgeLayout(
+      [...nodes(5), { id: 'x1', connected: false }, { id: 'x2', connected: false }],
+      WIDE,
+    )
+    const row = layout.anchors.get('x1')!
+    // 아래 줄 노드는 누르는 영역만큼만 자리를 쓴다
+    expect(WIDE.height - row.y).toBeLessThan(ISOLATED_HIT + 22 + 20 + 8 + 12)
+    expect(layout.radii.get('x1')).toBe(ISOLATED_RADIUS)
   })
 })
 

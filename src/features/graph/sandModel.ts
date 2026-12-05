@@ -13,6 +13,7 @@ import { fromOklch, toOklch, type Rgb } from './bridgeSprites'
 import { deltaE00, luminance } from './sandColor'
 import {
   flowWant,
+  fieldMostLinks,
   fieldSlots,
   mulberry32,
   seedOf,
@@ -238,18 +239,21 @@ function smoothMin(a: number, b: number, k: number): number {
   return Math.min(a, b) - (h * h * k) / 4
 }
 
-/** 둔덕의 밑면 반지름 (px). 노트가 많을수록 넓다 */
+/**
+ * 둔덕의 밑면 반지름 (px). 연결이 많을수록 넓다 (노드 크기와 같은 기준).
+ * 연결 없는 주제는 작은 점 둘레의 낮은 모래 무더기다
+ */
 export function duneRadius(topic: StarTopic, most: number, compact: boolean): number {
-  const share = most > 0 ? Math.sqrt(Math.max(0, topic.noteCount) / most) : 0
-  const r = 54 + 64 * share
-  return (topic.connected ? r : r * 0.78) * (compact ? 0.72 : 1)
+  if (!topic.connected) return 24 * (compact ? 0.72 : 1)
+  const share = most > 0 ? Math.sqrt(Math.max(0, topic.linkCount ?? 0) / most) : 0
+  return (54 + 64 * share) * (compact ? 0.72 : 1)
 }
 
-/** 둔덕의 꼭대기 높이 (px). 노트가 많을수록 높다. 이어지지 않은 주제는 바람에 깎여 낮다 */
+/** 둔덕의 꼭대기 높이 (px). 연결이 많을수록 높다. 이어지지 않은 주제는 바람에 깎여 낮다 */
 export function duneHeight(topic: StarTopic, most: number, compact: boolean): number {
-  const share = most > 0 ? Math.sqrt(Math.max(0, topic.noteCount) / most) : 0
-  const h = 9 + 22 * share
-  return (topic.connected ? h : h * 0.45) * (compact ? 0.72 : 1)
+  if (!topic.connected) return 4 * (compact ? 0.72 : 1)
+  const share = most > 0 ? Math.sqrt(Math.max(0, topic.linkCount ?? 0) / most) : 0
+  return (9 + 22 * share) * (compact ? 0.72 : 1)
 }
 
 /**
@@ -417,7 +421,7 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
   const budget = SAND_BUDGET[options.tier]
   const { topics, links, topicSlots, linkSlots } = fieldSlots(input)
   const byId = new Map(topics.map((t) => [t.id, t]))
-  const most = topics.reduce((m, t) => Math.max(m, t.noteCount), 0)
+  const most = fieldMostLinks(topics)
   const root = seedOf(options.seed)
 
   const toneOf = duneToneTable(options.color)
@@ -557,7 +561,8 @@ export function buildSandfield(input: StarfieldInput, options: SandOptions): San
         const special = random() < minerals.share ? mineral(random, minerals.dark) : null
         const c = special ? special.color : jitterTone(random, tone, tone[0] - 0.012)
         const s = special?.dark ? Math.min(size, GRAIN_SIZES[0].max) : size
-        const alpha = (grade === 0 ? 0.78 : 0.88) + random() * 0.12
+        // 연결 없는 주제의 무더기는 옅다
+        const alpha = ((grade === 0 ? 0.78 : 0.88) + random() * 0.12) * (topic.connected ? 1 : 0.6)
         // 비탈의 알갱이 일부는 밑면까지 굴러 내린다 (5단계). 경계 쪽(sdf가 커지는 쪽)으로 경계까지
         const inside = -sdf(x, y)
         const flank = !spill && inside > 0 && REPOSE * inside < H * 0.95

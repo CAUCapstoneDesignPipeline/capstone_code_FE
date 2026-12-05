@@ -150,6 +150,22 @@ describe('buildBridgeModel (예시 응답)', () => {
     expect(model.nodes.find((n) => n.id === SWE)!.connected).toBe(false)
     expect(model.nodes.find((n) => n.id === AI)!.connected).toBe(true)
   })
+
+  it('노드 크기는 그 주제에 걸린 연결 수다 (답한 연결과 확인할 연결, 주제 안 연결은 한 번)', () => {
+    const g = BRIDGE_GRAPH_EXAMPLE
+    const expected = (id: string) => {
+      let n = 0
+      for (const b of g.bridges) if (b.a.topic.id === id || b.b.topic.id === id) n += 1
+      const pending = g.pendingNotes
+        ? g.pendingNotes.map((p) => ({ a: p.a.topic.id, b: p.b.topic.id, count: p.count }))
+        : g.pending.map((p) => ({ a: p.a.id, b: p.b.id, count: p.count }))
+      for (const p of pending) if (p.a === id || p.b === id) n += p.count
+      return n
+    }
+    for (const n of model.nodes) expect(n.linkCount).toBe(expected(n.id))
+    expect(model.nodes.find((n) => n.id === OS)!.linkCount).toBeGreaterThan(0)
+    expect(model.nodes.find((n) => n.id === SWE)!.linkCount).toBe(0)
+  })
 })
 
 describe('buildBridgeModel (경계)', () => {
