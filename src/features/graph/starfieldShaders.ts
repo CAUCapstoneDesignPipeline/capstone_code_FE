@@ -95,7 +95,8 @@ void main() {
   alpha *= 1.0 + 0.9 * lit - 0.62 * dim;
   size *= 1.0 + 0.25 * lit;
   // 패널을 읽는 동안은 전체를 낮춘다
-  alpha *= 1.0 - 0.38 * uDim;
+  // 고른 것이 있을 때 전체를 낮추는 정도(uDim)는 밝힌 주제(고른 연결의 두 주제)에는 걸지 않는다
+  alpha *= 1.0 - 0.38 * uDim * (1.0 - min(lit, 1.0));
 
   float twinkle = aLook.w * uTwinkle * (1.0 - 0.7 * uDim);
   alpha *= 1.0 + twinkle * sin(uTime * (1.1 + fract(aLook.z * 7.13) * 2.3) + aLook.z);
