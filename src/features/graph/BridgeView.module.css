@@ -136,6 +136,18 @@
   color: var(--color-status-danger);
 }
 
+.togglePending[aria-pressed='true'] {
+  border-color: var(--color-ink);
+  color: var(--color-ink);
+  background: var(--color-surface-muted);
+}
+
+.toggleCount {
+  margin-left: var(--space-4);
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .toggle:focus-visible,
 .pair:focus-visible,
 .bridgeHead:focus-visible {

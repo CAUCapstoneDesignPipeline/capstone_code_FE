@@ -1321,12 +1321,15 @@ class BridgeEngine {
       l.emph = toward(l.emph, focused ? (lit ? 1 : -1) : 0, EMPH_MS)
       l.hover = toward(l.hover, hovered ? 1 : 0, EMPH_MS)
       l.selected = toward(l.selected, picked ? 1 : 0, EMPH_MS)
-      // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다. 확인 전 가닥의 수는 늘 보인다 (확인할 연결로 들어가는 입구).
+      // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다. 확인 전 가닥의 "확인할 연결 N"은 고른 주제(쌍)의 것만 보인다
+      // ("확인할 연결 보기"로 모두 그려도 이름표는 고른 것에만. 주제색·라벨 설계서 11장).
       // 노트에 닿은 선은 짧고 많아서, 한 노트 쌍에 연결이 여럿일 때와 그 선을 가리키거나 골랐을 때만 수를 단다
       const noteLevel = l.a.node.kind === 'note' || l.b.node.kind === 'note'
       const labelled = noteLevel
         ? l.count > 1 || hovered || picked
-        : lit || l.kind === 'pending' || this.view.k >= LABEL_ZOOM
+        : l.kind === 'pending'
+          ? l.link.pendingLabel !== false
+          : lit || this.view.k >= LABEL_ZOOM
       l.label = toward(l.label, labelled && l.drawn >= 1 && !l.leaving ? 1 : 0, EMPH_MS)
       l.dots = toward(l.dots, l.drawn >= 1 && !l.leaving && this.motion ? 1 : 0, 900)
 

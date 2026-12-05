@@ -483,8 +483,9 @@ function drawNodes(scene: Scene) {
       ctx.fillText(text, bx, by + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
     }
 
-    // 주제 안 확인 전 연결 수 배지 (아래쪽 테두리, 점선 테두리). 답한 배지와 테두리 모양으로 구분한다
-    const waiting = n.node.pendingInternal
+    // 확인할 연결 수 배지 (아래쪽 테두리, 점선 테두리). 그 주제가 한쪽인 확인할 연결 전체를 센다.
+    // 확인 전 점선은 기본에서 그리지 않으므로 이 배지가 알린다 (주제색·라벨 설계서 11장). 답한 배지와 테두리 모양으로 구분한다
+    const waiting = n.node.kind === 'topic' ? n.node.pendingTotal : 0
     if (waiting > 0) {
       const br = layout.compact ? 7.5 : 8.5
       const bx = n.x + r * Math.SQRT1_2 * (n.label.dx > 0.3 ? -1 : 1)
@@ -532,6 +533,29 @@ function drawLabels(scene: Scene) {
   const { ctx, palette, view, layout } = scene
   const dark = palette.theme === 'dark'
   const grow = Math.max(0.92, Math.min(1.3, view.k ** 0.3))
+
+  // 답한 연결과 확인할 연결이 함께 있는 쌍: 확인 전 점선 대신 실선 위에 수 없는 작은 점선 고리를 둔다.
+  // 이름표처럼 자리를 차지하지 않게 작고, 선 가운데(수 자리)를 피해 출발 쪽 3할에 놓는다
+  const ring = 3.2 * grow
+  for (const link of scene.links) {
+    if (link.kind === 'pending' || link.lane !== 0 || !(link.link.pendingHidden ?? 0)) continue
+    const alpha =
+      link.presence * clamp01(link.drawn * 4 - 3) * (link.emph < 0 ? 1 + link.emph * 0.7 : 1)
+    if (alpha <= 0.01) continue
+    const [wx, wy] = pointAt(link.points, 0.3)
+    const x = wx * view.k + view.x
+    const y = wy * view.k + view.y
+    ctx.globalAlpha = alpha
+    ctx.beginPath()
+    ctx.arc(x, y, ring, 0, TAU)
+    ctx.fillStyle = rgba(palette.raised)
+    ctx.fill()
+    ctx.strokeStyle = rgba(palette.ink, dark ? 0.78 : 0.66)
+    ctx.lineWidth = 1.1
+    ctx.setLineDash([1.6, 1.4])
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
 
   // 선 가운데의 연결 수
   const pill = (layout.compact ? 10.5 : 11) * grow
