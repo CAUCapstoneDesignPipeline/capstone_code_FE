@@ -57,7 +57,7 @@ import { nextExpansion, type Expansion, type ExpansionAction } from './bridgeExp
 import styles from './BridgeView.module.css'
 import { graphErrorMessage } from './pageGraph'
 import { PendingCards } from './PendingCards'
-import { useTopicColorKeys } from './useTopicColorKeys'
+import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { createScaleStore } from './zoomScale'
 
 export interface BridgeViewProps {

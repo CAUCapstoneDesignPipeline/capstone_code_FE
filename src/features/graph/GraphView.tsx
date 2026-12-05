@@ -7,7 +7,7 @@ import { GalaxyView } from './GalaxyView'
 import { GraphCanvas } from './GraphCanvas'
 import styles from './GraphView.module.css'
 import { graphErrorMessage, legendEntries, selectedEdgeInfo } from './pageGraph'
-import { useTopicColorKeys } from './useTopicColorKeys'
+import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 
 interface Props {
   /** 페이지를 연다 (저장 안 된 내용 확인은 App이 한다) */
