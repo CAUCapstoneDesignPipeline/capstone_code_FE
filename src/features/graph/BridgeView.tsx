@@ -49,6 +49,7 @@ import {
   crossBridgeCount,
   linkMatches,
   linkSummaryText,
+  pendingView,
   readBridgeSeenAt,
   selectedBridges,
   writeBridgeSeenAt,
@@ -76,6 +77,8 @@ export interface BridgeViewProps {
 
 /** 펼친 주제가 있을 때 도구 막대에 놓는 단추 */
 export const BRIDGE_COLLAPSE_ALL_TEXT = '모두 접기'
+/** 확인 전 점선을 모두 보이는 단추 (주제색·라벨 설계서 11장). 기본은 꺼짐 */
+export const BRIDGE_SHOW_PENDING_TEXT = '확인할 연결 보기'
 
 /** 답한 추천도 확인할 연결도 없을 때 (설계서 4.4). 노트에 넣기만이 아니라 답하면 선이 생긴다 (#108) */
 export const BRIDGE_EMPTY_TEXT = '아직 이어진 연결이 없습니다. 추천에 답하면 여기에 선이 생깁니다.'
@@ -199,6 +202,8 @@ interface BridgeScreenProps {
   initialSelection?: BridgeSelection
   /** "이해 안 됨만 보기"의 처음 값 */
   initialConfusedOnly?: boolean
+  /** "확인할 연결 보기"의 처음 값 */
+  initialShowPending?: boolean
   /** 다크 모드의 배경을 3D 별 무리로 그린다 (기능 플래그 graph_v2_starfield) */
   starfield?: boolean
   /** 라이트 모드의 배경을 모래알로 그린다 (기능 플래그 graph_v2_sand) */
@@ -274,6 +279,7 @@ function BridgeContent({
   initialExpanded,
   initialSelection = null,
   initialConfusedOnly = false,
+  initialShowPending = false,
   starfield = false,
   sand = false,
   seed,
@@ -283,6 +289,7 @@ function BridgeContent({
 }: BridgeScreenProps & { graph: BridgeGraph; colorKeys: ReadonlyMap<string, TopicColorKey> }) {
   const [selection, setSelection] = useState<BridgeSelection>(initialSelection)
   const [confusedOnly, setConfusedOnly] = useState(initialConfusedOnly)
+  const [showPending, setShowPending] = useState(initialShowPending)
   const canvasRef = useRef<BridgeCanvasHandle>(null)
   const [scale] = useState(createScaleStore)
   const { ref: rootRef, compact } = useCompact()
@@ -301,9 +308,9 @@ function BridgeContent({
   const model = useMemo(
     () =>
       confusedOnly
-        ? confusedOnlyModel(graph, colorKeys, expanded)
+        ? confusedOnlyModel(graph, colorKeys, expanded, showPending)
         : buildBridgeModel(graph, colorKeys, expanded),
-    [confusedOnly, graph, colorKeys, expanded],
+    [confusedOnly, showPending, graph, colorKeys, expanded],
   )
   const fullModel = topicModel
   // 주제 라벨의 색 (미분류는 topic-none이라 라벨이 미분류 아이콘을 쓴다)
@@ -350,6 +357,20 @@ function BridgeContent({
   const shown: BridgeSelection = single
     ? { kind: 'topic', id: single.id }
     : validSelection(model, selection)
+  // 캔버스에는 답한 연결과, 고른 주제(쌍)의 확인 전 점선만 그린다. "확인할 연결 보기"를 켜면 점선을 모두 그린다.
+  // 답한 연결이 하나도 없으면 확인할 연결을 모두 보인다 (주제색·라벨 설계서 11장). 목록·범례·패널은 model 전체를 쓴다
+  const focusKind = shown?.kind ?? null
+  const focusId = shown?.id ?? null
+  const canvasModel = useMemo(
+    () =>
+      pendingView(model, {
+        showAll: showPending,
+        focus: focusKind && focusId ? { kind: focusKind, id: focusId } : null,
+        everything: noBridges,
+      }),
+    [model, showPending, focusKind, focusId, noBridges],
+  )
+  const pendingTotal = graph.summary.pending
 
   // Esc는 빈 곳을 누른 것과 같다: 선택을 풀고 모두 접는다
   const idle = !selection && !anyExpanded
@@ -379,7 +400,7 @@ function BridgeContent({
           <div className={styles.canvasBox}>
             <BridgeCanvas
               ref={canvasRef}
-              model={model}
+              model={canvasModel}
               fieldModel={topicModel}
               onOpenNote={onOpenNote}
               onZoomExpand={onZoomExpand}
@@ -413,6 +434,17 @@ function BridgeContent({
                   onClick={() => setConfusedOnly((v) => !v)}
                 >
                   {BRIDGE_CONFUSED_TEXT}만 보기
+                </button>
+              )}
+              {!noBridges && pendingTotal > 0 && (
+                <button
+                  type="button"
+                  className={`${styles.toggle} ${styles.togglePending}`}
+                  aria-pressed={showPending}
+                  onClick={() => setShowPending((v) => !v)}
+                >
+                  {BRIDGE_SHOW_PENDING_TEXT}
+                  <span className={styles.toggleCount}>{pendingTotal}</span>
                 </button>
               )}
               {anyExpanded && (
@@ -527,10 +559,10 @@ function BridgeScreenReaderList({
           </li>
         ))}
         {model.nodes
-          .filter((n) => n.pendingInternal > 0)
+          .filter((n) => n.pendingTotal > 0)
           .map((n) => (
             <li key={`pending-${n.id}`}>
-              {n.name} 안의 확인할 연결 {n.pendingInternal}
+              {n.name}의 확인할 연결 {n.pendingTotal}
             </li>
           ))}
       </ul>

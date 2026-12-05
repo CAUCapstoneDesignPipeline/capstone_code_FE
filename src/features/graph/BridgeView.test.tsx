@@ -94,7 +94,9 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
     expect(sr).toContain('운영체제 – 데이터베이스: 연결 4 · 이해 안 됨 1')
     expect(sr).toContain('운영체제 안의 연결 1')
     expect(sr).toContain('인공지능 – 데이터사이언스: 확인할 연결 3')
-    expect(sr).toContain('네트워크 안의 확인할 연결 1')
+    // 점선 배지와 같은 뜻: 그 주제가 한쪽인 확인할 연결 전체 (주제 안과 다른 주제와의 것)
+    expect(sr).toContain('네트워크의 확인할 연결 1')
+    expect(sr).toContain('운영체제의 확인할 연결 2')
     expect(sr).toContain('아직 연결 없음: 소프트웨어공학')
   })
 
@@ -149,6 +151,18 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
     expect(panel).toContain('운영체제 안의 연결')
     expect(panel).toContain('네트워크와 운영체제의 연결')
     expect(panel.match(/arrowBoth/g)?.length).toBe(5)
+  })
+
+  it('확인할 연결 보기: 기본은 꺼짐이고 전체 수를 함께 보인다', () => {
+    const html = render(ready())
+    const at = html.indexOf('확인할 연결 보기')
+    expect(at).toBeGreaterThan(0)
+    const button = html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at))
+    expect(button).toContain('aria-pressed="false"')
+    expect(button).toContain(`>${graph.summary.pending}<`)
+    const on = render(ready(), { initialShowPending: true })
+    const pressed = on.slice(on.lastIndexOf('<button', on.indexOf('확인할 연결 보기')))
+    expect(pressed.slice(0, pressed.indexOf('>'))).toContain('aria-pressed="true"')
   })
 
   it('이해 안 됨만 보기: 캔버스에 거른 모델을, 패널에 이해 안 됨만 준다', () => {
