@@ -113,14 +113,14 @@
   color: var(--color-ink-muted);
 }
 
-/* TreeItem: 높이 28, radius/card. selected는 surface-selected, drop-target은 여기에 ink 1px 테두리 */
+/* TreeItem: 주제 줄 36·노트 줄 32 (주제색·라벨 설계서 2장). selected는 surface-selected, drop-target은 여기에 ink 1px 테두리 */
 .item,
 .note {
   display: flex;
   align-items: center;
   gap: var(--space-4);
   width: 100%;
-  height: var(--layout-row-height);
+  height: var(--layout-tree-row-height);
   padding: 0 var(--space-8) 0 var(--space-4);
   border: 1px solid transparent;
   border-radius: var(--radius-control);
@@ -135,6 +135,7 @@
 }
 
 .note {
+  height: var(--layout-tree-note-height);
   padding-left: calc(var(--space-24) + var(--depth, 0) * var(--space-16));
 }
 

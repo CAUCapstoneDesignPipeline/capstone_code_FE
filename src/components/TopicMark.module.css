@@ -1,0 +1,24 @@
+/* Figma TopicMark: 18px 칩, 모서리 5px. sm은 같은 그림을 14px로 줄인다 */
+.mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--mark-color);
+}
+
+.mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--color-canvas);
+  mask: var(--mark-glyph) center / 100% 100% no-repeat;
+}
+
+.sm {
+  width: 14px;
+  height: 14px;
+  border-radius: 3.9px;
+}
