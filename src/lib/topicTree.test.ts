@@ -22,6 +22,7 @@ const topic = (id: string, parentId: string | null, sortOrder: number, name = id
   name,
   sortOrder,
   noteCount: 0,
+  colorSlot: null,
   createdAt: '2026-12-01T00:00:00Z',
 })
 

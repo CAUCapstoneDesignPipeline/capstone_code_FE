@@ -20,6 +20,7 @@ const topic = (id: string, name = id): Topic => ({
   name,
   sortOrder: 0,
   noteCount: 0,
+  colorSlot: null,
   createdAt: '2026-10-01T00:00:00Z',
 })
 const page = (id: string, topicId: string | null): GraphNode => ({ id, title: id, topicId })

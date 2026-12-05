@@ -19,3 +19,8 @@ export function withRo(word: string): string {
 export function josaWa(word: string): '와' | '과' {
   return lastJongseong(word) ? '과' : '와'
 }
+
+/** word 뒤에 올 "이/가". 받침이 있으면 "이". 한글로 끝나지 않으면 "가" */
+export function josaIGa(word: string): '이' | '가' {
+  return lastJongseong(word) ? '이' : '가'
+}
