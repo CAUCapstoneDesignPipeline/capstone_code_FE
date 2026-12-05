@@ -3,8 +3,10 @@ import { isApiError, nameTakenNames, titleTakenTitles, type Topic } from '../../
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { FieldError } from '../../components/FieldError'
 import { Icon } from '../../components/Icon'
+import { TopicMark } from '../../components/TopicMark'
+import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { useToast } from '../../components/toastContext'
-import { useDeleteTopic } from '../../data/queries'
+import { useDeleteTopic, useTopics } from '../../data/queries'
 import { withRo } from '../../lib/korean'
 import { deleteTopicMoves } from './topicDialogs'
 import styles from './DeleteTopicDialog.module.css'
@@ -29,6 +31,13 @@ export function DeleteTopicDialog({ topic, parentName, childCount, onClose }: Pr
   const toast = useToast()
   const [blocked, setBlocked] = useState<Blocked | null>(null)
   const moves = deleteTopicMoves({ parentName, noteCount: topic.noteCount, childCount })
+  const topics = useTopics()
+  const colors = useTopicColorKeys(topics.data?.topics)
+  // 겹치는 주제 이름의 색: 올라갈 곳(이 주제의 부모 아래)에 있는 같은 이름의 주제, 없으면 이 주제의 색
+  const colorOfName = (name: string) => {
+    const same = topics.data?.topics.find((t) => t.parentId === topic.parentId && t.name === name)
+    return colors?.get(same?.id ?? topic.id) ?? 'topic-other'
+  }
 
   const error = remove.error
   const otherError =
@@ -54,7 +63,7 @@ export function DeleteTopicDialog({ topic, parentName, childCount, onClose }: Pr
           <ul>
             {blocked.items.map((t) => (
               <li key={t}>
-                <Icon name={titles ? 'note' : 'topic'} />
+                {titles ? <Icon name="note" /> : <TopicMark colorKey={colorOfName(t)} />}
                 {t}
               </li>
             ))}
