@@ -11,7 +11,7 @@ export function CountBadge({ count, label }: { count: number; label?: string }) 
     <Tooltip text={label}>
       <span className={styles.badge}>
         <span aria-hidden>{count}</span>
-        <span className={styles.srOnly}>{label}</span>
+        <span className="sr-only">{label}</span>
       </span>
     </Tooltip>
   )
@@ -34,7 +34,7 @@ export function CandidateCountBadge({ count }: { count: number }) {
     <Tooltip text={candidateCountText(count)}>
       <span className={`${styles.badge} ${styles.candidate}`}>
         <span aria-hidden>{count > 99 ? '99+' : count}</span>
-        <span className={styles.srOnly}>{candidateCountText(count)}</span>
+        <span className="sr-only">{candidateCountText(count)}</span>
       </span>
     </Tooltip>
   )

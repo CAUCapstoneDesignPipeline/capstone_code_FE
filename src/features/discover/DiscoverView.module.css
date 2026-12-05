@@ -299,16 +299,6 @@
   outline-offset: 2px;
 }
 
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 /* 사이드바 주제 줄과 같은 꺾쇠 회전과 펼침 (transitions.dev accordion) */
 .chevronOpen {
   transform: rotate(90deg);

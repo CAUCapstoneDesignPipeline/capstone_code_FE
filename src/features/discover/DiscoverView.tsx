@@ -244,7 +244,7 @@ function Notes({
         <span className={styles.noteTitle}>{r.evidenceA.noteTitle}</span>
       </span>
       <Icon name="arrow-both" className={styles.smallIcon} />
-      <span className={styles.srOnly}>{josaWa(r.evidenceA.noteTitle)} </span>
+      <span className="sr-only">{josaWa(r.evidenceA.noteTitle)} </span>
       <span className={styles.note}>
         <Icon name="note" className={styles.smallIcon} />
         <span className={styles.noteTitle}>{r.evidenceB.noteTitle}</span>

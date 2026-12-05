@@ -492,7 +492,7 @@ function LegendCount({ label, count }: { label: string; count: number }) {
       >
         {count}
       </span>
-      <span className={styles.srOnly}>
+      <span className="sr-only">
         {label} {count}개
       </span>
     </>
@@ -514,7 +514,7 @@ function BridgeScreenReaderList({
   const internal = model.nodes.filter((n) => n.internalCount > 0)
   const isolated = model.nodes.filter((n) => !n.connected)
   return (
-    <section className={styles.srOnly} aria-label="주제 사이 연결 목록">
+    <section className="sr-only" aria-label="주제 사이 연결 목록">
       <ul>
         {model.links.map((l) => (
           <li key={l.id}>
@@ -593,7 +593,7 @@ function PairRow({
           aria-hidden
           className={`${styles.connector} ${kind === 'pending' ? styles.connectorPending : ''}`}
         />
-        <span className={styles.srOnly}> – </span>
+        <span className="sr-only"> – </span>
         <TopicPill name={name(link.targetId)} colorKey={colorOf(colors, link.targetId)} />
       </span>
       {kind === 'linked' && link.confusedCount > 0 && (
@@ -629,7 +629,7 @@ function PanelTitle({
           {i > 0 && (
             <>
               <Icon name="arrow-both" className={styles.arrowBoth} />
-              <span className={styles.srOnly}> – </span>
+              <span className="sr-only"> – </span>
             </>
           )}
           <TopicLabel
@@ -911,7 +911,7 @@ export function BridgeItem({
                   </>
                 )}
               </span>
-              <span className={styles.srOnly}>
+              <span className="sr-only">
                 {bridge.crossTopic
                   ? `${topicName(bridge.a)}${josaWa(topicName(bridge.a))} ${topicName(bridge.b)}의 연결`
                   : `${topicName(bridge.a)} 안의 연결`}

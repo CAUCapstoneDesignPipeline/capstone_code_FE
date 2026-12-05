@@ -511,7 +511,7 @@ export function RecommendPanel({
         <Empty off={off} />
       )}
       {/* 키보드로 넣을 자리를 고를 때 화면 읽기 프로그램에 알린다 */}
-      <p className={styles.srOnly} role="status" aria-live="polite">
+      <p className="sr-only" role="status" aria-live="polite">
         {announcement}
       </p>
     </aside>
@@ -737,7 +737,7 @@ function RecommendView({
               <Icon name="drag" className={styles.dragIcon} />
               {DRAG_HINT}
             </button>
-            <span id={helpId} className={styles.srOnly}>
+            <span id={helpId} className="sr-only">
               {insert.unavailableReason ?? DRAG_KEYBOARD_HELP}
             </span>
           </>
