@@ -129,7 +129,8 @@ export function splitRecommendations(
 /**
  * 보이는 카드 중 보고 있는 카드의 자리 (W3-09·10).
  * 보고 있는 카드가 대기 카드에 있으면(마지막 카드에 답해 대기 카드로 넘어갔는데 전송이 실패해 답한 카드가 돌아온 경우)
- * 보이는 카드의 마지막, 곧 제자리로 돌아온 카드를 본다. 어디에도 없으면 첫 카드(0).
+ * 그 카드와 같은 종류(구역)의 보이는 카드 중 마지막, 곧 제자리로 돌아온 카드를 본다.
+ * 같은 종류의 보이는 카드가 없으면 보이는 카드의 마지막. 어디에도 없으면 첫 카드(0).
  */
 export function viewingIndex(
   visible: readonly Recommendation[],
@@ -138,8 +139,11 @@ export function viewingIndex(
 ): number {
   const i = currentId === null ? -1 : visible.findIndex((r) => r.id === currentId)
   if (i >= 0) return i
-  if (currentId !== null && waiting.some((r) => r.id === currentId)) return visible.length - 1
-  return 0
+  const pushed = currentId === null ? undefined : waiting.find((r) => r.id === currentId)
+  if (!pushed) return 0
+  const kind = recommendationKind(pushed)
+  const last = visible.findLastIndex((r) => recommendationKind(r) === kind)
+  return last >= 0 ? last : visible.length - 1
 }
 
 /**

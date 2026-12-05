@@ -534,4 +534,38 @@ describe('비슷한 개념 추천 (docs api/rules.md "카드 상한과 기존 �
       'an-1',
     )
   })
+
+  it('새 결론 구역의 마지막 카드에 답했다가 전송이 실패하면 같은 구역의 돌아온 카드를 본다', () => {
+    // 새 결론 6묶음 + 비슷한 개념 2묶음: 6은 대기, 보이는 카드의 끝은 비슷한 개념 카드다
+    const conclusions = ['1', '2', '3', '4', '5', '6'].map((x) => card(x, 'p', x))
+    const analogies = ['h', 'i'].map((x) => card(`an-${x}`, 'p', x, 'analogy'))
+    const cards = [...conclusions, ...analogies]
+    // 5를 보다가 '이해함' → 같은 구역의 대기 카드 6이 끝에 붙어 6을 본다
+    const shown = splitRecommendations(cards, {})
+    const currentId = cardAfterAnswer([...shown.visible, ...shown.waiting], '5')
+    expect(currentId).toBe('6')
+    const answered = splitRecommendations(cards, { '5': 'understood' })
+    expect(answered.visible[viewingIndex(answered.visible, answered.waiting, currentId)].id).toBe(
+      '6',
+    )
+    // 전송 실패로 답이 되돌려짐 → 5가 제자리로, 6은 다시 대기. 비슷한 개념 카드(an-i)로 건너가지 않는다
+    const restored = splitRecommendations(cards, {})
+    expect(ids(restored.waiting)).toEqual(['6'])
+    expect(restored.visible[viewingIndex(restored.visible, restored.waiting, currentId)].id).toBe(
+      '5',
+    )
+  })
+
+  it('대기로 밀린 비슷한 개념 카드면 비슷한 개념 구역의 마지막 보이는 카드를 본다', () => {
+    const cards = [
+      card('a', 'p', 'a'),
+      ...['h', 'i', 'j', 'k'].map((x) => card(`an-${x}`, 'p', x, 'analogy')),
+    ]
+    const { visible, waiting } = splitRecommendations(cards, {})
+    expect(ids(waiting)).toEqual(['an-k'])
+    expect(visible[viewingIndex(visible, waiting, 'an-k')].id).toBe('an-j')
+    // 같은 종류의 보이는 카드가 없으면 보이는 카드의 마지막
+    const lone = splitRecommendations([card('a', 'p', 'a')], {})
+    expect(viewingIndex(lone.visible, [card('an-z', 'p', 'z', 'analogy')], 'an-z')).toBe(0)
+  })
 })
