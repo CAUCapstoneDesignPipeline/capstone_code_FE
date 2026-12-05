@@ -1,4 +1,4 @@
-import { useCallback, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { Topic } from '../../api'
 import { CandidateCountBadge, CountBadge } from '../../components/Badge'
 import { ContextMenu } from '../../components/ContextMenu'
@@ -20,7 +20,12 @@ interface Props {
   colorKey?: TopicColorKey
   count: number
   expanded: boolean
+  /** 꺾쇠: 접고 펴기만 한다 (가운데 화면은 그대로) */
   onToggle: () => void
+  /** 이름: 가운데에 이 주제의 화면을 연다 (주제색·라벨 설계서 9장). 미분류는 없다 */
+  onOpen?: () => void
+  /** 가운데에 이 주제의 화면이 열려 있다 (줄을 선택 상태로) */
+  open?: boolean
   /** 트리 깊이. 최상위·미분류는 0 (하위 주제마다 한 단계씩 들여 쓴다, W3-22·W3-23 사이드바) */
   depth: number
   /** 툴팁에 보일 전체 경로 ("네트워크 › 전송 계층"). 잘린 이름과 깊은 주제를 확인할 수 있게 한다 (FE #66) */
@@ -109,14 +114,16 @@ export function TopicNode(props: Props) {
           onDone={() => setRenaming(false)}
         />
       ) : (
-        <button
-          type="button"
-          className={menu ? `${styles.item} ${styles.selected}` : styles.item}
-          aria-expanded={expanded}
-          aria-haspopup={topic ? 'menu' : undefined}
+        <TopicRow
+          topic={topic}
+          label={label}
           title={props.fullName ?? label}
-          onClick={onToggle}
-          onContextMenu={(e) => {
+          selected={menu !== null || props.open === true}
+          current={props.open === true}
+          expanded={expanded}
+          onToggle={onToggle}
+          onOpen={props.onOpen}
+          onMenu={(e) => {
             if (!topic) return
             e.preventDefault()
             // 키보드 메뉴 키로 열면 좌표가 0이라 줄 아래에 띄운다.
@@ -127,10 +134,6 @@ export function TopicNode(props: Props) {
             )
           }}
         >
-          <Icon
-            name="chevron-right"
-            className={expanded ? `${styles.chevron} ${styles.chevronOpen}` : styles.chevron}
-          />
           {topic ? (
             <TopicMark colorKey={props.colorKey ?? 'topic-other'} />
           ) : (
@@ -140,7 +143,7 @@ export function TopicNode(props: Props) {
           <CountBadge count={count} />
           {/* 펼치면 노트 줄마다 보이므로 접혀 있을 때만 합계를 함께 보인다 */}
           {!expanded && (props.waiting ?? 0) > 0 && <CandidateCountBadge count={props.waiting!} />}
-        </button>
+        </TopicRow>
       )}
       {menu && topic && (
         <ContextMenu
@@ -216,6 +219,84 @@ export function TopicNode(props: Props) {
         />
       )}
     </li>
+  )
+}
+
+/**
+ * 주제 줄 (주제색·라벨 설계서 9장, Figma TC-09). 꺾쇠와 이름이 따로 초점을 받는다.
+ * 꺾쇠는 접고 펴기만 하고(aria-expanded는 여기에), 이름은 주제 화면을 연다. 미분류는 이름도 접고 펴기만 한다.
+ * 우클릭(또는 메뉴 키)은 줄 어디서나 주제 메뉴를 연다
+ */
+function TopicRow({
+  topic,
+  label,
+  title,
+  selected,
+  current,
+  expanded,
+  onToggle,
+  onOpen,
+  onMenu,
+  children,
+}: {
+  topic: Topic | null
+  label: string
+  title: string
+  selected: boolean
+  /** 이 주제의 화면이 열려 있다 */
+  current: boolean
+  expanded: boolean
+  onToggle: () => void
+  onOpen?: () => void
+  onMenu: (e: MouseEvent<HTMLElement>) => void
+  children: ReactNode
+}) {
+  const chevron = (
+    <Icon
+      name="chevron-right"
+      className={expanded ? `${styles.chevron} ${styles.chevronOpen}` : styles.chevron}
+    />
+  )
+  if (!topic || !onOpen)
+    return (
+      <button
+        type="button"
+        className={selected ? `${styles.item} ${styles.selected}` : styles.item}
+        aria-expanded={expanded}
+        aria-haspopup={topic ? 'menu' : undefined}
+        title={title}
+        onClick={onToggle}
+        onContextMenu={onMenu}
+      >
+        {chevron}
+        {children}
+      </button>
+    )
+  return (
+    <div
+      className={selected ? `${styles.item} ${styles.selected}` : styles.item}
+      onContextMenu={onMenu}
+    >
+      <button
+        type="button"
+        className={styles.chevronButton}
+        aria-expanded={expanded}
+        aria-label={`${label} 노트 목록`}
+        onClick={onToggle}
+      >
+        {chevron}
+      </button>
+      <button
+        type="button"
+        className={styles.nameButton}
+        aria-haspopup="menu"
+        aria-current={current ? 'page' : undefined}
+        title={title}
+        onClick={onOpen}
+      >
+        {children}
+      </button>
+    </div>
   )
 }
 

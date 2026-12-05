@@ -159,6 +159,37 @@
   background: var(--color-surface-selected);
 }
 
+/* 주제 줄은 꺾쇠와 이름이 따로 초점을 받는다 (주제색·라벨 설계서 9장): 줄은 그릇이고 두 버튼은 바탕 없이 */
+.chevronButton,
+.nameButton {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-inline);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.chevronButton {
+  flex: none;
+}
+
+.nameButton {
+  flex: 1;
+  align-self: stretch;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.chevronButton:focus-visible,
+.nameButton:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 0;
+}
+
 .item:focus-visible,
 .note:focus-visible,
 .result:focus-visible {
