@@ -260,14 +260,14 @@ function AnalogyRow({
           </span>
           <span className={styles.caption}>{changedText(feature)}</span>
         </div>
-        <div className={styles.levels} role="radiogroup" aria-labelledby={nameId}>
+        {/* 고르면 확인 창을 거치므로 화살표로 옮겨 다니는 radio가 아니라 눌림 상태를 가진 버튼 묶음이다 */}
+        <div className={styles.levels} role="group" aria-labelledby={nameId}>
           {ANALOGY_LEVELS.map(({ level, label }) => (
             <button
               key={level}
               type="button"
-              role="radio"
               className={styles.level}
-              aria-checked={current === level}
+              aria-pressed={current === level}
               aria-describedby={level === 'all' ? warningId : undefined}
               disabled={saving}
               onClick={() => {

@@ -211,7 +211,7 @@ describe('비슷한 개념 추천 세 단계', () => {
     // 기존 view()는 graph_v2·별 무리 두 줄이다. analogy 컨트롤을 넘겨도 마크업이 같다
     expect(withControls).toBe(before)
     expect(withControls).not.toContain('비슷한 개념')
-    expect(withControls).not.toContain('radiogroup')
+    expect(withControls).not.toContain('aria-pressed')
     // 행이 있어도 컨트롤을 넘기지 않은 호출(기존 호출)은 그리지 않는다
     const rowOnly = renderToStaticMarkup(
       <DeveloperFeaturesView
@@ -243,13 +243,13 @@ describe('비슷한 개념 추천 세 단계', () => {
     ] as const) {
       const html = analogyView(feature)
       expect(html).toContain('비슷한 개념 추천')
-      expect(html).toContain('role="radiogroup"')
-      expect(html.match(/role="radio"/g)).toHaveLength(3)
-      const radios = [
-        ...html.matchAll(/<button[^>]*role="radio"[^>]*aria-checked="(true|false)"[^>]*>([^<]*)</g),
-      ]
-      expect(radios.map((m) => m[2])).toEqual(['꺼짐', '개발자 계정만', '전체'])
-      expect(radios.filter((m) => m[1] === 'true').map((m) => m[2])).toEqual([checked])
+      // 확인 창을 거치는 고르기라 radio가 아니라 눌림 상태를 가진 버튼 묶음이다
+      expect(html).toMatch(/role="group" aria-labelledby="developer-feature-analogy"/)
+      expect(html).not.toContain('role="radio')
+      expect(html.match(/aria-pressed=/g)).toHaveLength(3)
+      const levels = [...html.matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>([^<]*)</g)]
+      expect(levels.map((m) => m[2])).toEqual(['꺼짐', '개발자 계정만', '전체'])
+      expect(levels.filter((m) => m[1] === 'true').map((m) => m[2])).toEqual([checked])
     }
     expect(analogyView(analogyOff)).toContain('꺼짐 · 사용자에게 보이지 않습니다')
     expect(analogyView(analogyDevelopers)).toContain('켜짐 · 개발자 계정에만 보입니다')
@@ -269,9 +269,9 @@ describe('비슷한 개념 추천 세 단계', () => {
 
   it('저장 중에는 선택지를 막고 낙관적으로 바꾸지 않는다', () => {
     const html = analogyView(analogyOff, { confirming: null, saving: 'all', error: null })
-    expect(html.match(/role="radio"[^>]*disabled/g)).toHaveLength(3)
+    expect(html.match(/aria-pressed="(true|false)"[^>]*disabled/g)).toHaveLength(3)
     expect(html).toContain('켜는 중…')
-    expect(html).toMatch(/aria-checked="true"[^>]*disabled[^>]*>꺼짐</)
+    expect(html).toMatch(/aria-pressed="true"[^>]*disabled[^>]*>꺼짐</)
     expect(analogyView(analogyAll, { confirming: null, saving: 'off', error: null })).toContain(
       '끄는 중…',
     )
@@ -283,7 +283,7 @@ describe('비슷한 개념 추천 세 단계', () => {
     s = analogyLevelReducer(s, { type: 'failed', message: '서버 오류' })
     const html = analogyView(analogyDevelopers, s)
     expect(html).toContain('비슷한 개념 추천을 바꾸지 못했습니다. 서버 오류')
-    expect(html).toMatch(/aria-checked="true"[^>]*>개발자 계정만</)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>개발자 계정만</)
   })
 
   it('단계를 서버 값에서 읽는다: 꺼짐, 켜짐+developers, 켜짐+all, audience가 없으면 개발자 계정만', () => {

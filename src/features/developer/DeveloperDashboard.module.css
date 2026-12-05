@@ -442,10 +442,10 @@
   font: var(--text-ui-label);
   cursor: pointer;
 }
-.level:hover:not(:disabled):not([aria-checked='true']) {
+.level:hover:not(:disabled):not([aria-pressed='true']) {
   background: var(--color-surface-emphasis);
 }
-.level[aria-checked='true'] {
+.level[aria-pressed='true'] {
   border-color: var(--color-ink);
   background: var(--color-surface-selected);
   cursor: default;
