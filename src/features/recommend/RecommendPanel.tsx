@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query'
 import {
   useEffect,
   useId,
@@ -15,9 +14,9 @@ import { flushSync } from 'react-dom'
 import {
   isRecommendationAnswered,
   isRecommendationStale,
-  type NoteSummary,
   type Recommendation,
   type RecommendationEvidence,
+  type RecommendationKind,
 } from '../../api'
 import { cardsForNote } from '../../lib/openRecommendations'
 import { Banner } from '../../components/Banner'
@@ -26,21 +25,21 @@ import { EvidenceQuote } from '../../components/EvidenceQuote'
 import { Icon } from '../../components/Icon'
 import { useToast } from '../../components/toastContext'
 import {
-  keys,
   useCapabilities,
   useNote,
   useOpenRecommendations,
   useRecommendationAnswers,
   useRecommendationDeck,
   useRecommendations,
-  useTopics,
 } from '../../data/queries'
 import {
   ALREADY_ANSWERED_TOAST,
+  analogyOf,
   ANSWER_BUTTONS,
   ANSWER_FAILED_TOAST,
   ANSWER_TOAST,
   closeCard,
+  conclusionsFirst,
   CONFUSED_FAILED_TOAST,
   focusCard,
   DRAG_HINT,
@@ -59,6 +58,7 @@ import {
   mergeToast,
   STALE_ANSWER_TOAST,
   groupByNotePair,
+  recommendationKind,
   splitRecommendations,
   viewAfterAnswer,
   viewingIndex,
@@ -67,6 +67,7 @@ import {
 import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
 import { RECOMMENDATION_DRAG_TYPE } from '../editor/recommendDrop'
 import { StatusPill } from '../editor/StatusPill'
+import { AnalogyCard, ANALOGY_KIND_LABEL } from './AnalogyCard'
 import { ChatView } from './ChatView'
 import styles from './RecommendPanel.module.css'
 import { useInsertBridge, useInsertTarget } from './insertBridge'
@@ -78,6 +79,7 @@ import {
   type PendingInsert,
 } from './insertFlow'
 import { livePicking, type Picking } from './keyboardPick'
+import { useNoteTopicName } from './noteTopic'
 import { useChatSession } from './useChatSession'
 
 interface Props {
@@ -128,9 +130,13 @@ export function RecommendPanel({
   const { answers, sending, answer, readAnswers } = useRecommendationAnswers()
   const toast = useToast()
   const { deck, update, read } = useRecommendationDeck(off ? null : noteId)
-  // 이 노트가 근거인 카드 (근거 A가 이 노트가 되게 돌려 둔다)
+  // 이 노트가 근거인 카드 (근거 A가 이 노트가 되게 돌려 둔다).
+  // 비슷한 개념 카드는 새 결론 추천 뒤에 둔다. 처음 보는 카드가 새 결론 추천이라 처음 열리는 구역이 지금과 같다
   const incoming = useMemo(
-    () => (noteId !== null && open.data ? cardsForNote(open.data.recommendations, noteId) : null),
+    () =>
+      noteId !== null && open.data
+        ? conclusionsFirst(cardsForNote(open.data.recommendations, noteId))
+        : null,
     [open.data, noteId],
   )
   const loadedAt = open.dataUpdatedAt
@@ -154,8 +160,18 @@ export function RecommendPanel({
   // 보고 있는 카드는 노트별로 id로 기억한다. 앞의 카드가 빠지거나(답함) 원래 자리로 돌아와도(전송 실패),
   // 새 추천이 합쳐져도 같은 카드를 보인다. 보던 카드가 대기로 밀리면 제자리로 돌아온 카드를 본다.
   // 같은 두 노트의 카드는 한 묶음이다 (#110). 넘기기는 묶음 단위이고, 묶음 안의 다른 카드는 "비슷한 연결"로 펼쳐 본다
-  const groups = groupByNotePair(list)
+  // 구역 (docs api/rules.md "카드 상한과 기존 필드"): 비슷한 개념 카드가 있으면 새 결론 추천과 구역을 나눈다.
+  // 구역은 보고 있는 카드의 종류다. 넘기기와 "비슷한 연결"은 그 구역 안에서만 한다. 비슷한 개념 카드가 없으면 구역이 하나라 지금과 같다
   const current = list[viewingIndex(list, waiting, deck.currentId)] ?? null
+  const section: RecommendationKind = current ? recommendationKind(current) : 'conclusion'
+  const sectionList = list.filter((r) => recommendationKind(r) === section)
+  const groups = groupByNotePair(sectionList)
+  const sections = list.some((r) => recommendationKind(r) === 'analogy')
+    ? SECTIONS.map((s) => ({
+        ...s,
+        groups: groupByNotePair(list.filter((r) => recommendationKind(r) === s.kind)),
+      }))
+    : null
   const found = current === null ? -1 : groups.findIndex((g) => g.some((r) => r.id === current.id))
   const index = found < 0 ? 0 : found
   const siblings = current ? (groups[index] ?? []).filter((r) => r.id !== current.id) : []
@@ -449,11 +465,36 @@ export function RecommendPanel({
           onClick={onCollapse}
         />
       </header>
-      {/* W3-16: 쌓인 카드가 있으면 그대로 두고 헤더 아래 줄에 분석 중을 띄운다. 넘기기는 헤더에 그대로 */}
-      {!chatting && pending && list.length > 0 && (
-        <div className={styles.statusRow}>
-          <StatusPill label="분석 중" icon="loader" stuck={false} spinning status="running" />
-        </div>
+      {/* 헤더 아래 줄들. 한 자리에 묶어 두어 비슷한 개념 카드가 없을 때 패널이 지금과 같다 (뒤 요소의 자리도 그대로) */}
+      {!chatting && (
+        <>
+          {/* 구역 고르기: 비슷한 개념 카드가 있을 때만. 고르면 그 구역의 첫 카드를 본다 */}
+          {sections && (
+            <div className={styles.sections} role="group" aria-label="추천 종류">
+              {sections.map((s) => (
+                <button
+                  key={s.kind}
+                  type="button"
+                  className={styles.sectionButton}
+                  aria-pressed={s.kind === section}
+                  disabled={s.groups.length === 0}
+                  onClick={() => {
+                    if (s.kind !== section) show(s.groups[0]?.[0]?.id ?? null)
+                  }}
+                >
+                  {s.label}
+                  <span className={styles.sectionCount}>{s.groups.length}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {/* W3-16: 쌓인 카드가 있으면 그대로 두고 헤더 아래 줄에 분석 중을 띄운다. 넘기기는 헤더에 그대로 */}
+          {pending && list.length > 0 && (
+            <div className={styles.statusRow}>
+              <StatusPill label="분석 중" icon="loader" stuck={false} spinning status="running" />
+            </div>
+          )}
+        </>
       )}
 
       {chatting && current ? (
@@ -491,8 +532,8 @@ export function RecommendPanel({
             onRetry: () => void flow.retry(current.id).then(notify),
           }}
           shownEvidence={shownEvidence}
-          onOpenEvidence={(side, evidence) => {
-            setShownEvidence(`${current.id}:${side}`)
+          onOpenEvidence={(key, evidence) => {
+            setShownEvidence(`${current.id}:${key}`)
             onOpenEvidence(evidence)
           }}
           similar={{
@@ -517,6 +558,12 @@ export function RecommendPanel({
     </aside>
   )
 }
+
+/** 패널의 구역. 처음 열리는 구역은 새 결론 추천이다 (제안서 5.7) */
+const SECTIONS: readonly { kind: RecommendationKind; label: string }[] = [
+  { kind: 'conclusion', label: '새로운 지식' },
+  { kind: 'analogy', label: ANALOGY_KIND_LABEL },
+]
 
 /** W3-07 추천 · 분석 중: 자리 표시만, 버튼 없음 */
 function Analyzing({ noteTitle }: { noteTitle: string }) {
@@ -686,10 +733,13 @@ function RecommendView({
   onRespond: (id: RecommendationAnswer) => void
   insert: InsertControls
   shownEvidence: string | null
-  onOpenEvidence: (side: 'a' | 'b', evidence: RecommendationEvidence) => void
+  /** key는 근거 A·B면 'a'·'b', 비슷한 개념 카드의 대응 표 칸이면 mappingEvidenceKey */
+  onOpenEvidence: (key: string, evidence: RecommendationEvidence) => void
   similar: SimilarLinks
 }) {
   const { evidenceA, evidenceB, externalKnowledge } = recommendation
+  // 비슷한 개념 카드는 근거 A·B와 결론 자리에 대응 표를 그린다. 손잡이·답 버튼·넣기 상태는 같다
+  const analogy = analogyOf(recommendation)
   const draggable = insert.available
   const helpId = useId()
   // 노트에 넣었지만 끝나지 않은 카드: 카드 위에 알리고 "다시 시도"만 할 수 있다
@@ -742,38 +792,52 @@ function RecommendView({
             </span>
           </>
         )}
-        <section className={styles.evidenceList} aria-label="근거">
-          <NoteEvidence
-            label="A"
-            evidence={evidenceA}
-            selected={shownEvidence === `${recommendation.id}:a`}
-            onOpen={() => onOpenEvidence('a', evidenceA)}
+        {/* 비슷한 개념 카드는 근거 A·B 자리에 대응 표를, 화살표·결론 자리에는 아무것도 그리지 않는다 (뒤 요소의 자리는 그대로) */}
+        {analogy ? (
+          <AnalogyCard
+            recommendation={recommendation}
+            analogy={analogy}
+            shownEvidence={shownEvidence}
+            onOpenEvidence={onOpenEvidence}
           />
-          <NoteEvidence
-            label="B"
-            evidence={evidenceB}
-            selected={shownEvidence === `${recommendation.id}:b`}
-            onOpen={() => onOpenEvidence('b', evidenceB)}
-          />
-          {/* 외부 지식을 쓰지 않은 추천은 null이다. 지금 AI는 만들지 않아 항상 숨는다 (AI #19) */}
-          {externalKnowledge && (
-            <EvidenceQuote
-              kind="external"
-              label="↗"
-              quote={externalKnowledge.summary}
-              url={externalKnowledge.sourceUrl}
+        ) : (
+          <section className={styles.evidenceList} aria-label="근거">
+            <NoteEvidence
+              label="A"
+              evidence={evidenceA}
+              selected={shownEvidence === `${recommendation.id}:a`}
+              onOpen={() => onOpenEvidence('a', evidenceA)}
             />
-          )}
-        </section>
-        <span className={styles.arrow} aria-hidden>
-          ↓
-        </span>
-        <section className={styles.conclusion} aria-labelledby="recommend-conclusion">
-          <h3 id="recommend-conclusion" className={styles.label}>
-            결론
-          </h3>
-          <p className={styles.conclusionText}>{recommendation.conclusion}</p>
-        </section>
+            <NoteEvidence
+              label="B"
+              evidence={evidenceB}
+              selected={shownEvidence === `${recommendation.id}:b`}
+              onOpen={() => onOpenEvidence('b', evidenceB)}
+            />
+            {/* 외부 지식을 쓰지 않은 추천은 null이다. 지금 AI는 만들지 않아 항상 숨는다 (AI #19) */}
+            {externalKnowledge && (
+              <EvidenceQuote
+                kind="external"
+                label="↗"
+                quote={externalKnowledge.summary}
+                url={externalKnowledge.sourceUrl}
+              />
+            )}
+          </section>
+        )}
+        {!analogy && (
+          <span className={styles.arrow} aria-hidden>
+            ↓
+          </span>
+        )}
+        {!analogy && (
+          <section className={styles.conclusion} aria-labelledby="recommend-conclusion">
+            <h3 id="recommend-conclusion" className={styles.label}>
+              결론
+            </h3>
+            <p className={styles.conclusionText}>{recommendation.conclusion}</p>
+          </section>
+        )}
         <SimilarLinksView key={recommendation.id} {...similar} />
       </div>
 
@@ -794,19 +858,6 @@ function RecommendView({
       </div>
     </>
   )
-}
-
-/** 근거가 나온 노트의 주제 이름. 사이드바 목록에서 찾고, 모르면 비운다 */
-function useNoteTopicName(noteId: string): string | null {
-  const qc = useQueryClient()
-  const topics = useTopics()
-  const summary = qc
-    .getQueriesData<NoteSummary[]>({ queryKey: keys.noteLists })
-    .flatMap(([, list]) => list ?? [])
-    .find((n) => n.id === noteId)
-  if (!summary) return null
-  if (summary.topicId === null) return '미분류'
-  return topics.data?.topics.find((t) => t.id === summary.topicId)?.name ?? null
 }
 
 /**

@@ -10,6 +10,8 @@ import {
   tablePreview,
   type TableModel,
 } from './tablePreview'
+import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
+import { analogyCard } from '../recommend/analogyFixture'
 
 function stateOf(doc: string, cursor: number) {
   const base = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
@@ -65,6 +67,33 @@ describe('표', () => {
   it('인용 안의 표는 줄 앞 기호가 있어 원문으로 둔다', () => {
     const doc = `> ${table.replace(/\n/g, '\n> ')}\n\n끝`
     expect(decorate(doc, doc.length).tables).toEqual([])
+  })
+
+  it('넣은 지식 블록 안의 대응 표는 인용 기호까지 줄째 표로 그린다 (비슷한 개념 카드)', () => {
+    const block = insertedKnowledgeMarkdown(analogyCard())
+    const doc = `앞 문단\n\n${block}\n\n끝`
+    const d = decorate(doc, doc.length)
+    expect(d.tables).toHaveLength(1)
+    const [source, model] = d.tables[0]
+    expect(source.split('\n')).toHaveLength(4)
+    expect(source.split('\n').every((l) => l.startsWith('> |'))).toBe(true)
+    expect(model.rows).toHaveLength(3)
+    expect(model.rows[0]).toEqual([['이더넷 › 프레임 길이 상한'], ['CPU 스케줄링 › Round Robin']])
+    expect(model.rows[1][0]).toEqual([
+      { tag: 'strong', children: ['버스'] },
+      ' · 여러 노드가 버스 하나를 함께 쓴다.',
+    ])
+    // 커서가 표에 닿으면 원문
+    const inTable = doc.indexOf('> | --- |') + 3
+    expect(decorate(doc, inTable).tables).toEqual([])
+  })
+
+  it('넣은 지식 블록이 아닌 인용, 겹친 인용 안의 표는 그대로 원문이다', () => {
+    const quoted = `> ${table.replace(/\n/g, '\n> ')}`
+    const plainQuote = `> **다른 굵은 글**\n>\n${quoted}\n\n끝`
+    expect(decorate(plainQuote, plainQuote.length).tables).toEqual([])
+    const nested = `> **새로 이해한 지식**\n>\n> ${quoted.replace(/\n/g, '\n> ')}\n\n끝`
+    expect(decorate(nested, nested.length).tables).toEqual([])
   })
 
   it('코드 블록 안의 | 줄은 표가 아니다', () => {

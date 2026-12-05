@@ -9,6 +9,8 @@ import {
   linkHref,
   safeUrl,
 } from './livePreview'
+import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
+import { analogyCard } from '../recommend/analogyFixture'
 
 /** 문서와 커서 위치(줄 번호, 1부터)로 장식을 만들고 알아보기 쉬운 모양으로 돌려준다 */
 function decorate(doc: string, cursorLine: number, focused = true) {
@@ -382,6 +384,19 @@ describe('노트에 넣은 추천 지식 (Issue #43, W3-22c)', () => {
     expect(lines[3]).toBe('cm-lp-knowledge cm-lp-knowledge-conclusion')
     expect(lines[4]).toBe('cm-lp-knowledge cm-lp-knowledge-gap')
     expect(lines[5]).toBe('cm-lp-knowledge cm-lp-knowledge-bottom')
+  })
+
+  it('비슷한 개념 카드의 블록도 같은 상자다: 라벨 · 공통 발상(결론 자리) · 표 · 다른 점 · 링크', () => {
+    const doc = `${insertedKnowledgeMarkdown(analogyCard())}\n\n끝`
+    const { lines, marks } = decorate(doc, doc.split('\n').length)
+    expect(lines[1]).toBe('cm-lp-knowledge cm-lp-knowledge-label cm-lp-knowledge-top')
+    expect(lines[3]).toBe('cm-lp-knowledge cm-lp-knowledge-conclusion')
+    // 표의 줄은 표 미리보기(tablePreview)가 줄째 바꿔 그린다. 원문일 때도 상자 안이다
+    for (const n of [5, 6, 7, 8]) expect(lines[n]).toBe('cm-lp-knowledge')
+    expect(lines[10]).toBe('cm-lp-knowledge')
+    expect(lines[12]).toBe('cm-lp-knowledge cm-lp-knowledge-bottom')
+    // 마지막 줄의 노트 링크는 링크로 그린다
+    expect(marks.find(([, text]) => text.startsWith('[CPU 스케줄링'))?.[0]).toContain('cm-lp-link')
   })
 
   it('다른 인용은 그대로 인용 모양이다', () => {

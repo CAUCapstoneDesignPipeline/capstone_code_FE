@@ -452,3 +452,22 @@
   font-size: 0;
   line-height: 6px;
 }
+
+/* 비슷한 개념 카드를 넣은 블록의 대응 표: 블록 상자(왼쪽 선·배경)를 이어 그리고, 위아래는 빈 인용 줄이 띄운다 */
+.editor :global(.cm-lp-knowledge-table) {
+  padding-block: 0;
+}
+
+.editor :global(.cm-lp-knowledge-table .cm-lp-table) {
+  width: 100%;
+}
+
+.editor :global(.cm-lp-knowledge-table th) {
+  background: var(--color-surface-card);
+  font-weight: 500;
+}
+
+/* 커서가 표에 닿아 원문이 드러나면 다른 표처럼 고정폭으로 */
+.editor :global(.cm-lp-knowledge.cm-lp-table-src) {
+  font: var(--text-code-block);
+}

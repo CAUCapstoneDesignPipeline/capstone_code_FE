@@ -10,6 +10,12 @@ import {
   waitingCountsByTopic,
   waitingForSelection,
 } from './openRecommendations'
+import {
+  ANALOGY,
+  ETHERNET_ID,
+  openAnalogy,
+  SCHEDULING_ID,
+} from '../features/recommend/analogyFixture'
 
 const OS = { id: 'os', name: '운영체제' }
 const DB = { id: 'db', name: '데이터베이스' }
@@ -70,6 +76,30 @@ describe('노트 패널의 카드 (cardsForNote)', () => {
         'revision',
       ].sort(),
     )
+  })
+
+  it('비슷한 개념 카드는 kind·analogy를 남긴다. kind만 온 새 결론 카드도 그대로 둔다', () => {
+    const [card] = cardsForNote([openAnalogy()], ETHERNET_ID)
+    expect(card.kind).toBe('analogy')
+    expect(card.analogy).toEqual(ANALOGY)
+    const [conclusion] = cardsForNote([rec('r1', 'p', 'q', OS, DB, { kind: 'conclusion' })], 'p')
+    expect(conclusion.kind).toBe('conclusion')
+    expect('analogy' in conclusion).toBe(false)
+  })
+
+  it('B 쪽 노트에서 열면 대응 항목·근거·제목 경로의 A·B도 함께 돌린다', () => {
+    const [card] = cardsForNote([openAnalogy()], SCHEDULING_ID)
+    expect(card.evidenceA.noteId).toBe(SCHEDULING_ID)
+    expect(card.analogy?.headingPathA).toEqual(ANALOGY.headingPathB)
+    expect(card.analogy?.headingPathB).toEqual(ANALOGY.headingPathA)
+    expect(card.analogy?.mappings.map((m) => [m.itemA, m.itemB])).toEqual([
+      ['CPU', '버스'],
+      ['time quantum', '프레임 길이 상한 1500바이트'],
+    ])
+    expect(card.analogy?.mappings.every((m) => m.evidenceA.noteId === SCHEDULING_ID)).toBe(true)
+    // 공통 발상과 다른 점은 그대로
+    expect(card.analogy?.idea).toBe(ANALOGY.idea)
+    expect(card.analogy?.difference).toBe(ANALOGY.difference)
   })
 
   it('이해가 안 됨만 남긴 추천도 패널에는 남는다', () => {

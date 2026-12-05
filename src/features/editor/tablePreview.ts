@@ -6,6 +6,7 @@ import { syntaxTree } from '@codemirror/language'
 import { StateField, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
+import { INSERTED_KNOWLEDGE_FIRST_LINE } from '../../lib/insertedKnowledge'
 import { focusedField, focusTracking, selectionTouches } from './editorFocus'
 import { mathElement, mathSource } from './mathPreview'
 
@@ -134,17 +135,22 @@ class TableWidget extends WidgetType {
   readonly model: TableModel
   /** 이 표의 원문. 원문이 같으면 같은 표다 */
   readonly source: string
-  constructor(model: TableModel, source: string) {
+  /** 넣은 지식 블록(인용) 안의 표. 블록의 상자를 이어 그린다 */
+  readonly inKnowledge: boolean
+  constructor(model: TableModel, source: string, inKnowledge = false) {
     super()
     this.model = model
     this.source = source
+    this.inKnowledge = inKnowledge
   }
   eq(other: TableWidget) {
-    return other.source === this.source
+    return other.source === this.source && other.inKnowledge === this.inKnowledge
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement('div')
-    wrap.className = 'cm-lp-table-wrap'
+    wrap.className = this.inKnowledge
+      ? 'cm-lp-table-wrap cm-lp-knowledge cm-lp-knowledge-table'
+      : 'cm-lp-table-wrap'
     const table = document.createElement('table')
     table.className = 'cm-lp-table'
     const [header, ...body] = this.model.rows
@@ -189,9 +195,34 @@ interface TablesState {
   decorations: DecorationSet
 }
 
+/** 줄 앞의 인용 기호 하나 (`>`와 뒤 공백 하나까지) */
+const QUOTE_PREFIX = /^>[ \t]?/
+
+/**
+ * 넣은 지식 블록(첫 줄이 "**새로 이해한 지식**"인 맨 바깥 인용) 바로 안의 표이고, 표의 줄마다 앞에 인용 기호 하나만 있는지.
+ * 비슷한 개념 카드를 넣은 블록의 대응 표다 (insertedKnowledge.ts). 이런 표는 줄째 바꿔 블록 상자 안의 표로 그린다
+ */
+function inKnowledgeQuote(state: EditorState, table: SyntaxNode): boolean {
+  const quote = table.parent
+  if (quote?.name !== 'Blockquote' || quote.parent?.name !== 'Document') return false
+  const doc = state.doc
+  if (!INSERTED_KNOWLEDGE_FIRST_LINE.test(doc.lineAt(quote.from).text)) return false
+  const first = doc.lineAt(table.from)
+  const last = doc.lineAt(table.to)
+  if (!/^>\s*$/.test(doc.sliceString(first.from, table.from))) return false
+  if (doc.sliceString(table.to, last.to).trim() !== '') return false
+  for (let n = first.number; n <= last.number; n++) {
+    const text = doc.line(n).text
+    const prefix = QUOTE_PREFIX.exec(text)
+    if (!prefix || /^\s*>/.test(text.slice(prefix[0].length))) return false
+  }
+  return true
+}
+
 /**
  * 표를 찾아 장식을 만든다. 원문이 같은 표는 앞 결과(reuse)의 위젯을 그대로 써서 다시 분석하지 않는다.
  * 줄 전체를 차지하는 표만 바꿔 그린다 (목록·인용 안의 표는 줄 앞에 기호가 있어 원문으로 둔다).
+ * 예외는 넣은 지식 블록 안의 대응 표다 (inKnowledgeQuote). 줄 앞 인용 기호까지 줄째 바꿔 블록 상자 안에 그린다.
  */
 function computeTables(
   state: EditorState,
@@ -207,12 +238,14 @@ function computeTables(
       if (node.name !== 'Table') return
       const first = doc.lineAt(node.from)
       const last = doc.lineAt(node.to)
+      const knowledge = inKnowledgeQuote(state, node.node)
       const block: TableBlock = {
         from: first.from,
         to: last.to,
         ownsLines:
-          doc.sliceString(first.from, node.from).trim() === '' &&
-          doc.sliceString(node.to, last.to).trim() === '',
+          knowledge ||
+          (doc.sliceString(first.from, node.from).trim() === '' &&
+            doc.sliceString(node.to, last.to).trim() === ''),
         widget: null,
       }
       if (!block.ownsLines || selectionTouches(state.selection, focused, block)) {
@@ -221,7 +254,11 @@ function computeTables(
         }
       } else {
         const source = doc.sliceString(block.from, block.to)
-        block.widget = reuse?.get(source) ?? new TableWidget(parseTable(state, node.node), source)
+        const reused = reuse?.get(source)
+        block.widget =
+          reused && reused.inKnowledge === knowledge
+            ? reused
+            : new TableWidget(parseTable(state, node.node), source, knowledge)
         decos.push(
           Decoration.replace({ widget: block.widget, block: true }).range(block.from, block.to),
         )
