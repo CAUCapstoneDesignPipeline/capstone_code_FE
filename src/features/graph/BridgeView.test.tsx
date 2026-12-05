@@ -186,6 +186,7 @@ describe('빈 상태와 오류', () => {
       ...graph,
       bridges: [],
       pending: [],
+      pendingNotes: [],
       summary: { understood: 0, confused: 0, known: 0, evidenceLost: 0, pending: 0 },
     }
     const html = render(ready(empty))

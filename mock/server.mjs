@@ -19,7 +19,7 @@
 //   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   주제 계층은 저장소(사이드바)를 따르고, 키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
 //   (경로가 없는 서버. 앱은 페이지 그래프로 돌아간다). Galaxy 검색(GET /graph/search?q=, 계약 GraphSearch · BE #144)도 이 옵션일 때만 있다.
-//   --graph-v2-demo [default|empty|pending|one|single|many]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
+//   --graph-v2-demo [default|empty|pending|one|single|many|notes]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
 //   (GET /features, GET /developer/features, PUT /developer/features/graph_v2)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있어 /graph/bridges가 404 NOT_FOUND다. PUT으로 켜면 200이다.
 //   플래그 graph_v2_starfield(다크 모드 3D 별 무리 배경)와 graph_v2_sand(라이트 모드 모래알 배경)도 같은 방법으로 켜고 끈다.

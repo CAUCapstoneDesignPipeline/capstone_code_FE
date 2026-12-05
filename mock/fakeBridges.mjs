@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto'
 //   one      연결 1개 (들어올 때의 애니메이션이 선 하나일 때)
 //   single   주제 1개 (주제 안 연결만 있다)
 //   many     주제 12개, 연결 46개 (원 위 노드 겹침, 굵은 선, 성능)
+//   notes    예시 응답에 운영체제 노트 12개의 연결을 더한다 (노트 단계: 한 주제에 이어진 노트가 열 개를 넘을 때)
 // 기능 플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있다. PUT /developer/features/graph_v2로 켠다.
 
 /**
@@ -53,6 +54,7 @@ export const GRAPH_V2_VARIANTS = /** @type {const} */ ([
   'one',
   'single',
   'many',
+  'notes',
 ])
 /** @typedef {(typeof GRAPH_V2_VARIANTS)[number]} GraphV2Variant */
 
@@ -96,6 +98,8 @@ export function demoSet(variant) {
       return SINGLE_SET
     case 'many':
       return MANY_SET
+    case 'notes':
+      return notesSet()
     default:
       return FIXTURE_SET
   }
@@ -374,11 +378,29 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
     const pendingList = [...pending.entries()]
       .sort(([x], [y]) => x.localeCompare(y))
       .map(([, v]) => v)
+    // 확인 전 연결의 노트 쌍별 수 (노트 단계에서 펼친 주제의 노트 사이에 점선을 긋는다)
+    /** @type {Map<string, { a: any, b: any, count: number }>} */
+    const pendingNotes = new Map()
+    for (const r of store.listRecommendations?.().recommendations ?? []) {
+      if (r.status !== 'pending') continue
+      const [a, c] = [
+        { noteId: r.evidenceA.noteId, noteTitle: r.evidenceA.noteTitle, topic: r.topicA },
+        { noteId: r.evidenceB.noteId, noteTitle: r.evidenceB.noteTitle, topic: r.topicB },
+      ].sort((x, y) => x.noteId.localeCompare(y.noteId))
+      const key = `${a.noteId}~${c.noteId}`
+      const got = pendingNotes.get(key)
+      if (got) got.count++
+      else pendingNotes.set(key, { a, b: c, count: 1 })
+    }
+    const pendingNotesList = [...pendingNotes.entries()]
+      .sort(([x], [y]) => x.localeCompare(y))
+      .map(([, v]) => v)
     return {
       topics: roots.map((t) => ({ id: t.id, name: t.name, ...counts.get(t.id) })),
       unassigned: counts.get(UNASSIGNED.id),
       bridges: bridges.slice(0, 500),
       pending: pendingList,
+      pendingNotes: pendingNotesList,
       summary: {
         understood: bridges.filter((x) => x.status === 'understood').length,
         confused: bridges.filter((x) => x.status === 'confused').length,
@@ -828,6 +850,70 @@ const FIXTURE_SET = {
   known: 4,
   evidenceLost: 1,
   pending: 6,
+}
+
+/** 운영체제 노트 12개가 다른 주제·같은 주제의 노트와 이어진 데이터 (variant=notes) @returns {DemoSet} */
+function notesSet() {
+  const titles = [
+    '프로세스와 스레드',
+    '스케줄링 정책',
+    '가상 메모리',
+    '페이지 폴트 처리',
+    '세마포어',
+    '뮤텍스와 조건 변수',
+    '파일 시스템 저널링',
+    '인터럽트 처리',
+    'DMA',
+    '메모리 매핑 파일',
+    '커널 모드와 사용자 모드',
+    '스왑 공간',
+  ]
+  const notes = titles.map((title, i) => ({ key: `os-${i}`, title, topic: '운영체제' }))
+  const others = FIXTURE_SET.notes.filter((n) => n.topic && n.topic !== '운영체제')
+  const statuses = /** @type {const} */ (['understood', 'understood', 'confused', 'understood'])
+  /** @type {DemoBridge[]} */
+  const extra = notes.map((n, i) => {
+    const other = others[(i * 5) % others.length]
+    return {
+      id: demoId(`notes|${n.key}|${other.key}`),
+      revision: 1,
+      status: statuses[i % statuses.length],
+      answeredAt: `2026-11-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+      conclusion: `${n.title}과 ${other.title}은 같은 자원을 나눠 쓰는 문제로 이어진다.`,
+      relatedKeywords: ['자원 공유'],
+      a: { note: n.key, quote: `${n.title}은 운영체제가 자원을 나누는 방식이다.` },
+      b: { note: other.key, quote: `${other.title}도 자원을 나눠 쓴다.` },
+      externalKnowledge: null,
+    }
+  })
+  // 같은 주제 안 노트 사이 연결 몇 개 (한 쌍은 두 번 이어 수를 붙인다)
+  for (const [x, y, k] of [
+    [0, 1, 0],
+    [2, 3, 0],
+    [2, 3, 1],
+    [4, 5, 0],
+    [9, 2, 0],
+  ]) {
+    extra.push({
+      id: demoId(`notes-in|${x}|${y}|${k}`),
+      revision: 1,
+      status: /** @type {'confused' | 'understood'} */ (k === 1 ? 'confused' : 'understood'),
+      answeredAt: `2026-11-${String(22 + (x % 8))}T08:0${k}:00Z`,
+      conclusion: `${titles[x]}과 ${titles[y]}은 함께 볼 때 이해된다.`,
+      relatedKeywords: ['운영체제'],
+      a: { note: `os-${x}`, quote: `${titles[x]}은 운영체제가 자원을 나누는 방식이다.` },
+      b: { note: `os-${y}`, quote: `${titles[y]}은 운영체제가 자원을 나누는 방식이다.` },
+      externalKnowledge: null,
+    })
+  }
+  return {
+    ...FIXTURE_SET,
+    topics: FIXTURE_SET.topics.map((t) =>
+      t.name === '운영체제' ? { ...t, noteCount: t.noteCount + notes.length + 20 } : t,
+    ),
+    notes: [...FIXTURE_SET.notes, ...notes],
+    bridges: [...FIXTURE_SET.bridges, ...extra],
+  }
 }
 
 /** @type {DemoSet} 주제 1개: 운영체제 안의 연결만 있다 */

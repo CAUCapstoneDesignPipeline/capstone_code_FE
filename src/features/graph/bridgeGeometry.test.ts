@@ -384,3 +384,115 @@ describe('hitTest', () => {
     ).toEqual({ kind: 'link', id: 'B' })
   })
 })
+
+describe('bridgeLayout (노트 단계)', () => {
+  /** 주제 count개(원 위) 중 expanded를 펼치고, 펼친 주제마다 notes개의 노트를 붙인다 */
+  function bundleInput(count: number, expanded: Record<number, number>) {
+    const out: Parameters<typeof bridgeLayout>[0][number][] = nodes(count).map((n, i) => ({
+      ...n,
+      kind: 'topic' as const,
+      noteCount: 10,
+      expanded: i in expanded,
+    }))
+    for (const [i, notes] of Object.entries(expanded))
+      for (let k = 0; k < notes; k++)
+        out.push({
+          id: `t${i}-n${k}`,
+          connected: true,
+          kind: 'note',
+          topicId: `t${i}`,
+          partners: [`t${(Number(i) + 1 + (k % (count - 1))) % count}`],
+        })
+    return out
+  }
+
+  /** 글자 상자: 이름(주제)은 labelWidth, 노트 제목은 noteLabelWidth 폭의 한 줄 */
+  function box(layout: BridgeLayout, id: string, note: boolean) {
+    const p = layout.anchors.get(id)!
+    const label = layout.labels.get(id)!
+    const r = layout.radii.get(id)!
+    const x = p.x + label.dx * (r + LABEL_GAP)
+    const y = p.y + label.dy * (r + LABEL_GAP) + (label.oy ?? 0)
+    const w = note ? layout.noteLabelWidth : layout.labelWidth
+    const h = note ? 15 : LABEL_LINE
+    const left = label.align === 'left' ? x : label.align === 'right' ? x - w : x - w / 2
+    const top = label.baseline === 'top' ? y : label.baseline === 'bottom' ? y - h : y - h / 2
+    return { left, right: left + w, top, bottom: top + h }
+  }
+
+  const overlap = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) =>
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+  it('펼친 주제의 노트는 양옆 두 단에 서고, 이어진 주제 쪽 단에 놓인다. 원은 조금 커진다', () => {
+    const layout = bridgeLayout(bundleInput(6, { 0: 5 }), WIDE)
+    const t = layout.anchors.get('t0')!
+    const xs = [0, 1, 2, 3, 4].map((k) => layout.anchors.get(`t0-n${k}`)!.x - t.x)
+    const gap = Math.abs(xs[0])
+    for (const x of xs) expect(Math.abs(x)).toBeCloseTo(gap, 6)
+    expect(gap).toBeGreaterThan(layout.radii.get('t0')! + layout.radii.get('t0-n0')!)
+    expect(layout.radii.get('t0')!).toBeGreaterThan(layout.radii.get('t1')!)
+    for (let k = 0; k < 5; k++) {
+      const partner = layout.anchors.get(`t${1 + (k % 5)}`)!
+      const note = layout.anchors.get(`t0-n${k}`)!
+      // 이어진 주제가 확실히 한쪽에 있으면 그쪽 단이다 (두 단의 수를 맞추느라 옮겨진 것은 빼고 본다)
+      if (Math.abs(partner.x - t.x) > 200 && xs.filter((x) => x > 0).length === 2)
+        expect(Math.sign(note.x - t.x)).toBe(Math.sign(partner.x - t.x))
+    }
+  })
+
+  it('펼친 주제의 이름은 노트 단과 겹치지 않게 위나 아래로 간다', () => {
+    const layout = bridgeLayout(bundleInput(6, { 0: 4, 3: 4 }), WIDE)
+    expect(layout.labels.get('t0')).toMatchObject({ dx: 0, dy: -1, baseline: 'bottom' })
+    expect(layout.labels.get('t3')).toMatchObject({ dx: 0, dy: 1, baseline: 'top' })
+  })
+
+  it.each([
+    ['노트 4개', { 0: 4 }],
+    ['노트 12개', { 0: 12 }],
+    ['노트 19개', { 0: 19 }],
+    ['두 주제 펼침', { 0: 5, 3: 6 }],
+    ['이웃한 두 주제 펼침', { 0: 6, 1: 6 }],
+  ])('%s: 노트 제목은 서로, 그리고 주제 이름과 겹치지 않는다', (_, expanded) => {
+    const input = bundleInput(8, expanded)
+    const layout = bridgeLayout(input, WIDE)
+    const boxes = input.map((n) => ({ id: n.id, box: box(layout, n.id, n.kind === 'note') }))
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        if (overlap(boxes[i].box, boxes[j].box)) {
+          throw new Error(`${boxes[i].id}와 ${boxes[j].id}의 글자가 겹친다`)
+        }
+      }
+  })
+
+  it('두 묶음을 함께 펼치면 노트와 제목까지 서로 겹치지 않게 원이 커진다', () => {
+    const one = bridgeLayout(bundleInput(8, { 0: 6 }), WIDE)
+    const two = bridgeLayout(bundleInput(8, { 0: 6, 4: 6 }), WIDE)
+    expect(two.radius).toBeGreaterThanOrEqual(one.radius)
+    const a = two.anchors.get('t0')!
+    const b = two.anchors.get('t4')!
+    const ring = (id: string) => {
+      const p = two.anchors.get(`${id}-n0`)!
+      const c = two.anchors.get(id)!
+      return Math.hypot(p.x - c.x, p.y - c.y) + two.noteLabelWidth
+    }
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(ring('t0') + ring('t4'))
+  })
+
+  it('그릴 것이 캔버스를 넘으면 bounds가 그만큼 넓다', () => {
+    const layout = bridgeLayout(bundleInput(12, { 0: 12, 6: 12 }), WIDE)
+    for (const [id, p] of layout.anchors) {
+      const r = layout.radii.get(id)!
+      expect(p.x - r).toBeGreaterThanOrEqual(layout.bounds.minX)
+      expect(p.x + r).toBeLessThanOrEqual(layout.bounds.maxX)
+      expect(p.y - r).toBeGreaterThanOrEqual(layout.bounds.minY)
+      expect(p.y + r).toBeLessThanOrEqual(layout.bounds.maxY)
+    }
+  })
+
+  it('pin을 주면 그 주제의 각도가 그대로다', () => {
+    const before = bridgeLayout(bundleInput(6, {}), WIDE)
+    const angle = before.angles.get('t2')!
+    const after = bridgeLayout(bundleInput(6, { 2: 4 }), WIDE, { id: 't2', angle })
+    expect(after.angles.get('t2')!).toBeCloseTo(angle, 6)
+  })
+})

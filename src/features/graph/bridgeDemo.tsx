@@ -5,7 +5,8 @@
 // select(link|topic), confused(1), bare(1: 조작 줄을 숨긴다), stars(1: 다크 모드의 3D 별 무리 배경),
 // sand(1: 라이트 모드의 모래알 배경), shadow·highlight·blur·ground(모래알 외형 세기, 숫자),
 // capture(1: 픽셀 확인 도구), tier(high|mid|low: 성능 등급 고정), gpu(1: 프레임별 GPU 시간),
-// float(0: 부동소수 렌더 타깃이 없는 기기 흉내), webgl(fail: WebGL 실패 흉내)
+// float(0: 부동소수 렌더 타깃이 없는 기기 흉내), webgl(fail: WebGL 실패 흉내),
+// expand(all 또는 주제 순번 쉼표 목록: 처음에 펼칠 주제). 주제를 누르면 펼치고 다시 누르면 접는다
 import { StrictMode, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
@@ -460,6 +461,12 @@ function Demo() {
   const bare = params.get('bare') === '1'
 
   const graph = useMemo(() => VARIANTS[variant].graph(), [variant])
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => {
+    const want = params.get('expand')
+    if (!want) return new Set()
+    const ids = VARIANTS[variant].graph().topics.map((t) => t.id)
+    return new Set(want === 'all' ? ids : want.split(',').map((i) => ids[Number(i)] ?? ''))
+  })
   const model = useMemo(() => {
     const chosen = VARIANTS[variant] as { slots?: readonly number[] }
     const slots = chosen.slots
@@ -468,9 +475,21 @@ function Demo() {
         .slice(0, TOPIC_SLOTS)
         .map((t, i) => [t.id, `topic-${slots?.[i] ?? i + 1}` as TopicColorKey]),
     )
-    const full = buildBridgeModel(graph, keys)
-    return confusedOnly ? confusedOnlyModel(full, graph) : full
-  }, [graph, confusedOnly, variant])
+    return confusedOnly
+      ? confusedOnlyModel(graph, keys, expanded)
+      : buildBridgeModel(graph, keys, expanded)
+  }, [graph, confusedOnly, variant, expanded])
+  const onSelect = (next: BridgeSelection) => {
+    if (next?.kind === 'topic' && model.nodes.find((n) => n.id === next.id)?.expandable) {
+      setExpanded((prev) => {
+        const out = new Set(prev)
+        if (out.has(next.id)) out.delete(next.id)
+        else out.add(next.id)
+        return out
+      })
+    }
+    setSelection(next)
+  }
 
   // 주소로 처음 선택을 정한다 (캡처용)
   const preselect = useRef(params.get('select'))
@@ -587,7 +606,10 @@ function Demo() {
           ref={handle}
           model={model}
           selection={selection}
-          onSelect={setSelection}
+          onSelect={onSelect}
+          onZoomExpand={(action, id) =>
+            setExpanded(action === 'open' && id ? new Set([id]) : new Set())
+          }
           seenAt={SEEN[seen].value}
           starfield={stars}
           sand={sand}

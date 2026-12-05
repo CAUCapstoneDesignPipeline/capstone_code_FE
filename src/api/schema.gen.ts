@@ -2413,6 +2413,8 @@ export interface components {
             bridges: components["schemas"]["Bridge"][];
             /** @description 답 대기 추천의 주제 쌍별 개수. a.id <= b.id(문자열 비교)로 묶고 그 순서로 정렬한다 */
             pending: components["schemas"]["BridgePending"][];
+            /** @description 답 대기 추천의 두 근거 노트별 개수. 앱이 주제를 펼쳐 이어진 노트를 그릴 때 쓴다. 결론은 주지 않는다. a.noteId <= b.noteId(문자열 비교)로 묶고 그 순서로 정렬한다. count의 합은 summary.pending과 같다 */
+            pendingNotes: components["schemas"]["BridgePendingNotes"][];
             summary: {
                 /** @description status=understood인 연결 수 (주제 안 연결 포함) */
                 understood: number;
@@ -2482,6 +2484,19 @@ export interface components {
             count: number;
             /** @description a.id와 b.id가 다르면 true. false면 한 주제 안의 연결이다 */
             crossTopic: boolean;
+        };
+        /** @description 답 대기 추천(주장)이 이을 두 근거 노트와 그 수. 결론은 주지 않는다 */
+        BridgePendingNotes: {
+            a: components["schemas"]["BridgeNoteRef"];
+            b: components["schemas"]["BridgeNoteRef"];
+            count: number;
+        };
+        /** @description 근거 노트와 그 노트가 지금 속한 최상위 주제 */
+        BridgeNoteRef: {
+            /** Format: uuid */
+            noteId: string;
+            noteTitle: string;
+            topic: components["schemas"]["BridgeTopicRef"];
         };
         RecommendationList: {
             recommendations: components["schemas"]["RecommendationListItem"][];

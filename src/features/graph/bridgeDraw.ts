@@ -17,6 +17,8 @@ export interface LabelPlace {
   dy: number
   align: CanvasTextAlign
   baseline: CanvasTextBaseline
+  /** 노트 제목을 이웃과 겹치지 않게 세로로 민 거리 (월드 px) */
+  oy: number
 }
 
 export interface SceneNode {
@@ -40,6 +42,14 @@ export interface SceneNode {
   /** 선이 닿았을 때 한 번 번지는 빛 1 → 0 */
   pulse: number
   label: LabelPlace
+  /** 주제가 펼쳐진 정도 0 … 1. 원이 조금 커지고 옅어진다 */
+  open: number
+  /** 다른 주제가 펼쳐져 이 주제가 흐려진 정도 0 … 1 */
+  fade: number
+  /** 모델에서 빠져 사라지는 중 (접힌 주제의 노트) */
+  leaving: boolean
+  /** 펼친 주제의 이름 아래 줄 ("노트 n개가 이어짐"). 없으면 null */
+  center: { sub: string } | null
 }
 
 export interface SceneLink {
@@ -98,6 +108,8 @@ export interface Scene {
   motion: boolean
   /** "아직 연결 없음" 글자 */
   isolatedText: string
+  /** 펼침·접힘 전환의 진행 0 … 1 (전환 중이 아니면 1). 노트 제목은 노트가 자리를 잡은 뒤에 나타난다 */
+  morph: number
 }
 
 const TAU = Math.PI * 2
@@ -392,12 +404,14 @@ function drawNodes(scene: Scene) {
     if (n.appear <= 0) continue
     const muted = !n.node.connected
     const scale = appearScale(n.appear)
-    const alpha = easeOutCubic(clamp01(n.appear * 1.5))
+    // 펼친 주제는 옅어져 노트와 선이 앞에 선다. 다른 주제가 펼쳐지면 접힌 주제는 흐려지되 사라지지 않는다
+    const open = easeInOutCubic(clamp01(n.open))
+    const alpha = easeOutCubic(clamp01(n.appear * 1.5)) * (1 - 0.45 * n.fade)
     const dim = n.emph < 0 ? 1 + n.emph * 0.66 : 1
     const r = n.r * scale
 
     const lift = 0.82 + Math.max(0, n.emph) * 0.3 + n.hover * 0.45 + n.selected * 0.25
-    const haloAlpha = alpha * dim * (muted ? 0.3 : 1) * (lift + n.pulse * 0.9)
+    const haloAlpha = alpha * dim * (muted ? 0.3 : 1) * (lift + n.pulse * 0.9) * (1 - 0.65 * open)
     if (haloAlpha > 0.01) {
       const size = r * 2 * HALO_SPREAD * (1 + n.pulse * 0.16 + n.hover * 0.05)
       ctx.globalCompositeOperation = palette.glow
@@ -407,10 +421,11 @@ function drawNodes(scene: Scene) {
     }
 
     const body = r * 2 * n.sprite.bodyScale
-    ctx.globalAlpha = alpha * dim * (muted ? 0.88 : 1)
+    ctx.globalAlpha = alpha * dim * (muted ? 0.88 : 1) * (1 - 0.6 * open)
     ctx.drawImage(n.sprite.body, n.x - body / 2, n.y - body / 2, body, body)
 
-    // 스프라이트는 늘리면 가장자리가 무르므로 테두리는 매번 또렷하게 긋는다
+    // 스프라이트는 늘리면 가장자리가 무르므로 테두리는 매번 또렷하게 긋는다. 펼친 주제는 테두리가 남아 원의 자리를 보인다
+    ctx.globalAlpha = alpha * dim * (muted ? 0.88 : 1) * (1 - 0.25 * open)
     ctx.strokeStyle = n.sprite.rim
     ctx.lineWidth = 1
     ctx.beginPath()
@@ -510,12 +525,14 @@ function drawLabels(scene: Scene) {
     const alpha = link.label * link.presence * (link.emph < 0 ? 1 + link.emph * 0.7 : 1)
     if (alpha <= 0.01 || link.drawn < 1) continue
     const pending = link.kind === 'pending'
+    const noteLevel = link.a.node.kind === 'note' || link.b.node.kind === 'note'
     const [wx, wy] = pointAt(link.points, 0.5)
     const x = wx * view.k + view.x
     const y = wy * view.k + view.y
     // 확인 전은 결론 없이 수만 보인다. 좁은 화면에서는 짧게 쓴다
+    // 노트 사이 선은 짧아서 "확인 N"으로 줄인다
     const text = pending
-      ? `${layout.compact ? '확인' : '확인할 연결'} ${link.count}`
+      ? `${layout.compact || noteLevel ? '확인' : '확인할 연결'} ${link.count}`
       : String(link.count)
     ctx.font = `${pending ? 500 : 600} ${pending ? pill * 0.94 : pill}px ${palette.font}`
     const m = ctx.measureText(text)
@@ -535,23 +552,45 @@ function drawLabels(scene: Scene) {
     ctx.fillText(text, x, y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2)
   }
 
-  // 주제 이름
+  // 주제 이름과 노트 제목. 노트 제목은 작게 쓰고, 보기를 줄였을 때 묶음끼리 겹치지 않게 배율을 따라 줄어든다
   const size = (layout.compact ? 12 : 13) * grow
-  ctx.font = `500 ${size}px ${palette.font}`
+  const noteSize = (layout.compact ? 11 : 12) * Math.min(grow, Math.max(0.62, view.k))
+  const subSize = (layout.compact ? 11 : 12) * grow
   ctx.lineJoin = 'round'
   ctx.lineWidth = 3.5
   for (const n of scene.nodes) {
     if (n.appear <= 0) continue
-    const shown = easeOutCubic(clamp01(n.appear * 1.4 - 0.25))
-    if (shown <= 0.01) continue
+    const fadeIn = easeOutCubic(clamp01(n.appear * 1.4 - 0.25)) * (1 - 0.4 * n.fade)
+    if (fadeIn <= 0.01) continue
+    const note = n.node.kind === 'note'
+    // 옮겨 가는 동안 노트 제목끼리 겹치지 않게, 나오는 노트는 끝 무렵에 제목을 보이고 들어가는 노트는 먼저 감춘다
+    const settle = note
+      ? n.leaving
+        ? 1 - smooth(0, 0.2, scene.morph)
+        : smooth(0.7, 1, scene.morph)
+      : 1
+    if (settle <= 0.01) continue
+    const shown = fadeIn * settle
     const muted = !n.node.connected
     const dim = n.emph < 0 ? 1 + n.emph * 0.58 : 1
-    const base = muted ? 0.56 : 0.9 + Math.max(0, n.emph) * 0.1
+    const base = muted
+      ? 0.56
+      : note
+        ? 0.84 + Math.max(0, n.emph) * 0.16
+        : 0.9 + Math.max(0, n.emph) * 0.1
     const reach = n.r * appearScale(n.appear) * view.k + LABEL_GAP + n.selected * 3
     const x = n.x * view.k + view.x + n.label.dx * reach
-    const y = n.y * view.k + view.y + n.label.dy * reach
+    let y = n.y * view.k + view.y + n.label.dy * reach + n.label.oy * view.k
+    ctx.font = note ? `400 ${noteSize}px ${palette.font}` : `500 ${size}px ${palette.font}`
     ctx.textAlign = n.label.align
     ctx.textBaseline = n.label.baseline
+    // 펼친 주제: 이름 아래에 "노트 n개가 이어짐". 둘이 한 덩어리로 노드 바깥쪽에 놓이도록 이름을 민다
+    const open = n.center ? easeInOutCubic(clamp01(n.open)) : 0
+    const subLine = subSize * 1.3
+    if (open > 0) {
+      if (n.label.baseline === 'bottom') y -= subLine * open
+      else if (n.label.baseline === 'middle') y -= (subLine / 2) * open
+    }
     // 선이나 빛 위에 놓여도 읽히게 바탕색으로 글자 둘레를 받친다
     ctx.globalAlpha = shown * dim * 0.86
     ctx.strokeStyle = rgba(palette.canvas)
@@ -559,6 +598,19 @@ function drawLabels(scene: Scene) {
     ctx.globalAlpha = shown * dim * base
     ctx.fillStyle = rgba(palette.ink)
     ctx.fillText(n.label.text, x, y)
+    if (open > 0.01 && n.center) {
+      const sy =
+        n.label.baseline === 'bottom'
+          ? y + subLine
+          : n.label.baseline === 'top'
+            ? y + size * 1.3
+            : y + subLine
+      ctx.font = `400 ${subSize}px ${palette.font}`
+      ctx.globalAlpha = shown * dim * open * 0.86
+      ctx.strokeText(n.center.sub, x, sy)
+      ctx.globalAlpha = shown * dim * open * 0.68
+      ctx.fillText(n.center.sub, x, sy)
+    }
   }
 
   if (layout.isolatedLabel) {

@@ -27,6 +27,8 @@ export interface BridgeLabel {
   align: 'left' | 'center' | 'right'
   /** 세로 맞춤 */
   baseline: 'top' | 'middle' | 'bottom'
+  /** 노트 제목을 이웃 제목과 겹치지 않게 세로로 민 거리 (px, 노드 중심 기준). 없으면 0 */
+  oy?: number
 }
 
 export interface BridgeLayout {
@@ -47,6 +49,27 @@ export interface BridgeLayout {
   isolatedLabel: Point | null
   /** 좁은 화면 배치인지 (폭 720px 미만) */
   compact: boolean
+  /** 노트 제목 한 줄의 최대 폭 (px). 넘는 제목은 그리는 쪽이 줄인다 */
+  noteLabelWidth: number
+  /** 노드 id → 반지름 (px). 펼친 주제는 조금 크다. 노트는 작은 원이다 */
+  radii: ReadonlyMap<string, number>
+  /** 그릴 것(노드, 이름, 노트 제목)을 모두 담는 상자. 캔버스보다 크면 보기를 줄여 맞춘다 */
+  bounds: { minX: number; minY: number; maxX: number; maxY: number }
+}
+
+/** 배치에 넘기는 노드. 노트는 펼친 주제(topicId) 둘레에 놓는다 */
+export interface LayoutNode {
+  id: string
+  connected: boolean
+  kind?: 'topic' | 'note'
+  /** 노트면 속한 주제 id */
+  topicId?: string
+  /** 주제: 펼쳐져 있는지 */
+  expanded?: boolean
+  /** 주제: 노드 크기를 정하는 노트 수 */
+  noteCount?: number
+  /** 노트: 이어진 다른 주제 id. 노트를 그 방향에 가깝게 놓는다 */
+  partners?: readonly string[]
 }
 
 /** 호버·누르기 판정 대상 */
@@ -107,6 +130,30 @@ const LINK_WIDTH_COMPACT = { min: 1.25, step: 0.6, max: 3.5 }
 
 const LABEL_BELOW: BridgeLabel = { dx: 0, dy: 1, align: 'center', baseline: 'top' }
 
+/** 펼친 주제의 원은 이만큼 커진다 */
+export const EXPANDED_SCALE = 1.22
+/** 노트 노드의 반지름 (px) */
+const NOTE_RADIUS = 6
+const NOTE_RADIUS_COMPACT = 5
+/** 노트 제목의 최대 폭 (px) */
+const NOTE_LABEL_WIDTH = 128
+const NOTE_LABEL_WIDTH_COMPACT = 96
+/** 노트 제목 한 줄의 높이. 같은 쪽 제목끼리 이만큼 떨어뜨린다 */
+const NOTE_LABEL_HEIGHT = 17
+/** 노트 단 한 줄의 높이 (노트 사이 세로 간격, px) */
+const NOTE_ROW = 22
+const NOTE_ROW_COMPACT = 20
+/** 펼친 주제 가장자리와 노트 단 사이 (px) */
+const NOTE_COLUMN_GAP = 16
+
+/** 두 각의 차 (-π … π] */
+function angleDiff(a: number, b: number): number {
+  let d = a - b
+  while (d <= -Math.PI) d += Math.PI * 2
+  while (d > Math.PI) d -= Math.PI * 2
+  return d
+}
+
 /** 원 위 angle 자리에 있는 노드의 이름 자리. 좁은 화면에서는 옆에 둘 폭이 없어 위·아래만 쓴다 */
 function ringLabel(angle: number, compact: boolean): BridgeLabel {
   const cos = Math.cos(angle)
@@ -119,26 +166,70 @@ function ringLabel(angle: number, compact: boolean): BridgeLabel {
 
 /**
  * 노드의 제자리를 정한다. 같은 입력이면 항상 같은 자리다.
- * - 연결이 있는 노드(connected=true)는 원 위에 고르게 놓는다. 주어진 순서대로 12시 방향부터 시계 방향.
- * - 연결이 없는 노드는 원 아래 줄에 놓고 isolatedLabel을 준다. 한 줄에 다 놓으면 이름이 겹칠 만큼 많으면 여러 줄로 나눈다.
- * - 연결이 있는 노드가 하나도 없으면(빈 상태) 모든 노드를 원 위에 놓고 isolatedLabel은 null이다.
- * - 노드가 1개면 중심에 놓는다.
- * 원의 반지름은 가장 큰 노드와 그 이름(labels의 자리, labelWidth 폭)이 캔버스 안에 들어오는 가장 큰 값이다.
+ * - 연결이 있는 주제(connected=true)는 원 위에 놓는다. 주어진 순서대로 12시 방향부터 시계 방향.
+ *   펼친 주제(expanded)는 노트 둘레와 제목까지 차지하는 만큼 원 위 몫을 더 받고, 이웃이 겹치지 않을 만큼 원이 커진다.
+ * - 노트(kind=note)는 속한 펼친 주제를 둘러싼 호 위, 원의 안쪽을 향한 쪽에 놓는다. 이어진 다른 주제 쪽에 가까운 순서로 늘어놓고,
+ *   제목은 옆(오른쪽 반은 오른쪽, 왼쪽 반은 왼쪽)에 두되 같은 쪽 제목끼리 세로로 밀어 겹치지 않게 한다.
+ * - 연결이 없는 주제는 원 아래 줄에 놓고 isolatedLabel을 준다. 한 줄에 다 놓으면 이름이 겹칠 만큼 많으면 여러 줄로 나눈다.
+ * - 연결이 있는 주제가 하나도 없으면(빈 상태) 모든 주제를 원 위에 놓고 isolatedLabel은 null이다.
+ * - 주제가 1개면 중심에 놓는다. 그 주제를 펼치면 노트가 위쪽 호에 퍼지고 이름은 아래에 남는다.
+ * 원의 반지름은 노드와 그 이름(노트 묶음 포함)이 캔버스 안에 들어오는 가장 큰 값이다. 펼친 묶음이 겹치지 않는 쪽이
+ * 더 크면 그 값을 쓰고, 이때 bounds가 캔버스를 넘는다(그리는 쪽이 보기를 줄인다).
+ * pin이 있으면 그 주제의 각도를 pin.angle에 맞추도록 원 전체를 돌린다 (펼칠 때 누른 주제가 제자리에 머문다).
  */
 export function bridgeLayout(
-  nodes: readonly { id: string; connected: boolean }[],
+  input: readonly LayoutNode[],
   size: Size,
-): BridgeLayout {
+  pin?: { id: string; angle: number },
+): BridgeLayout & { angles: ReadonlyMap<string, number> } {
   const width = Math.max(0, size.width)
   const height = Math.max(0, size.height)
   const compact = width < BRIDGE_COMPACT_WIDTH
   const nodeMax = (compact ? NODE_RADIUS_COMPACT : NODE_RADIUS).max
   const labelHalf = compact ? LABEL_HALF_WIDTH_COMPACT : LABEL_HALF_WIDTH
   const labelWidth = labelHalf * 2
+  const noteRadius = compact ? NOTE_RADIUS_COMPACT : NOTE_RADIUS
+  const noteLabelWidth = compact ? NOTE_LABEL_WIDTH_COMPACT : NOTE_LABEL_WIDTH
 
-  const anyConnected = nodes.some((n) => n.connected)
-  const ring = anyConnected ? nodes.filter((n) => n.connected) : [...nodes]
-  const row = anyConnected ? nodes.filter((n) => !n.connected) : []
+  const topics = input.filter((n) => n.kind !== 'note')
+  const notes = input.filter((n) => n.kind === 'note')
+  const most = topics.reduce((m, n) => Math.max(m, n.noteCount ?? 0), 0)
+  const radii = new Map<string, number>()
+  for (const n of topics) {
+    const r = nodeRadius(n.noteCount ?? 0, most, compact)
+    radii.set(n.id, n.expanded ? r * EXPANDED_SCALE : r)
+  }
+  for (const n of notes) radii.set(n.id, noteRadius)
+  const notesOf = new Map<string, LayoutNode[]>()
+  for (const n of notes) {
+    const list = notesOf.get(n.topicId ?? '')
+    if (list) list.push(n)
+    else notesOf.set(n.topicId ?? '', [n])
+  }
+
+  const anyConnected = topics.some((n) => n.connected)
+  const ring = anyConnected ? topics.filter((n) => n.connected) : [...topics]
+  const row = anyConnected ? topics.filter((n) => !n.connected) : []
+  const single = ring.length === 1 && row.length === 0
+
+  // 펼친 주제가 노트 묶음까지 차지하는 크기: 중심에서 가로·세로로 뻗는 거리.
+  // 노트는 주제 양옆에 두 단으로 서고 제목은 바깥쪽을 향한다. 주제 이름은 위나 아래로 옮긴다
+  const noteRow = compact ? NOTE_ROW_COMPACT : NOTE_ROW
+  const bundle = new Map<string, { column: number; rows: number; ext: number; extY: number }>()
+  for (const n of ring) {
+    if (!n.expanded) continue
+    const count = notesOf.get(n.id)?.length ?? 0
+    const r = radii.get(n.id)!
+    const column = r + NOTE_COLUMN_GAP + noteRadius
+    const rows = Math.ceil(count / 2)
+    const nameReach = r + LABEL_GAP + LABEL_HEIGHT * 2
+    bundle.set(n.id, {
+      column,
+      rows,
+      ext: column + noteRadius + LABEL_GAP + noteLabelWidth,
+      extY: Math.max(((rows - 1) * noteRow) / 2 + NOTE_LABEL_HEIGHT / 2, nameReach),
+    })
+  }
 
   // 아래 줄의 폭: 아래 모서리의 확대 막대·범례를 피해 가운데에 모은다.
   // 한 줄에 이름이 읽힐 만큼만 놓고, 넘치면 줄을 늘린다 (그만큼 원이 작아진다)
@@ -157,16 +248,41 @@ export function bridgeLayout(
   const halfW = width / 2 - EDGE_GAP
   const halfH = (ringBottom - ringTop) / 2
 
-  const angles = ring.map((_, i) => -Math.PI / 2 + (2 * Math.PI * i) / ring.length)
+  // 원 위의 몫: 접힌 주제는 같은 몫, 펼친 주제는 묶음 크기만큼 더 받는다 (펼친 것이 없으면 지금처럼 고르게)
+  const unit = Math.max(nodeMax, labelHalf)
+  const weights = ring.map((n) => {
+    const b = bundle.get(n.id)
+    return b ? Math.max(unit, b.ext) : unit
+  })
+  const total = weights.reduce((a, w) => a + w, 0)
+  const angles: number[] = []
+  {
+    let at = 0
+    ring.forEach((_, i) => {
+      angles.push(-Math.PI / 2 + (2 * Math.PI * (at + weights[i] / 2 - weights[0] / 2)) / total)
+      at += weights[i]
+    })
+  }
+  if (pin) {
+    const i = ring.findIndex((n) => n.id === pin.id)
+    if (i >= 0) {
+      const turn = angleDiff(pin.angle, angles[i])
+      for (let k = 0; k < angles.length; k++) angles[k] += turn
+    }
+  }
   const ringLabels = angles.map((angle) => ringLabel(angle, compact))
 
-  // 노드마다 "그 노드와 이름이 캔버스 안에 있으려면 반지름이 얼마까지인가"를 구해 가장 작은 값을 쓴다
+  // 노드마다 "그 노드와 이름(펼친 주제는 노트 묶음)이 캔버스 안에 있으려면 반지름이 얼마까지인가"를 구해 가장 작은 값을 쓴다
   let fit = Infinity
   angles.forEach((angle, i) => {
     const cos = Math.abs(Math.cos(angle))
     const sin = Math.abs(Math.sin(angle))
     const label = ringLabels[i]
-    if (label.align === 'center') {
+    const b = bundle.get(ring[i].id)
+    if (b) {
+      if (cos > 1e-6) fit = Math.min(fit, (halfW - b.ext) / cos)
+      if (sin > 1e-6) fit = Math.min(fit, (halfH - b.extY) / sin)
+    } else if (label.align === 'center') {
       // 이름이 위나 아래: 세로로 노드 + 이름, 가로로 노드와 이름 절반 중 넓은 쪽
       if (cos > 1e-6) fit = Math.min(fit, (halfW - Math.max(nodeMax, labelHalf)) / cos)
       if (sin > 1e-6) fit = Math.min(fit, (halfH - nodeMax - LABEL_GAP - LABEL_HEIGHT) / sin)
@@ -181,15 +297,36 @@ export function bridgeLayout(
   })
   if (!Number.isFinite(fit)) fit = Math.min(halfW, halfH)
   fit = Math.max(0, fit)
-  // 원 위 이웃한 노드가 겹치지 않는 최소 반지름. 캔버스가 이보다 작으면 겹치지 않는 쪽을 고른다 (확대·이동으로 볼 수 있다)
-  const noOverlap = ring.length > 1 ? (nodeMax + NODE_GAP / 2) / Math.sin(Math.PI / ring.length) : 0
+  // 원 위 이웃한 노드가 겹치지 않는 최소 반지름. 펼친 묶음은 묶음 전체(제목 포함)가 이웃과 겹치지 않아야 한다.
+  // 캔버스가 이보다 작으면 겹치지 않는 쪽을 고른다 (보기를 줄여 맞춘다)
+  let noOverlap = 0
+  if (ring.length > 1) {
+    const half = (i: number, besideBundle: boolean) => {
+      const b = bundle.get(ring[i].id)
+      if (b) return b.ext
+      return besideBundle ? unit + NODE_GAP : nodeMax + NODE_GAP / 2
+    }
+    for (let i = 0; i < ring.length; i++) {
+      for (let j = i + 1; j < ring.length; j++) {
+        const neighbor = j === i + 1 || (i === 0 && j === ring.length - 1)
+        const near = bundle.has(ring[i].id) || bundle.has(ring[j].id)
+        // 이웃이 아니어도 펼친 묶음은 원 안쪽으로 뻗으므로 맞은편 묶음·주제와 겹치지 않아야 한다
+        if (!neighbor && !near) continue
+        const gap = Math.abs(angleDiff(angles[j], angles[i])) || Math.PI * 2
+        const chord = half(i, near) + half(j, near)
+        noOverlap = Math.max(noOverlap, chord / (2 * Math.sin(Math.min(Math.PI, gap) / 2)))
+      }
+    }
+  }
   const radius = ring.length > 1 ? Math.max(fit, noOverlap) : fit
 
   const anchors = new Map<string, Point>()
   const labels = new Map<string, BridgeLabel>()
-  if (ring.length === 1 && row.length === 0) {
+  const angleOf = new Map<string, number>()
+  if (single) {
     anchors.set(ring[0].id, { ...center })
     labels.set(ring[0].id, { ...LABEL_BELOW })
+    angleOf.set(ring[0].id, Math.PI / 2)
   } else {
     ring.forEach((node, i) => {
       anchors.set(node.id, {
@@ -197,6 +334,7 @@ export function bridgeLayout(
         y: center.y + radius * Math.sin(angles[i]),
       })
       labels.set(node.id, ringLabels[i])
+      angleOf.set(node.id, angles[i])
     })
   }
 
@@ -220,7 +358,98 @@ export function bridgeLayout(
     isolatedLabel = { x: width / 2, y: height - EDGE_GAP - ISOLATED_LABEL_HEIGHT / 2 }
   }
 
-  return { center, radius, anchors, labels, labelWidth, isolatedLabel, compact }
+  // 펼친 주제의 노트: 양옆 두 단. 이어진 주제가 오른쪽에 있으면 오른쪽 단, 왼쪽이면 왼쪽 단에 두고,
+  // 단 안에서는 이어진 주제가 위에 있을수록 위에 둔다 (선이 덜 엇갈린다). 두 단의 수는 많아야 하나 차이 난다
+  for (const [topicId, b] of bundle) {
+    const anchor = anchors.get(topicId)
+    if (!anchor) continue
+    const list = notesOf.get(topicId) ?? []
+    const toward = (n: LayoutNode) => {
+      let x = 0
+      let y = 0
+      for (const p of n.partners ?? []) {
+        const at = anchors.get(p)
+        if (!at) continue
+        const len = Math.hypot(at.x - anchor.x, at.y - anchor.y) || 1
+        x += (at.x - anchor.x) / len
+        y += (at.y - anchor.y) / len
+      }
+      return { x, y }
+    }
+    const keyed = list.map((n, i) => ({ n, i, ...toward(n) }))
+    const byX = [...keyed].sort((p, q) => p.x - q.x || p.i - q.i)
+    const leftCount = Math.ceil(list.length / 2)
+    // 왼쪽으로 기우는 노트가 반을 넘지 않으면 그 수만, 넘으면 반까지만 왼쪽에 둔다
+    const leaning = byX.filter((p) => p.x < -1e-6).length
+    const split = Math.max(list.length - leftCount, Math.min(leftCount, leaning))
+    const sides = [byX.slice(0, split), byX.slice(split)] as const
+    sides.forEach((side, k) => {
+      const right = k === 1
+      side.sort((p, q) => p.y - q.y || p.i - q.i)
+      side.forEach((p, row) => {
+        anchors.set(p.n.id, {
+          x: anchor.x + (right ? b.column : -b.column),
+          y: anchor.y + (row - (side.length - 1) / 2) * noteRow,
+        })
+        labels.set(p.n.id, {
+          dx: right ? 1 : -1,
+          dy: 0,
+          align: right ? 'left' : 'right',
+          baseline: 'middle',
+          oy: 0,
+        })
+      })
+    })
+    // 주제 이름은 노트 단과 겹치지 않게 위(원의 위쪽 반)나 아래(아래쪽 반)에 둔다
+    const above = single ? false : anchor.y <= center.y
+    labels.set(
+      topicId,
+      above
+        ? { dx: 0, dy: -1, align: 'center', baseline: 'bottom' }
+        : { dx: 0, dy: 1, align: 'center', baseline: 'top' },
+    )
+  }
+
+  // 그릴 것 전체의 상자
+  const bounds = { minX: 0, minY: 0, maxX: width, maxY: height }
+  for (const [id, at] of anchors) {
+    const r = radii.get(id) ?? nodeMax
+    const label = labels.get(id)
+    const isNote = notes.some((n) => n.id === id)
+    const w = isNote ? noteLabelWidth : labelWidth
+    let minX = at.x - r
+    let maxX = at.x + r
+    let minY = at.y - r
+    let maxY = at.y + r
+    if (label) {
+      const reach = r + LABEL_GAP
+      const lx = at.x + label.dx * reach
+      const ly = at.y + label.dy * reach + (label.oy ?? 0)
+      const left = label.align === 'left' ? lx : label.align === 'right' ? lx - w : lx - w / 2
+      minX = Math.min(minX, left)
+      maxX = Math.max(maxX, left + w)
+      minY = Math.min(minY, ly - LABEL_HEIGHT)
+      maxY = Math.max(maxY, ly + LABEL_HEIGHT)
+    }
+    bounds.minX = Math.min(bounds.minX, minX - EDGE_GAP)
+    bounds.maxX = Math.max(bounds.maxX, maxX + EDGE_GAP)
+    bounds.minY = Math.min(bounds.minY, minY - EDGE_GAP)
+    bounds.maxY = Math.max(bounds.maxY, maxY + EDGE_GAP)
+  }
+
+  return {
+    center,
+    radius,
+    anchors,
+    labels,
+    labelWidth,
+    isolatedLabel,
+    compact,
+    noteLabelWidth,
+    radii,
+    bounds,
+    angles: angleOf,
+  }
 }
 
 /** 노드 반지름 (px). 노트 수의 제곱근에 비례하고 최소·최대가 있다. maxNoteCount는 화면에 있는 노드 중 가장 큰 값 */
