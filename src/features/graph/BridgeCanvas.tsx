@@ -66,6 +66,7 @@ import {
   strokeRgb,
   type BridgePalette,
 } from './bridgeSprites'
+import { FrameLoop } from './frameLoop'
 import { starfieldSupported } from './starfieldSupport'
 
 // three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
@@ -302,7 +303,7 @@ class BridgeEngine {
   private simDebt = 0
   private calm = 0
 
-  private raf = 0
+  private readonly loop = new FrameLoop((now) => this.frame(now))
   private mode: LoopMode = 'stopped'
   private lastDraw = 0
   private destroyed = false
@@ -416,7 +417,7 @@ class BridgeEngine {
 
   destroy() {
     this.destroyed = true
-    if (this.raf) cancelAnimationFrame(this.raf)
+    this.loop.cancel()
     this.observer.disconnect()
     this.target.on('.zoom', null)
     this.sim.stop()
@@ -993,9 +994,9 @@ class BridgeEngine {
   private wake() {
     if (this.destroyed) return
     this.mode = 'active'
-    if (this.raf || document.hidden) return
+    if (this.loop.pending || document.hidden) return
     this.lastDraw = performance.now() - SIM_STEP_MS
-    this.raf = requestAnimationFrame(this.frame)
+    this.loop.request()
   }
 
   /** 입력이 있었다. 한동안 초당 60프레임으로 그린다 */
@@ -1009,13 +1010,16 @@ class BridgeEngine {
     this.calm = 0
   }
 
-  private readonly frame = (now: number) => {
-    this.raf = 0
+  /**
+   * 한 프레임. 그리는 도중 보기를 옮기면 zoom 이벤트로 wake가 다시 불린다.
+   * 다음 프레임은 FrameLoop가 하나만 걸어 두므로 루프가 겹치지 않는다
+   */
+  private frame(now: number) {
     if (this.destroyed || document.hidden) return
     if (this.width === 0 || this.height === 0 || !this.layout) return
     // 빛 점만 흐를 때는 초당 30프레임으로 건너뛴다
     if (this.mode === 'ambient' && now - this.lastDraw < AMBIENT_FRAME_MS - 3) {
-      this.raf = requestAnimationFrame(this.frame)
+      this.loop.request()
       return
     }
     const dt = Math.max(0, Math.min(100, now - this.lastDraw))
@@ -1029,7 +1033,7 @@ class BridgeEngine {
     this.note(now, performance.now() - started)
 
     this.mode = busy ? 'active' : this.hasAmbient() ? 'ambient' : 'stopped'
-    if (this.mode !== 'stopped') this.raf = requestAnimationFrame(this.frame)
+    if (this.mode !== 'stopped') this.loop.request()
     else this.flushStats(now)
   }
 
