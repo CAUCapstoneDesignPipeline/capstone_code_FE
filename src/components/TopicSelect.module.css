@@ -34,10 +34,9 @@
   outline-offset: 1px;
 }
 
+/* 대화 상자(<dialog>, 스크롤 영역) 안에서도 잘리지 않게 화면 기준으로 띄운다. 자리는 TopicSelect가 잰다 (#150) */
 .dropdown {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  left: 0;
+  position: fixed;
   z-index: 10;
   width: 260px;
   padding: var(--space-4);

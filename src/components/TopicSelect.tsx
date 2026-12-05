@@ -1,4 +1,11 @@
-import { useMemo, type KeyboardEvent } from 'react'
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react'
 import type { Topic } from '../api'
 import {
   flattenTopics,
@@ -42,6 +49,9 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
   const ordered = useMemo(() => (topics ? flattenTopics(topicChildren(topics)) : []), [topics])
   // 사이드바와 같은 색 (서버 colorSlot). 하위 주제는 최상위 주제의 색이다 (주제색·라벨 설계서 4장)
   const colors = useTopicColorKeys(topics)
+  const dropdownRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const { style, listStyle } = useDropdownPlace(open, triggerRef, dropdownRef, listRef)
   const mark = (topicId: string | null) =>
     topicId === null ? (
       <Icon name="unassigned" />
@@ -109,9 +119,15 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
         <Icon name="chevron-down" />
       </button>
       {open && topics && (
-        <div className={styles.dropdown}>
+        <div ref={dropdownRef} className={styles.dropdown} style={style}>
           <p className={styles.dropdownHeader}>{header}</p>
-          <ul role="listbox" aria-label={header} className={styles.optionList}>
+          <ul
+            ref={listRef}
+            role="listbox"
+            aria-label={header}
+            className={styles.optionList}
+            style={listStyle}
+          >
             {ordered.map(({ topic: t, depth }) => option(t.id, t.name, depth))}
             <li role="separator" className={styles.dropdownDivider} />
             {option(null, '미분류')}
@@ -120,4 +136,96 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
       )}
     </div>
   )
+}
+
+/** 목록과 화면 가장자리, 단추와 목록 사이 (px) */
+const EDGE = 8
+const GAP = 2
+/** 목록이 아무리 길어도 이보다 높이 펴지 않는다 (px) */
+const LIST_MAX = 320
+
+interface Place {
+  left: number
+  top: number | null
+  bottom: number | null
+  listMax: number
+}
+
+/**
+ * 목록의 자리 (#150). 대화 상자(<dialog>는 스크롤 영역이다) 안에서도 잘리지 않게 화면 기준(fixed)으로 띄운다.
+ * 아래 공간에 다 들어가면 아래로, 아니면 위·아래 중 넓은 쪽으로 펴고 그 공간만큼 줄여 안에서 스크롤한다.
+ * 줄인 높이는 줄 단위로 맞춰 마지막 줄이 중간에서 끊기지 않게 한다. 열린 동안 화면 크기·스크롤이 바뀌면 다시 잰다
+ */
+function useDropdownPlace(
+  open: boolean,
+  triggerRef: RefObject<HTMLButtonElement | null>,
+  dropdownRef: RefObject<HTMLDivElement | null>,
+  listRef: RefObject<HTMLUListElement | null>,
+) {
+  const [place, setPlace] = useState<Place | null>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const update = () => {
+      const trigger = triggerRef.current?.getBoundingClientRect()
+      const dropdown = dropdownRef.current
+      const list = listRef.current
+      if (!trigger || !dropdown || !list) return
+      // 목록 밖의 높이 (제목, 안쪽 여백, 테두리)
+      const chrome = dropdown.offsetHeight - list.offsetHeight
+      const natural = Math.min(LIST_MAX, list.scrollHeight)
+      const below = window.innerHeight - trigger.bottom - GAP - EDGE - chrome
+      const above = trigger.top - GAP - EDGE - chrome
+      const down = below >= natural || below >= above
+      const room = Math.min(natural, down ? below : above)
+      const left = Math.max(
+        EDGE,
+        Math.min(trigger.left, window.innerWidth - dropdown.offsetWidth - EDGE),
+      )
+      setPlace({
+        left,
+        top: down ? trigger.bottom + GAP : null,
+        bottom: down ? null : window.innerHeight - trigger.top + GAP,
+        listMax: wholeRows(list, room),
+      })
+    }
+    update()
+    window.addEventListener('resize', update)
+    // 대화 상자나 편집기가 스크롤되면 단추를 따라간다
+    window.addEventListener('scroll', update, true)
+    // 대화 상자가 열리며 움직이는 동안 잰 자리는 틀린다. 움직임이 끝나면 다시 잰다
+    window.addEventListener('animationend', update, true)
+    window.addEventListener('transitionend', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('animationend', update, true)
+      window.removeEventListener('transitionend', update, true)
+    }
+  }, [open, triggerRef, dropdownRef, listRef])
+
+  return {
+    // 자리를 재기 전 한 번은 보이지 않게 그려 크기만 잰다. 다시 열면 그리기 전에(layout effect) 새로 잰다
+    style: place
+      ? {
+          left: place.left,
+          top: place.top ?? undefined,
+          bottom: place.bottom ?? undefined,
+        }
+      : { visibility: 'hidden' as const },
+    listStyle: place ? { maxHeight: place.listMax } : undefined,
+  }
+}
+
+/** room 안에 통째로 들어가는 줄까지의 높이. 한 줄도 안 들어가면 첫 줄 높이 */
+function wholeRows(list: HTMLElement, room: number): number {
+  if (list.scrollHeight <= room) return list.scrollHeight
+  let fit = 0
+  for (const child of Array.from(list.children) as HTMLElement[]) {
+    const end = child.offsetTop - list.offsetTop + child.offsetHeight
+    if (end > room) break
+    fit = end
+  }
+  const first = (list.children[0] as HTMLElement | undefined)?.offsetHeight ?? room
+  return Math.max(fit, first)
 }
