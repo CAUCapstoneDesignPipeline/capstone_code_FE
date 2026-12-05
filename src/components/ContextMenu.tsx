@@ -24,7 +24,7 @@ interface Props {
 }
 
 /**
- * Figma ContextMenu: surface-card, border-ghost, 그림자 없음. 삭제 항목도 색을 바꾸지 않는다(오류색 없음).
+ * Figma ContextMenu: surface-card, border-ghost, 누르면 뜨는 창이라 --shadow-float(주제색·라벨 설계서 6장). 삭제 항목도 색을 바꾸지 않는다(오류색 없음).
  * 우클릭 위치나 버튼 아래에 띄운다. 바깥을 누르거나 Esc·스크롤이면 닫힌다. 위·아래 화살표로 항목을 옮겨 다닌다.
  */
 export function ContextMenu({ x, y, align = 'left', items, label, onClose }: Props) {
