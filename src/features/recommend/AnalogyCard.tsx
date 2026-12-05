@@ -12,6 +12,8 @@ import { useNoteTopicName } from './noteTopic'
 export const ANALOGY_KIND_LABEL = '비슷한 개념'
 /** 두 문단에 공통인 발상 한 문장 (analogy.idea) */
 export const ANALOGY_IDEA_LABEL = '공통 발상'
+/** 대응 표의 접근 이름. 두 노트에서 서로 대응하는 항목을 나란히 둔 표다 */
+export const ANALOGY_TABLE_LABEL = '대응 항목'
 /** 비유가 깨지는 지점 (analogy.difference) */
 export const ANALOGY_DIFFERENCE_LABEL = '다른 점'
 
@@ -106,7 +108,7 @@ export function AnalogyCardView({
         <h3 className={styles.label}>{ANALOGY_IDEA_LABEL}</h3>
         <p className={styles.ideaText}>{analogy.idea}</p>
       </section>
-      <table className={styles.table}>
+      <table className={styles.table} aria-label={ANALOGY_TABLE_LABEL}>
         <thead>
           <tr>
             <ColumnHeader

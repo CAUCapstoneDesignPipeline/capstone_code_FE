@@ -6,6 +6,7 @@ import {
   ANALOGY_DIFFERENCE_LABEL,
   ANALOGY_IDEA_LABEL,
   ANALOGY_KIND_LABEL,
+  ANALOGY_TABLE_LABEL,
   AnalogyCardView,
 } from './AnalogyCard'
 import { ANALOGY, analogyCard } from './analogyFixture'
@@ -53,6 +54,8 @@ describe('비슷한 개념 카드', () => {
     expect(at.every((i) => i >= 0)).toBe(true)
     expect([...at].sort((x, y) => x - y)).toEqual(at)
     expect(t).toContain(ANALOGY.difference)
+    // 표에는 화면 낭독기가 읽을 이름이 있다
+    expect(html).toMatch(new RegExp(`<table[^>]*aria-label="${ANALOGY_TABLE_LABEL}"`))
     // 머리글: 노트 제목 › 문단 제목 · 주제 (노트 제목과 같은 첫 제목은 한 번만)
     const head = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
     expect(text(head)).toBe(
