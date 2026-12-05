@@ -441,10 +441,13 @@ describe('비슷한 개념 연결 (kind=analogy)', () => {
     expect(html).toContain('근거 소실')
   })
 
-  it('analogy 내용이 빠진 연결은 종류만 붙이고 결론을 그대로 보인다', () => {
-    const html = item({ ...analogyBridge, analogy: undefined })
-    expect(html).toContain('>비슷한 개념<')
-    expect(html).toContain(analogy.idea)
+  it('analogy 내용이 빠진 연결은 추천 패널처럼 새 결론 연결로 그린다', () => {
+    for (const open of [false, true]) {
+      const html = item({ ...analogyBridge, analogy: undefined }, open)
+      expect(html).toBe(item({ ...analogyBridge, kind: 'conclusion', analogy: undefined }, open))
+      expect(html).not.toContain('비슷한 개념')
+      expect(html).toContain(analogy.idea)
+    }
   })
 
   it('kind가 없거나 conclusion이면 마크업이 지금과 같고 종류 문구가 없다', () => {
