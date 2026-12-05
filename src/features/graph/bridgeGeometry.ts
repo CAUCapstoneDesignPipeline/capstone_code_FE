@@ -66,8 +66,8 @@ export interface LayoutNode {
   topicId?: string
   /** 주제: 펼쳐져 있는지 */
   expanded?: boolean
-  /** 주제: 노드 크기를 정하는 노트 수 */
-  noteCount?: number
+  /** 주제: 노드 크기를 정하는 연결 수 (답한 연결과 확인할 연결) */
+  linkCount?: number
   /** 노트: 이어진 다른 주제 id. 노트를 그 방향에 가깝게 놓는다 */
   partners?: readonly string[]
 }
@@ -91,9 +91,13 @@ export type BridgeHit = { kind: 'node'; id: string } | { kind: 'link'; id: strin
 /** 이 폭보다 좁으면 좁은 화면 배치 (패널을 아래 시트로 내리고 반지름을 줄인다) */
 export const BRIDGE_COMPACT_WIDTH = 720
 
-/** 노드 반지름의 범위 (px). 좁은 화면에서는 작게 */
-const NODE_RADIUS = { min: 12, max: 34 }
-const NODE_RADIUS_COMPACT = { min: 9, max: 22 }
+/** 노드 반지름의 범위 (px). 좁은 화면에서는 작게. 가장 큰 것이 가장 작은 것의 두 배를 넘지 않는다 */
+const NODE_RADIUS = { min: 13, max: 26 }
+const NODE_RADIUS_COMPACT = { min: 10, max: 19 }
+/** 연결 없는 주제의 작은 점 (px). 누르는 영역은 ISOLATED_HIT까지 넓힌다 */
+export const ISOLATED_RADIUS = 5
+const ISOLATED_RADIUS_COMPACT = 4
+export const ISOLATED_HIT = 13
 
 /** 주제 이름 한 줄의 높이와, 노드 중심에서 가로로 뻗는 최대 폭의 절반(긴 이름 기준) */
 const LABEL_HEIGHT = 22
@@ -193,10 +197,10 @@ export function bridgeLayout(
 
   const topics = input.filter((n) => n.kind !== 'note')
   const notes = input.filter((n) => n.kind === 'note')
-  const most = topics.reduce((m, n) => Math.max(m, n.noteCount ?? 0), 0)
+  const most = mostLinks(topics)
   const radii = new Map<string, number>()
   for (const n of topics) {
-    const r = nodeRadius(n.noteCount ?? 0, most, compact)
+    const r = topicRadius(n, most, compact)
     radii.set(n.id, n.expanded ? r * EXPANDED_SCALE : r)
   }
   for (const n of notes) radii.set(n.id, noteRadius)
@@ -220,7 +224,11 @@ export function bridgeLayout(
     if (!n.expanded) continue
     const count = notesOf.get(n.id)?.length ?? 0
     const r = radii.get(n.id)!
-    const column = r + NOTE_COLUMN_GAP + noteRadius
+    // 노트 제목이 위·아래로 옮긴 주제 이름의 폭 밖에서 시작하게 한다 (작은 주제에서도 둘이 겹치지 않게)
+    const column = Math.max(
+      r + NOTE_COLUMN_GAP + noteRadius,
+      labelHalf - noteRadius - LABEL_GAP + 4,
+    )
     const rows = Math.ceil(count / 2)
     const nameReach = r + LABEL_GAP + LABEL_HEIGHT * 2
     bundle.set(n.id, {
@@ -240,7 +248,9 @@ export function bridgeLayout(
   const rowSpan = rowInner >= 2 * rowStep ? Math.min(rowFull, rowInner) : rowFull
   const perLine = Math.max(1, Math.floor(rowSpan / rowStep))
   const lines = Math.ceil(row.length / perLine)
-  const lineHeight = 2 * nodeMax + LABEL_HEIGHT + ROW_LINE_GAP
+  // 아래 줄은 작은 점이라 줄 높이를 점의 누르는 영역만큼만 쓴다. 남는 높이는 원(연결된 주제)이 가져간다
+  const rowReach = ISOLATED_HIT
+  const lineHeight = 2 * rowReach + LABEL_HEIGHT + ROW_LINE_GAP
   const rowHeight = lines > 0 ? lines * lineHeight + ISOLATED_LABEL_HEIGHT + ROW_GAP : 0
   const ringTop = EDGE_GAP
   const ringBottom = Math.max(ringTop, height - rowHeight - EDGE_GAP)
@@ -340,7 +350,7 @@ export function bridgeLayout(
 
   let isolatedLabel: Point | null = null
   if (row.length > 0) {
-    const lastY = height - EDGE_GAP - ISOLATED_LABEL_HEIGHT - LABEL_HEIGHT - nodeMax
+    const lastY = height - EDGE_GAP - ISOLATED_LABEL_HEIGHT - LABEL_HEIGHT - rowReach
     let placed = 0
     for (let line = 0; line < lines; line++) {
       // 남은 노드를 남은 줄에 고르게 나눈다
@@ -452,12 +462,27 @@ export function bridgeLayout(
   }
 }
 
-/** 노드 반지름 (px). 노트 수의 제곱근에 비례하고 최소·최대가 있다. maxNoteCount는 화면에 있는 노드 중 가장 큰 값 */
-export function nodeRadius(noteCount: number, maxNoteCount: number, compact: boolean): number {
+/** 노드 반지름 (px). 연결 수의 제곱근에 비례하고 최소·최대가 있다. maxLinkCount는 화면에 있는 연결된 주제 중 가장 큰 값 */
+export function nodeRadius(linkCount: number, maxLinkCount: number, compact: boolean): number {
   const { min, max } = compact ? NODE_RADIUS_COMPACT : NODE_RADIUS
-  if (!(maxNoteCount > 0) || !(noteCount > 0)) return min
-  const ratio = Math.min(1, Math.sqrt(noteCount / maxNoteCount))
+  if (!(maxLinkCount > 0) || !(linkCount > 0)) return min
+  const ratio = Math.min(1, Math.sqrt(linkCount / maxLinkCount))
   return min + (max - min) * ratio
+}
+
+/** 크기를 견줄 가장 큰 연결 수: 연결된 주제 가운데서만 센다 (연결 없는 주제는 작은 점이다) */
+export function mostLinks(topics: readonly { connected: boolean; linkCount?: number }[]): number {
+  return topics.reduce((m, n) => (n.connected ? Math.max(m, n.linkCount ?? 0) : m), 0)
+}
+
+/** 주제 노드의 반지름. 연결 없는 주제는 작은 점이다 (주제색·라벨 설계서 10장) */
+export function topicRadius(
+  node: { connected: boolean; linkCount?: number },
+  most: number,
+  compact: boolean,
+): number {
+  if (!node.connected) return compact ? ISOLATED_RADIUS_COMPACT : ISOLATED_RADIUS
+  return nodeRadius(node.linkCount ?? 0, most, compact)
 }
 
 /** 선 굵기 (px). 연결 수가 늘수록 굵어지되 상한이 있다. 좁은 화면 배치(compact)에서는 범위가 가늘다 */

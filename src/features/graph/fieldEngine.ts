@@ -27,6 +27,8 @@ export interface FieldSceneNode {
   emph: number
   /** 나타난 정도 0 … 1 */
   appear: number
+  /** 그래프가 그린 노드의 모양 (반지름, 몸통의 불투명도, 밝아진 정도). 라이트 모드 유리구슬이 같은 모양으로 그린다 */
+  look?: { r: number; alpha: number; lift: number }
 }
 
 /** 그래프 엔진의 선. points는 곡선을 고르게 나눈 점 (x, y)의 목록이다 */
@@ -46,6 +48,8 @@ export interface FieldLayerContext {
   topics: Float32Array
   /** 셰이더가 쓰는 선 자리 (조절점 x, y, 밝기, 그려진 정도와 나타난 정도를 담은 값 packLinkState) */
   links: Float32Array
+  /** 셰이더가 쓰는 주제 노드의 모양 (반지름, 몸통의 불투명도, 밝아진 정도, 0). 엔진이 프레임마다 채운다 */
+  looks: Float32Array
   /** 이 기기가 그릴 수 있는 가장 큰 점 (px) */
   maxPoint: number
 }
@@ -103,6 +107,8 @@ export interface FieldLayer {
   setFade(fade: number): void
   /** 층이 움직이는 중이라 초당 60프레임으로 그려야 하는지 */
   busy(frame: { entered: boolean; pointer: boolean }): boolean
+  /** 장면을 다 그린 뒤 부른다. 그린 화면을 읽어 그 위에 더 그릴 층(라이트 모드 유리구슬)이 쓴다 */
+  afterRender?(renderer: WebGLRenderer, camera: PerspectiveCamera): void
   dispose(): void
 }
 
@@ -180,6 +186,7 @@ export function fieldInput(model: BridgeModel): StarfieldInput {
       id: n.id,
       colorKey: n.colorKey,
       noteCount: n.noteCount,
+      linkCount: n.linkCount,
       connected: n.connected,
     })),
     // 배경의 흐름은 답한 연결만 만든다. 확인 전 연결만 있는 쌍은 흐르지 않는다
@@ -213,6 +220,7 @@ export class FieldEngine {
   private readonly cleanups: (() => void)[] = []
   private readonly topics: Float32Array
   private readonly links: Float32Array
+  private readonly looks: Float32Array
   private built = false
   private topicSlots: ReadonlyMap<string, number> = new Map()
   private linkSlots: ReadonlyMap<string, number> = new Map()
@@ -274,6 +282,7 @@ export class FieldEngine {
     this.pointerOn = pointerGravityAvailable()
     this.topics = new Float32Array(slots.topics * 4)
     this.links = new Float32Array(slots.links * 4)
+    this.looks = new Float32Array(slots.topics * 4)
 
     // WebGL2가 없으면 three.js가 여기서 던진다. 부른 쪽이 잡아 2D로 돌아간다
     if (fieldDebug.failWebgl) throw new Error('webgl (개발용 데모가 실패를 흉내 냄)')
@@ -293,6 +302,7 @@ export class FieldEngine {
       renderer: this.renderer,
       topics: this.topics,
       links: this.links,
+      looks: this.looks,
       maxPoint: range ? range[1] : 64,
     }
     this.scene.add(this.ensure(kind).object)
@@ -453,6 +463,7 @@ export class FieldEngine {
     const topics = this.topics
     // 장면에 없는 주제·선은 층에서 숨긴다 (presence 0)
     for (let i = 3; i < topics.length; i += 4) topics[i] = 0
+    this.looks.fill(0)
     for (const n of nodes) {
       const slot = this.topicSlots.get(n.node.id)
       if (slot === undefined) continue
@@ -460,6 +471,11 @@ export class FieldEngine {
       topics[slot * 4 + 1] = n.y
       topics[slot * 4 + 2] = n.emph
       topics[slot * 4 + 3] = n.appear
+      if (n.look && n.appear > 0) {
+        this.looks[slot * 4] = n.look.r
+        this.looks[slot * 4 + 1] = n.look.alpha
+        this.looks[slot * 4 + 2] = n.look.lift
+      }
     }
     const out = this.links
     for (let i = 3; i < out.length; i += 4) out[i] = 0
@@ -622,7 +638,7 @@ export class FieldEngine {
     }
     this.layer.frame(frame)
     if (fieldDebug.gpu) this.timeGpu()
-    else this.renderer.render(this.scene, this.camera)
+    else this.draw()
     this.lastRender = now
     // 개발용 확인 도구가 그린 프레임의 확대·이동을 읽는다
     if (fieldDebug.preserve)
@@ -632,6 +648,13 @@ export class FieldEngine {
       this.ready = true
       this.onReady()
     }
+  }
+
+  /** 장면을 그리고, 그린 화면 위에 더 그리는 층(유리구슬)을 그린다. 테마 전환 중이면 두 층 모두 */
+  private draw() {
+    this.renderer.render(this.scene, this.camera)
+    if (this.fading) this.ensure(this.fading.from).afterRender?.(this.renderer, this.camera)
+    this.layer.afterRender?.(this.renderer, this.camera)
   }
 
   private readonly queries: WebGLQuery[] = []
@@ -644,7 +667,7 @@ export class FieldEngine {
       GPU_DISJOINT_EXT: number
     } | null
     if (!ext) {
-      this.renderer.render(this.scene, this.camera)
+      this.draw()
       return
     }
     while (this.queries.length > 0) {
@@ -657,7 +680,7 @@ export class FieldEngine {
     }
     const query = gl.createQuery()!
     gl.beginQuery(ext.TIME_ELAPSED_EXT, query)
-    this.renderer.render(this.scene, this.camera)
+    this.draw()
     gl.endQuery(ext.TIME_ELAPSED_EXT)
     this.queries.push(query)
   }

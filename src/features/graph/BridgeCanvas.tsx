@@ -14,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -35,7 +36,9 @@ import {
   curvePoint,
   hitTest,
   linkCurve,
-  nodeRadius,
+  ISOLATED_HIT,
+  mostLinks,
+  topicRadius,
   strandPull,
   strandWidth,
   type BridgeHit,
@@ -68,6 +71,7 @@ import {
   type BridgePalette,
 } from './bridgeSprites'
 import { FrameLoop } from './frameLoop'
+import { MAX_TOPICS } from './starfieldModel'
 import { starfieldSupported } from './starfieldSupport'
 import { ZOOM_MAX, ZOOM_MIN } from './zoomScale'
 
@@ -294,6 +298,7 @@ class BridgeEngine {
   private viewTween: { from: View; to: View; at: number; ms: number } | null = null
 
   private nodes: EngineNode[] = []
+  private fieldGlass: ReadonlySet<string> | null = null
   private links: EngineLink[] = []
   private selection: BridgeSelection = null
   private hover: BridgeHit = null
@@ -685,6 +690,13 @@ class BridgeEngine {
   }
 
   /** 배경이 새로 붙었다. 지금 상태를 한 번 더 그려 넘긴다 */
+  /** WebGL 모래 배경이 유리구슬을 그려 주는 주제 id (라이트 테마). null이면 2D 대체 그림으로 모두 그린다 */
+  setFieldGlass(ids: ReadonlySet<string> | null) {
+    if (ids === this.fieldGlass) return
+    this.fieldGlass = ids
+    this.refresh()
+  }
+
   refresh() {
     this.wake()
   }
@@ -772,7 +784,7 @@ class BridgeEngine {
       x: 0,
       y: 0,
       r: 0,
-      sprite: nodeSprite(node.colorKey, this.theme, !node.connected),
+      sprite: nodeSprite(node.colorKey, this.theme),
       dot: dotSprite(node.colorKey, this.theme),
       spark: sparkSprite(node.colorKey, this.theme),
       stroke: strokeRgb(node.colorKey, this.theme),
@@ -798,7 +810,7 @@ class BridgeEngine {
   }
 
   private paintNode(n: EngineNode) {
-    n.sprite = nodeSprite(n.node.colorKey, this.theme, !n.node.connected)
+    n.sprite = nodeSprite(n.node.colorKey, this.theme)
     n.dot = dotSprite(n.node.colorKey, this.theme)
     n.spark = sparkSprite(n.node.colorKey, this.theme)
     n.stroke = strokeRgb(n.node.colorKey, this.theme)
@@ -935,17 +947,14 @@ class BridgeEngine {
       pin,
     )
     this.layout = layout
-    const most = live.reduce(
-      (max, n) => Math.max(max, n.node.kind === 'topic' ? n.node.noteCount : 0),
-      0,
-    )
+    const most = mostLinks(live.filter((n) => n.node.kind === 'topic').map((n) => n.node))
     let moved = false
     for (const n of live) {
       const anchor = layout.anchors.get(n.node.id) ?? layout.center
       n.baseR =
         n.node.kind === 'note'
           ? (layout.radii.get(n.node.id) ?? 6)
-          : nodeRadius(n.node.noteCount, most, layout.compact)
+          : topicRadius(n.node, most, layout.compact)
       if (n.node.kind === 'note' || n.r === 0)
         n.r = n.baseR * (1 + (EXPANDED_SCALE - 1) * easeInOutCubic(n.open))
       n.body.r = layout.radii.get(n.node.id) ?? n.baseR
@@ -1373,6 +1382,7 @@ class BridgeEngine {
       motion: this.motion,
       isolatedText: ISOLATED_TEXT,
       morph: this.morph ? Math.min(1, (this.clock - this.morph.at) / MORPH_MS) : 1,
+      fieldGlass: this.fieldGlass,
     })
     // 배경(별 무리·모래알)은 주제 쌍마다 한 흐름이다. 답한 연결의 첫 가닥만 넘긴다 (확인 전 연결은 배경에 흐르지 않는다).
     // 펼쳐서 노트 사이 선으로 갈라진 쌍은 가장 또렷한 가닥 하나를 주제 쌍의 이름으로 넘긴다
@@ -1412,7 +1422,9 @@ class BridgeEngine {
       nodes.push({
         id: n.node.id,
         center: { x: n.x, y: n.y },
-        radius: n.node.kind === 'note' ? n.r + 3 : n.r,
+        // 노트와 연결 없는 주제의 작은 점은 판정을 넓힌다
+        radius:
+          n.node.kind === 'note' ? n.r + 3 : n.node.connected ? n.r : Math.max(n.r, ISOLATED_HIT),
       })
     }
     const links: HitLink[] = []
@@ -1730,6 +1742,22 @@ export function BridgeCanvas({
     engineRef.current?.refresh()
   }, [])
   const onStarFail = useCallback(() => setStar('failed'), [])
+  // 라이트 테마에서 모래 배경이 자리를 잡으면 유리구슬은 모래 셰이더가 아래 모래를 굴절시켜 그린다.
+  // 배경이 셰이더 자리를 준 주제(앞에서부터 MAX_TOPICS개)만 넘긴다. 나머지와 노트는 2D 대체 그림으로 그린다
+  const glassModel = fieldModel ?? model
+  const fieldGlass = useMemo(
+    () =>
+      theme === 'light' && stars && star === 'settled'
+        ? new Set(
+            glassModel.nodes
+              .slice(0, MAX_TOPICS)
+              .filter((n) => n.kind === 'topic')
+              .map((n) => n.id),
+          )
+        : null,
+    [theme, stars, star, glassModel],
+  )
+  useEffect(() => engineRef.current?.setFieldGlass(fieldGlass), [fieldGlass])
 
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => engineRef.current?.zoomBy(factor),

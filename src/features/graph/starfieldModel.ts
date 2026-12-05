@@ -26,6 +26,8 @@ export interface StarTopic {
   id: string
   colorKey: TopicColorKey
   noteCount: number
+  /** 이 주제에 걸린 연결 수 (답한 연결과 확인할 연결). 성단의 크기를 정한다. 없으면 0으로 본다 */
+  linkCount?: number
   /** 주제를 넘는 선이 하나라도 있는지. 없으면 성단이 작고 흐리다 */
   connected: boolean
 }
@@ -130,10 +132,10 @@ function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
-/** 성단 하나의 바라는 별 수. 노트가 많을수록 짙다 */
+/** 성단 하나의 바라는 별 수. 연결이 많을수록 짙다. 연결 없는 주제는 작은 점에 맞춰 드문 별 몇 개다 */
 export function clusterWant(topic: StarTopic): number {
-  const base = 110 + 34 * Math.sqrt(Math.max(0, topic.noteCount)) * 4
-  return Math.round(Math.min(1500, topic.connected ? base : base * 0.4))
+  const base = 110 + 34 * Math.sqrt(Math.max(0, topic.linkCount ?? 0)) * 4
+  return Math.round(Math.min(1500, topic.connected ? base : base * 0.22))
 }
 
 /** 흐름 하나의 바라는 별 수. 연결이 많을수록 짙고, 이해 안 됨이 많을수록 드문드문하다 */
@@ -143,11 +145,17 @@ export function flowWant(link: StarLink): number {
   return Math.round(Math.min(1100, base * (1 - 0.5 * confused)))
 }
 
-/** 성단의 반지름 (px). 노트가 많을수록 크다 */
+/** 성단의 반지름 (px). 연결이 많을수록 크다 (노드 크기와 같은 기준). 연결 없는 주제는 작은 점 둘레만 덮는다 */
 export function clusterRadius(topic: StarTopic, most: number, compact: boolean): number {
-  const share = most > 0 ? Math.sqrt(Math.max(0, topic.noteCount) / most) : 0
+  if (!topic.connected) return 30 * (compact ? 0.72 : 1)
+  const share = most > 0 ? Math.sqrt(Math.max(0, topic.linkCount ?? 0) / most) : 0
   const r = 78 + 104 * share
-  return (topic.connected ? r : r * 0.7) * (compact ? 0.72 : 1)
+  return r * (compact ? 0.72 : 1)
+}
+
+/** 크기를 견줄 가장 큰 연결 수 (연결된 주제만) */
+export function fieldMostLinks(topics: readonly StarTopic[]): number {
+  return topics.reduce((m, t) => (t.connected ? Math.max(m, t.linkCount ?? 0) : m), 0)
 }
 
 /**
@@ -173,7 +181,7 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
 
   const { topics, links, topicSlots, linkSlots } = fieldSlots(input)
   const byId = new Map(topics.map((t) => [t.id, t]))
-  const most = topics.reduce((m, t) => Math.max(m, t.noteCount), 0)
+  const most = fieldMostLinks(topics)
 
   // 데이터 별(성단·흐름)이 쓸 몫을 먼저 정하고, 나머지를 먼 별로 채운다
   const clusterWants = topics.map(clusterWant)
@@ -258,7 +266,7 @@ export function buildStarfield(input: StarfieldInput, options: StarfieldOptions)
     const random = mulberry32(root ^ seedOf(topic.id))
     const tone = options.color(topic.colorKey)
     const radius = clusterRadius(topic, most, compact)
-    const dim = topic.connected ? 1 : 0.55
+    const dim = topic.connected ? 1 : 0.4
     for (let n = 0; n < clusterCounts[slot]; n++) {
       // 가운데가 짙은 공. 깊이 쪽으로 조금 더 길게 퍼진다
       const g = Math.abs(gauss(random)) * 0.55 + random() * 0.22

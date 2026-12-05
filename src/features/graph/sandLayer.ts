@@ -21,6 +21,7 @@ import {
   ShaderMaterial,
   Vector2,
   WebGLRenderTarget,
+  type Camera,
   type WebGLRenderer,
 } from 'three'
 import { bridgePalette, fromOklch, mix, toOklch, topicRgb, type Rgb } from './bridgeSprites'
@@ -44,6 +45,7 @@ import {
   sweepCover,
   sweepRadius,
 } from './sandSweep'
+import { SandGlass } from './sandGlass'
 import { DUNE_FRAGMENT, DUNE_VERTEX, SAND_FRAGMENT, SAND_VERTEX } from './sandShaders'
 import { MAX_TOPICS } from './starfieldModel'
 
@@ -205,6 +207,8 @@ export class SandLayer implements FieldLayer {
   private sweepScreen: { x: number; y: number } | null = null
   private lastStamp = -Infinity
   private clock = 0
+  /** 주제 노드의 짙은 색유리 구슬 (주제색·라벨 설계서 10장) */
+  private readonly glass: SandGlass
 
   constructor(context: FieldLayerContext) {
     const palette = bridgePalette('light')
@@ -290,7 +294,10 @@ export class SandLayer implements FieldLayer {
     this.grains = new Points(new BufferGeometry(), this.material)
     this.grains.frustumCulled = false
     this.grains.renderOrder = 3
-    this.object.add(this.floor.mesh, this.grounds, this.bodies, this.grains)
+    // 구슬의 바닥 그림자는 알갱이 위에 깔아 구슬 안에도 비치게 한다. 구슬은 장면을 다 그린 뒤 그린다 (afterRender)
+    this.glass = new SandGlass(context.topics, context.looks, palette.raised)
+    this.glass.shadow.renderOrder = 4
+    this.object.add(this.floor.mesh, this.grounds, this.bodies, this.grains, this.glass.shadow)
   }
 
   build({ input, seed, tier, viewport }: FieldBuild) {
@@ -333,7 +340,9 @@ export class SandLayer implements FieldLayer {
     field.dunes.forEach((dune, i) => {
       this.dunes.set([dune.radius, dune.height, dune.form, dune.phase], dune.slot * 4)
       const [L, C, h] = toOklch(dune.color)
-      const base = unit(fromOklch(L, C * 0.6, h))
+      // 연결 없는 주제의 무더기는 바닥 모래 쪽으로 옅다
+      const faint = input.topics[dune.slot]?.connected === false
+      const base = unit(fromOklch(faint ? L + (0.95 - L) * 0.45 : L, C * (faint ? 0.4 : 0.6), h))
       ;[
         [-1, -1],
         [1, -1],
@@ -355,11 +364,22 @@ export class SandLayer implements FieldLayer {
     this.bodyGeometry = body
     this.bodies.geometry = body
     this.grounds.geometry = body
+    // 셰이더 자리는 fieldSlots와 같이 앞에서부터 MAX_TOPICS개다
+    this.glass.build(
+      input.topics
+        .slice(0, MAX_TOPICS)
+        .map((t, slot) => ({ slot, color: topicRgb(t.colorKey, 'light') })),
+    )
   }
 
   setFade(fade: number) {
     for (const m of [this.material, this.bodyMaterial, this.groundMaterial, this.floor.material])
       m.uniforms.uFade.value = fade
+    this.glass.setFade(fade)
+  }
+
+  afterRender(renderer: WebGLRenderer, camera: Camera) {
+    this.glass.render(renderer, camera)
   }
 
   busy() {
@@ -437,6 +457,7 @@ export class SandLayer implements FieldLayer {
   }
 
   dispose() {
+    this.glass.dispose()
     this.sweep?.dispose()
     this.geometry?.dispose()
     this.bodyGeometry?.dispose()

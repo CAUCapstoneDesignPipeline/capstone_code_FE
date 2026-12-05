@@ -21,8 +21,8 @@ const options: StarfieldOptions = {
   ink: [247, 241, 232],
 }
 
-function topic(id: string, noteCount: number, connected = true): StarTopic {
-  return { id, colorKey: 'topic-1' as TopicColorKey, noteCount, connected }
+function topic(id: string, linkCount: number, connected = true): StarTopic {
+  return { id, colorKey: 'topic-1' as TopicColorKey, noteCount: 5, linkCount, connected }
 }
 
 const input: StarfieldInput = {
@@ -88,7 +88,7 @@ describe('별 무리 모델', () => {
     expect(buildStarfield(many, options).topicSlots.size).toBe(MAX_TOPICS)
   })
 
-  it('노트가 많은 주제의 성단이 짙고, 연결 없는 주제의 성단은 작다', () => {
+  it('연결이 많은 주제의 성단이 짙고, 연결 없는 주제의 성단은 작다', () => {
     const field = buildStarfield(input, options)
     const a = countBy(field, STAR_KIND.cluster, 0)
     const b = countBy(field, STAR_KIND.cluster, 1)

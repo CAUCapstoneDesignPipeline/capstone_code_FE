@@ -21,8 +21,12 @@ export interface BridgeNode {
   noteId: string | null
   name: string
   colorKey: TopicColorKey
-  /** 노드 크기 */
   noteCount: number
+  /**
+   * 노드 크기: 이 주제에 걸린 연결 수 (답한 연결과 확인할 연결, 주제 안 연결 포함). 노트면 0.
+   * 연결을 보는 화면이라 노트 수가 아니라 연결 수로 키운다 (주제색·라벨 설계서 10장)
+   */
+  linkCount: number
   crossCount: number
   /** 주제 안 연결 수 (노드 테두리의 숫자 배지). 0이면 배지를 그리지 않는다 */
   internalCount: number
@@ -326,6 +330,13 @@ export function buildBridgeModel(
   )
   // 펼칠 수 있는 것은 연결에 걸린 노트가 있는 주제뿐이다. 주제 안 연결만 있는 주제도 펼치면 원 위로 올라온다
   const expanded = new Set([...expandedTopics].filter((id) => (notesOf.get(id)?.size ?? 0) > 0))
+  // 주제마다 걸린 연결 수 (노드 크기). 주제 안 연결은 한 번만 센다
+  const linkCounts = new Map<string, number>()
+  for (const r of all) {
+    const weight = r.bridge ? 1 : r.pending
+    for (const id of r.a.topicId === r.b.topicId ? [r.a.topicId] : [r.a.topicId, r.b.topicId])
+      linkCounts.set(id, (linkCounts.get(id) ?? 0) + weight)
+  }
   const topic = (t: {
     id: string
     name: string
@@ -340,6 +351,7 @@ export function buildBridgeModel(
     topicId: t.id,
     noteId: null,
     pendingInternal: 0,
+    linkCount: linkCounts.get(t.id) ?? 0,
     connected: crossTopics.has(t.id) || expanded.has(t.id),
     expandable: (notesOf.get(t.id)?.size ?? 0) > 0,
     expanded: expanded.has(t.id),
@@ -409,6 +421,7 @@ export function buildBridgeModel(
         name: title,
         colorKey: t.colorKey,
         noteCount: 0,
+        linkCount: 0,
         crossCount: 0,
         internalCount: 0,
         confusedCount: 0,

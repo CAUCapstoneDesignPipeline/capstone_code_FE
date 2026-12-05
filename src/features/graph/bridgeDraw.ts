@@ -50,6 +50,8 @@ export interface SceneNode {
   leaving: boolean
   /** 펼친 주제의 이름 아래 줄 ("노트 n개가 이어짐"). 없으면 null */
   center: { sub: string } | null
+  /** 지난 프레임에 그린 모양 (drawScene이 채운다). WebGL 배경이 유리구슬을 같은 모양으로 그린다 */
+  look?: NodeLook
 }
 
 export interface SceneLink {
@@ -110,6 +112,8 @@ export interface Scene {
   isolatedText: string
   /** 펼침·접힘 전환의 진행 0 … 1 (전환 중이 아니면 1). 노트 제목은 노트가 자리를 잡은 뒤에 나타난다 */
   morph: number
+  /** WebGL 모래 배경이 유리구슬을 그려 주는 노드 id. 이 노드들은 몸통을 그리지 않는다 (없으면 모두 그린다) */
+  fieldGlass?: ReadonlySet<string> | null
 }
 
 const TAU = Math.PI * 2
@@ -397,21 +401,40 @@ function drawSparks(scene: Scene, passes: LinkPass[]) {
   ctx.globalCompositeOperation = 'source-over'
 }
 
+/** 노드가 지금 보이는 모양: 그릴 반지름, 몸통의 불투명도, 고르거나 올려 밝아진 정도 (WebGL 유리구슬도 이 값으로 그린다) */
+export interface NodeLook {
+  r: number
+  alpha: number
+  lift: number
+}
+
+export function nodeLook(n: SceneNode): NodeLook {
+  const muted = !n.node.connected
+  // 펼친 주제는 옅어져 노트와 선이 앞에 선다. 다른 주제가 펼쳐지면 접힌 주제는 흐려지되 사라지지 않는다
+  const open = easeInOutCubic(clamp01(n.open))
+  const alpha = easeOutCubic(clamp01(n.appear * 1.5)) * (1 - 0.45 * n.fade)
+  const dim = n.emph < 0 ? 1 + n.emph * 0.66 : 1
+  const lift = clamp01(Math.max(0, n.emph) * 0.35 + n.hover * 0.6 + n.selected * 0.9)
+  // 고른 노드는 조금 커진다 (테두리 선 대신 크기와 빛으로 보인다)
+  const r = n.r * appearScale(n.appear) * (1 + 0.06 * Math.max(n.selected, n.hover * 0.6))
+  return { r, alpha: alpha * dim * (muted ? 0.78 : 1) * (1 - 0.6 * open), lift }
+}
+
 function drawNodes(scene: Scene) {
   const { ctx, palette, layout } = scene
   const dark = palette.theme === 'dark'
   for (const n of scene.nodes) {
     if (n.appear <= 0) continue
-    const muted = !n.node.connected
-    const scale = appearScale(n.appear)
-    // 펼친 주제는 옅어져 노트와 선이 앞에 선다. 다른 주제가 펼쳐지면 접힌 주제는 흐려지되 사라지지 않는다
+    const look = nodeLook(n)
+    n.look = look
     const open = easeInOutCubic(clamp01(n.open))
     const alpha = easeOutCubic(clamp01(n.appear * 1.5)) * (1 - 0.45 * n.fade)
     const dim = n.emph < 0 ? 1 + n.emph * 0.66 : 1
-    const r = n.r * scale
+    const r = look.r
 
-    const lift = 0.82 + Math.max(0, n.emph) * 0.3 + n.hover * 0.45 + n.selected * 0.25
-    const haloAlpha = alpha * dim * (muted ? 0.3 : 1) * (lift + n.pulse * 0.9) * (1 - 0.65 * open)
+    // 고르거나 올렸을 때, 선이 닿았을 때의 빛 (테두리 선은 긋지 않는다)
+    const glow = look.lift + n.pulse * 0.9
+    const haloAlpha = alpha * dim * glow * (1 - 0.65 * open)
     if (haloAlpha > 0.01) {
       const size = r * 2 * HALO_SPREAD * (1 + n.pulse * 0.16 + n.hover * 0.05)
       ctx.globalCompositeOperation = palette.glow
@@ -420,26 +443,20 @@ function drawNodes(scene: Scene) {
       ctx.globalCompositeOperation = 'source-over'
     }
 
-    const body = r * 2 * n.sprite.bodyScale
-    ctx.globalAlpha = alpha * dim * (muted ? 0.88 : 1) * (1 - 0.6 * open)
-    ctx.drawImage(n.sprite.body, n.x - body / 2, n.y - body / 2, body, body)
-
-    // 스프라이트는 늘리면 가장자리가 무르므로 테두리는 매번 또렷하게 긋는다. 펼친 주제는 테두리가 남아 원의 자리를 보인다
-    ctx.globalAlpha = alpha * dim * (muted ? 0.88 : 1) * (1 - 0.25 * open)
-    ctx.strokeStyle = n.sprite.rim
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.arc(n.x, n.y, r - 0.5, 0, TAU)
-    ctx.stroke()
-
-    const ring = Math.max(n.selected, n.hover * 0.45)
-    if (ring > 0.01) {
-      ctx.globalAlpha = alpha * ring * (dark ? 0.9 : 0.82)
-      ctx.strokeStyle = rgba(palette.ink)
-      ctx.lineWidth = 1.5
-      ctx.beginPath()
-      ctx.arc(n.x, n.y, r + 4 + (1 - ring) * 2.5, 0, TAU)
-      ctx.stroke()
+    // 라이트 테마의 유리구슬은 모래 셰이더가 아래 모래를 굴절시켜 그린다. 그렇지 않을 때만 대체 그림을 찍는다
+    if (!scene.fieldGlass?.has(n.node.id) && look.alpha > 0.005) {
+      const body = r * 2 * n.sprite.bodyScale
+      ctx.globalCompositeOperation = n.sprite.blend
+      // 빛나는 핵은 고르거나 올리면 조금 더 밝다
+      ctx.globalAlpha = Math.min(1, look.alpha * (dark ? 1 + 0.15 * look.lift : 1))
+      ctx.drawImage(n.sprite.body, n.x - body / 2, n.y - body / 2, body, body)
+      if (dark && look.lift > 0.01) {
+        // 가운데 빛을 한 번 더 얹어 밝힌다
+        ctx.globalAlpha = Math.min(1, look.alpha * look.lift * 0.22)
+        const core = body * 0.45
+        ctx.drawImage(n.sprite.body, n.x - core / 2, n.y - core / 2, core, core)
+      }
+      ctx.globalCompositeOperation = 'source-over'
     }
 
     // 주제 안 연결 수 배지 (오른쪽 위 테두리)
