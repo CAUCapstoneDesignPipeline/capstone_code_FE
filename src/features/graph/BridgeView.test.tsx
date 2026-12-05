@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api'
-import type { BridgeGraph } from '../../api/bridges'
+import type { Bridge, BridgeGraph } from '../../api/bridges'
+import type { RecommendationAnalogy } from '../../api'
 import type { TopicColorKey } from '../../lib/topicColors'
 import type { BridgeCanvasProps } from './BridgeCanvas'
 import { BRIDGE_GRAPH_EXAMPLE as graph } from './bridgeFixture'
-import { bridgeLinkId } from './bridges'
+import { bridgeLinkId, conclusionOf } from './bridges'
 import {
   BRIDGE_EMPTY_TEXT,
   BRIDGE_OFF_TEXT,
@@ -375,5 +376,158 @@ describe('확인 전 연결과 그 자리에서 답하기 (#108)', () => {
     expect(html).toContain('알고 있던 내용')
     expect(html).toContain('근거 소실')
     expect(html).toContain('답함 · 알고 있던 내용')
+  })
+})
+
+describe('비슷한 개념 연결 (kind=analogy)', () => {
+  const base = graph.bridges[0]
+  const analogy: RecommendationAnalogy = {
+    idea: '자원을 한 번에 쓸 수 있는 양에 상한을 둔다.',
+    mappings: [
+      { itemA: '버스', itemB: 'CPU', evidenceA: base.a.evidence, evidenceB: base.b.evidence },
+      {
+        itemA: '프레임 길이 상한',
+        itemB: 'time quantum',
+        evidenceA: base.a.evidence,
+        evidenceB: base.b.evidence,
+      },
+    ],
+    difference: '이더넷은 프레임을 보낸 뒤 모든 노드가 다시 경쟁한다.',
+    headingPathA: [],
+    headingPathB: [],
+  }
+  const analogyBridge: Bridge = {
+    ...base,
+    kind: 'analogy',
+    conclusion: analogy.idea,
+    relatedKeywords: [],
+    externalKnowledge: null,
+    analogy,
+  }
+  const item = (bridge: Bridge, open = false) =>
+    renderToStaticMarkup(
+      <ul>
+        <BridgeItem
+          bridge={bridge}
+          names={new Map()}
+          showTopics={false}
+          open={open}
+          onToggle={() => {}}
+          onOpenEvidence={() => {}}
+        />
+      </ul>,
+    )
+
+  it('목록 항목에 종류를 글로 붙이고 공통 발상을 결론 자리에 보인다', () => {
+    const html = item(analogyBridge)
+    expect(html).toContain('<span class="_kindTag_')
+    expect(html).toContain('>비슷한 개념<')
+    expect(html).toContain(analogy.idea)
+  })
+
+  it('펼치면 결론 대신 공통 발상 제목을 쓰고 근거·답한 때는 그대로다', () => {
+    const html = item(analogyBridge, true)
+    expect(html).toContain('aria-label="공통 발상"')
+    expect(html).toContain('>공통 발상<')
+    expect(html).not.toContain('aria-label="결론"')
+    expect(html).toContain(base.a.evidence.quote)
+    expect(html).toContain(`${new Date(base.answeredAt).getFullYear()}년`)
+    expect(html).toContain('답함 · ')
+  })
+
+  it('이해 안 됨·근거 소실과 함께여도 종류가 먼저 온다', () => {
+    const html = item({ ...analogyBridge, status: 'confused', evidenceLost: true })
+    expect(html.indexOf('비슷한 개념')).toBeLessThan(html.indexOf('이해 안 됨'))
+    expect(html).toContain('근거 소실')
+  })
+
+  it('analogy 내용이 빠진 연결은 종류만 붙이고 결론을 그대로 보인다', () => {
+    const html = item({ ...analogyBridge, analogy: undefined })
+    expect(html).toContain('>비슷한 개념<')
+    expect(html).toContain(analogy.idea)
+  })
+
+  it('kind가 없거나 conclusion이면 마크업이 지금과 같고 종류 문구가 없다', () => {
+    for (const open of [false, true]) {
+      const plain = item(base, open)
+      expect(item({ ...base, kind: 'conclusion' }, open)).toBe(plain)
+      expect(plain).not.toContain('비슷한 개념')
+      expect(plain).not.toContain('공통 발상')
+      expect(plain).not.toContain('kindTag')
+    }
+    expect(item(base, true)).toContain('aria-label="결론"')
+    expect(conclusionOf(base)).toEqual({ analogy: false, conclusion: base.conclusion })
+  })
+
+  it('그래프 패널의 연결 목록에서도 비슷한 개념 연결만 종류가 붙는다', () => {
+    const g: BridgeGraph = { ...graph, bridges: [analogyBridge, ...graph.bridges.slice(1)] }
+    const panel = panelOf(render(ready(g)))
+    expect(panel.match(/>비슷한 개념</g)).toHaveLength(1)
+    // 모든 연결이 conclusion이면 패널이 지금과 같다
+    const same: BridgeGraph = {
+      ...graph,
+      bridges: graph.bridges.map((b) => ({ ...b, kind: 'conclusion' as const })),
+    }
+    expect(panelOf(render(ready(same)))).toBe(panelOf(render(ready())))
+  })
+
+  it('선과 캔버스 모델은 종류와 관계없이 같다', () => {
+    const g: BridgeGraph = {
+      ...graph,
+      bridges: graph.bridges.map((b, i) => (i === 0 ? analogyBridge : b)),
+    }
+    render(ready(g))
+    render(ready())
+    const [withAnalogy, without] = canvasProps.slice(-2)
+    expect(withAnalogy!.model.links).toEqual(without!.model.links)
+    expect(withAnalogy!.model.nodes).toEqual(without!.model.nodes)
+  })
+
+  it('확인할 연결 카드도 비슷한 개념이면 종류와 공통 발상을 글로 보인다', () => {
+    const AI = '05889df7-3cbf-5bd3-886c-4c7aa02b1ac5'
+    const DS = '3a75d86e-318f-5966-a352-753a1aac510a'
+    const evidence = (noteId: string, quote: string) => ({
+      noteId,
+      noteTitle: `${noteId} 노트`,
+      noteVersion: 1,
+      startOffset: 0,
+      endOffset: quote.length,
+      quote,
+    })
+    const open = (extra: object) => [
+      {
+        id: 'r1',
+        revision: 1,
+        freshness: 'current' as const,
+        evidenceA: evidence('n1', '데이터사이언스의 문장'),
+        evidenceB: evidence('n2', '인공지능의 문장'),
+        externalKnowledge: null,
+        conclusion: '확인 전 결론',
+        relatedKeywords: [],
+        status: 'pending' as const,
+        topicA: { id: DS, name: '데이터사이언스' },
+        topicB: { id: AI, name: '인공지능' },
+        createdAt: '2026-12-01T00:00:00Z',
+        answeredSameNotes: 0,
+        ...extra,
+      },
+    ]
+    const panel = (list: ReturnType<typeof open>) =>
+      panelOf(
+        render(ready(), {
+          initialSelection: { kind: 'link', id: bridgeLinkId(AI, DS) },
+          open: list,
+          answers: {},
+          onAnswer: () => {},
+        }),
+      )
+    const plain = panel(open({}))
+    expect(plain).not.toContain('비슷한 개념')
+    expect(panel(open({ kind: 'conclusion' }))).toBe(plain)
+    const card = panel(open({ kind: 'analogy', analogy, conclusion: analogy.idea }))
+    expect(card).toContain('>비슷한 개념<')
+    expect(card).toContain('>공통 발상<')
+    expect(card).toContain(analogy.idea)
+    for (const label of ['이해함', '알고 있던 내용', '이해가 안 됨']) expect(card).toContain(label)
   })
 })

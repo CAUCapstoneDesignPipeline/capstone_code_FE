@@ -22,6 +22,7 @@ import {
   getRecommendationJob,
   listRecommendations,
   getTopicGraph,
+  isAnalogyEnabled,
   isApiError,
   listDeveloperFeatures,
   searchGraph,
@@ -39,7 +40,8 @@ import {
   type AnalysisJob,
   type Capabilities,
   type DeveloperFeature,
-  type FeatureKey,
+  type DeveloperFeatureKey,
+  type FeatureAudience,
   type Note,
   type NoteCreate,
   type NoteSummary,
@@ -360,6 +362,14 @@ export function useFeatures() {
 }
 
 /**
+ * 비슷한 개념 추천이 이 계정에 켜져 있는가 (Features.analogyEnabled). 받는 중이거나 실패하거나 필드가 없으면 false다.
+ * 화면을 가리거나 요청을 더 보내는 데 쓰지 않는다: 꺼진 계정은 서버가 응답에서 kind·analogy를 빼서 준다.
+ */
+export function useAnalogyEnabled(): boolean {
+  return isAnalogyEnabled(useFeatures().data)
+}
+
+/**
  * 전체 그래프 v2의 연결 (GET /graph/bridges — src/api/bridges.ts). enabled는 graphEnabled(AI 기능)와 기능 플래그가 모두 켜진 때다.
  * 기능 플래그가 꺼져 있으면 404 NOT_FOUND다 (다시 시도하지 않는다).
  */
@@ -390,8 +400,16 @@ export function useDeveloperFeatures(userId: string) {
 export function useSetDeveloperFeature(userId: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ key, enabled }: { key: FeatureKey; enabled: boolean }) =>
-      setDeveloperFeature(key, enabled),
+    mutationFn: ({
+      key,
+      enabled,
+      audience,
+    }: {
+      key: DeveloperFeatureKey
+      enabled: boolean
+      /** analogy에만. 켤 때 보내지 않으면 서버가 저장된 값을 둔다 */
+      audience?: FeatureAudience
+    }) => setDeveloperFeature(key, enabled, audience),
     onSuccess: (feature: DeveloperFeature) => {
       qc.setQueryData<{ features: DeveloperFeature[] }>(keys.developerFeatures(userId), (prev) =>
         prev ? { features: prev.features.map((f) => (f.key === feature.key ? feature : f)) } : prev,

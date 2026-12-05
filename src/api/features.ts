@@ -22,7 +22,10 @@ export interface Features {
 /** 개발자 대시보드가 다루는 기능 플래그 이름 */
 export type FeatureKey = 'graph_v2' | 'graph_v2_sand' | 'graph_v2_starfield'
 
-/** 비슷한 개념 추천 플래그 (docs #55, 팀 확인 전 제안). 스위치 화면이 아직 다루지 않아 FeatureKey에는 넣지 않았다 */
+/**
+ * 비슷한 개념 추천 플래그 (docs #55, 팀 확인 전 제안). 꺼짐·개발자 계정만·전체의 세 단계라 켜고 끄는 스위치 하나인
+ * FeatureKey(화면 이름표와 스위치 흐름이 이 키마다 하나씩 있다)에는 넣지 않고, 개발자 화면이 따로 그린다
+ */
 export type AnalogyFeatureKey = 'analogy'
 
 /** PUT /developer/features/{key}에 보낼 수 있는 이름 */
@@ -42,6 +45,11 @@ export interface DeveloperFeature {
   /** 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
   updatedBy: { id: string; email: string | null } | null
   updatedAt: string
+}
+
+/** 비슷한 개념 추천이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
+export function isAnalogyEnabled(features: Features | undefined): boolean {
+  return features?.analogyEnabled === true
 }
 
 export function getFeatures(signal?: AbortSignal) {

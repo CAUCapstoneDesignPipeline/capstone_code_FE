@@ -1,9 +1,16 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { ApiError } from '../../api'
-import type { DeveloperFeature } from '../../api/features'
-import { DeveloperFeaturesView } from './DeveloperFeatureSettings'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, setSession } from '../../api'
+import { setDeveloperFeature, type DeveloperFeature } from '../../api/features'
+import { DeveloperFeaturesView, type AnalogyControls } from './DeveloperFeatureSettings'
 import {
+  ANALOGY_ALL_WARNING,
+  analogyConfirmText,
+  analogyLevelOf,
+  analogyLevelReducer,
+  analogyLevelRequest,
+  initialAnalogyLevelState,
+  type AnalogyLevelState,
   featureConfirmText,
   featureSwitchReducer,
   featureSwitchesReducer,
@@ -159,5 +166,215 @@ describe('기능 설정 카드', () => {
     )
     expect(forbidden).toContain('개발자 계정만')
     expect(forbidden).not.toContain('role="switch"')
+  })
+})
+
+const analogyOff: DeveloperFeature = {
+  key: 'analogy',
+  enabled: false,
+  audience: 'developers',
+  updatedBy: { id: 'dev-1', email: 'dev@example.test' },
+  updatedAt: '2026-12-01T05:12:00Z',
+}
+const analogyDevelopers: DeveloperFeature = { ...analogyOff, enabled: true }
+const analogyAll: DeveloperFeature = { ...analogyOff, enabled: true, audience: 'all' }
+
+const noop: AnalogyControls = {
+  state: initialAnalogyLevelState,
+  onRequest: () => {},
+  onConfirm: () => {},
+  onCancel: () => {},
+}
+
+function analogyView(
+  feature: DeveloperFeature | undefined,
+  state: AnalogyLevelState = initialAnalogyLevelState,
+) {
+  return renderToStaticMarkup(
+    <DeveloperFeaturesView
+      features={feature ? [off, starfieldOff, feature] : [off, starfieldOff]}
+      loading={false}
+      loadError={null}
+      states={initialFeatureSwitches}
+      onRequest={() => {}}
+      onConfirm={() => {}}
+      onCancel={() => {}}
+      analogy={{ ...noop, state }}
+    />,
+  )
+}
+
+describe('비슷한 개념 추천 세 단계', () => {
+  it('서버가 analogy 행을 주지 않으면 줄을 그리지 않고 기존 카드와 같다', () => {
+    const before = view(initialFeatureSwitch)
+    const withControls = analogyView(undefined)
+    // 기존 view()는 graph_v2·별 무리 두 줄이다. analogy 컨트롤을 넘겨도 마크업이 같다
+    expect(withControls).toBe(before)
+    expect(withControls).not.toContain('비슷한 개념')
+    expect(withControls).not.toContain('radiogroup')
+    // 행이 있어도 컨트롤을 넘기지 않은 호출(기존 호출)은 그리지 않는다
+    const rowOnly = renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff, analogyOff]}
+        loading={false}
+        loadError={null}
+        states={initialFeatureSwitches}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    expect(rowOnly).toBe(before)
+  })
+
+  it('기존 스위치 줄은 analogy 줄이 있어도 같은 마크업으로 남는다', () => {
+    const before = view(initialFeatureSwitch)
+    const html = analogyView(analogyOff)
+    // 기존 줄은 그대로 앞에 있고 analogy 줄은 그 뒤에 이어진다
+    expect(html.startsWith(before.replace('</section>', ''))).toBe(true)
+    expect(html.match(/role="switch"/g)).toHaveLength(2)
+  })
+
+  it('꺼짐·개발자 계정만·전체를 고르는 세 선택지를 보이고 지금 단계만 눌린다', () => {
+    for (const [feature, checked] of [
+      [analogyOff, '꺼짐'],
+      [analogyDevelopers, '개발자 계정만'],
+      [analogyAll, '전체'],
+    ] as const) {
+      const html = analogyView(feature)
+      expect(html).toContain('비슷한 개념 추천')
+      expect(html).toContain('role="radiogroup"')
+      expect(html.match(/role="radio"/g)).toHaveLength(3)
+      const radios = [
+        ...html.matchAll(/<button[^>]*role="radio"[^>]*aria-checked="(true|false)"[^>]*>([^<]*)</g),
+      ]
+      expect(radios.map((m) => m[2])).toEqual(['꺼짐', '개발자 계정만', '전체'])
+      expect(radios.filter((m) => m[1] === 'true').map((m) => m[2])).toEqual([checked])
+    }
+    expect(analogyView(analogyOff)).toContain('꺼짐 · 사용자에게 보이지 않습니다')
+    expect(analogyView(analogyDevelopers)).toContain('켜짐 · 개발자 계정에만 보입니다')
+    expect(analogyView(analogyAll)).toContain('켜짐 · 모든 사용자에게 보입니다')
+  })
+
+  it('바꾼 계정과 시각을 기존 줄과 같은 문구로 보인다', () => {
+    const html = analogyView(analogyOff)
+    expect(html.match(/마지막 변경 dev@example\.test/g)).toHaveLength(2)
+    expect(analogyView({ ...analogyOff, updatedBy: null })).toContain('마지막 변경 없음')
+  })
+
+  it('전체로 켜면 남을 수 있는 것을 선택지 곁에 늘 보인다', () => {
+    expect(analogyView(analogyOff)).toContain(ANALOGY_ALL_WARNING)
+    expect(ANALOGY_ALL_WARNING).toContain('되돌릴 수 없는 인용 블록')
+  })
+
+  it('저장 중에는 선택지를 막고 낙관적으로 바꾸지 않는다', () => {
+    const html = analogyView(analogyOff, { confirming: null, saving: 'all', error: null })
+    expect(html.match(/role="radio"[^>]*disabled/g)).toHaveLength(3)
+    expect(html).toContain('켜는 중…')
+    expect(html).toMatch(/aria-checked="true"[^>]*disabled[^>]*>꺼짐</)
+    expect(analogyView(analogyAll, { confirming: null, saving: 'off', error: null })).toContain(
+      '끄는 중…',
+    )
+  })
+
+  it('저장에 실패하면 오류를 남기고 서버 값 그대로 보인다', () => {
+    let s = analogyLevelReducer(initialAnalogyLevelState, { type: 'request', level: 'all' })
+    s = analogyLevelReducer(s, { type: 'confirm' })
+    s = analogyLevelReducer(s, { type: 'failed', message: '서버 오류' })
+    const html = analogyView(analogyDevelopers, s)
+    expect(html).toContain('비슷한 개념 추천을 바꾸지 못했습니다. 서버 오류')
+    expect(html).toMatch(/aria-checked="true"[^>]*>개발자 계정만</)
+  })
+
+  it('단계를 서버 값에서 읽는다: 꺼짐, 켜짐+developers, 켜짐+all, audience가 없으면 개발자 계정만', () => {
+    expect(analogyLevelOf(analogyOff)).toBe('off')
+    expect(analogyLevelOf(analogyDevelopers)).toBe('developers')
+    expect(analogyLevelOf(analogyAll)).toBe('all')
+    expect(analogyLevelOf({ enabled: true })).toBe('developers')
+    // 꺼져 있으면 audience가 all이어도 꺼짐이다
+    expect(analogyLevelOf({ enabled: false, audience: 'all' })).toBe('off')
+  })
+})
+
+describe('비슷한 개념 추천 단계를 바꾸는 흐름과 요청', () => {
+  it('단계를 고르면 확인 창만 띄우고, 확인해야 저장하며, 취소하면 아무것도 보내지 않는다', () => {
+    let s = analogyLevelReducer(initialAnalogyLevelState, { type: 'request', level: 'all' })
+    expect(s).toEqual({ confirming: 'all', saving: null, error: null })
+    expect(analogyLevelReducer(s, { type: 'cancel' })).toEqual(initialAnalogyLevelState)
+    // 확인 창 없이 확인이 와도 저장하지 않는다
+    expect(analogyLevelReducer(initialAnalogyLevelState, { type: 'confirm' }).saving).toBeNull()
+    s = analogyLevelReducer(s, { type: 'confirm' })
+    expect(s).toEqual({ confirming: null, saving: 'all', error: null })
+    // 저장 중에는 다시 묻지 않는다
+    expect(analogyLevelReducer(s, { type: 'request', level: 'off' })).toBe(s)
+    expect(analogyLevelReducer(s, { type: 'saved' })).toEqual(initialAnalogyLevelState)
+  })
+
+  it('전체를 고르면 되돌릴 수 없는 블록 설명이 든 확인 창이 뜬다', () => {
+    const html = analogyView(analogyDevelopers, { confirming: 'all', saving: null, error: null })
+    expect(html).toContain('<dialog')
+    expect(html).toContain('비슷한 개념 추천 전체로 켜기')
+    expect(html).toContain('다른 사용자의 노트에 되돌릴 수 없는 인용 블록이 남을 수 있습니다')
+    expect(html).toContain('>전체로 켜기<')
+    expect(analogyConfirmText('all')).toContain('전체로 켤까요?')
+    expect(analogyConfirmText('off')).toContain('인용 블록은 그대로 남습니다')
+    expect(analogyConfirmText('developers')).toContain('개발자 계정에만')
+    // 확인 창이 없으면 대화 상자도 없다
+    expect(analogyView(analogyDevelopers)).not.toContain('<dialog')
+  })
+
+  it('단계마다 보내는 본문: 끄면 enabled만, 켜면 audience를 늘 함께', () => {
+    expect(analogyLevelRequest('off')).toEqual({ enabled: false })
+    expect(analogyLevelRequest('developers')).toEqual({ enabled: true, audience: 'developers' })
+    expect(analogyLevelRequest('all')).toEqual({ enabled: true, audience: 'all' })
+  })
+})
+
+describe('PUT /developer/features/analogy 본문', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://api.test/api')
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify(analogyAll), { status: 200 }),
+    )
+    setSession({
+      accessToken: 'test-developer',
+      tokenType: 'Bearer',
+      expiresIn: 1800,
+      user: { id: 'dev', email: 'dev@example.test', displayName: 'dev', providers: ['google'] },
+    })
+  })
+  afterEach(() => {
+    setSession(null)
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    fetchMock.mockReset()
+  })
+
+  /** 화면이 하는 순서 그대로: 단계 고르기 → 확인 → 그 단계의 본문으로 저장 */
+  async function choose(level: 'off' | 'developers' | 'all') {
+    let s = analogyLevelReducer(initialAnalogyLevelState, { type: 'request', level })
+    const confirming = s.confirming!
+    s = analogyLevelReducer(s, { type: 'confirm' })
+    expect(s.saving).toBe(level)
+    const { enabled, audience } = analogyLevelRequest(confirming)
+    await setDeveloperFeature('analogy', enabled, audience)
+    const [url, options] = fetchMock.mock.calls.at(-1)!
+    expect(url).toBe('http://api.test/api/developer/features/analogy')
+    expect(options.method).toBe('PUT')
+    return JSON.parse(options.body as string) as unknown
+  }
+
+  it('꺼짐 · 개발자 계정만 · 전체가 각각 계약의 본문을 보낸다', async () => {
+    expect(await choose('off')).toEqual({ enabled: false })
+    expect(await choose('developers')).toEqual({ enabled: true, audience: 'developers' })
+    expect(await choose('all')).toEqual({ enabled: true, audience: 'all' })
+  })
+
+  it('기존 플래그는 audience 없이 enabled만 보낸다', async () => {
+    await setDeveloperFeature('graph_v2', true)
+    const [, options] = fetchMock.mock.calls[0]
+    expect(JSON.parse(options.body as string)).toEqual({ enabled: true })
   })
 })

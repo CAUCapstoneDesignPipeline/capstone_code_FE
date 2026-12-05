@@ -425,3 +425,36 @@
     transition: none;
   }
 }
+/* 세 단계 고르기 (비슷한 개념 추천). 고른 단계는 surface-selected + 잉크 테두리, 색으로 나누지 않는다 */
+.levels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+.level {
+  height: 28px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-label);
+  cursor: pointer;
+}
+.level:hover:not(:disabled):not([aria-checked='true']) {
+  background: var(--color-surface-emphasis);
+}
+.level[aria-checked='true'] {
+  border-color: var(--color-ink);
+  background: var(--color-surface-selected);
+  cursor: default;
+}
+.level:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+.level:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}

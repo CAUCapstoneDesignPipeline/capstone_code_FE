@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { isApiError } from '../../api'
 import type {
+  DeveloperAnalogyRun,
   DeveloperAnalysisJob,
   DeveloperAnalysisJobSummary,
   DeveloperJobStatus,
@@ -16,6 +17,14 @@ import {
   timeText,
 } from './developerLogs'
 import styles from './DeveloperDashboard.module.css'
+
+/** 비슷한 개념 추천 흐름이 끝난 모양. 작업의 상태와 따로다(이 흐름이 실패해도 작업은 성공일 수 있다) */
+const ANALOGY_STATUS_TEXT: Record<DeveloperAnalogyRun['status'], string> = {
+  completed: '완료',
+  partial: '도중에 멈춤',
+  skipped: '건너뜀',
+  failed: '실패',
+}
 
 const statusView: Record<DeveloperJobStatus, { label: string; icon: IconName }> = {
   pending: { label: '분석 대기', icon: 'clock' },
@@ -389,7 +398,49 @@ export function DeveloperJobView({
             피드백 기록 수입니다. 같은 카드에 여러 번 남긴 답도 각각 셉니다.
           </span>
         </div>
+        {job.analogy && <AnalogyRun run={job.analogy} />}
       </section>
     </div>
+  )
+}
+
+/** 비슷한 개념 추천 흐름의 실행 기록 (DeveloperAnalogyRun). 분석 작업에 analogy가 있을 때만 그린다 */
+function AnalogyRun({ run }: { run: DeveloperAnalogyRun }) {
+  const failed = run.status === 'failed'
+  return (
+    <>
+      <h2>비슷한 개념 추천</h2>
+      <div className={styles.card}>
+        <dl className={styles.keyValues} aria-label="비슷한 개념 추천 실행 기록">
+          <KeyValue label="끝난 모양" danger={failed}>
+            {ANALOGY_STATUS_TEXT[run.status]}
+          </KeyValue>
+          <KeyValue label="이유 코드" danger={failed}>
+            {run.reason ?? '—'}
+          </KeyValue>
+          <KeyValue label="질의 문단">{run.queries}개</KeyValue>
+          <KeyValue label="견준 후보">{run.candidates}개</KeyValue>
+          <KeyValue label="대응 작성">{run.attempts}번</KeyValue>
+          <KeyValue label="저장한 카드">{run.cards}장</KeyValue>
+          <KeyValue label="소요">
+            {run.status === 'skipped' ? '—' : durationText(run.durationMs)}
+          </KeyValue>
+          {(run.inputTokens !== undefined || run.outputTokens !== undefined) && (
+            <KeyValue label="토큰">
+              입력 {run.inputTokens ?? '—'} · 출력 {run.outputTokens ?? '—'}
+            </KeyValue>
+          )}
+          {run.feedback && (
+            <KeyValue label="피드백">
+              이해함 {run.feedback.understood} · 알고 있던 내용 {run.feedback.known} · 이해가 안 됨{' '}
+              {run.feedback.confused}
+            </KeyValue>
+          )}
+        </dl>
+        <span className={styles.caption}>
+          이 흐름의 결과는 작업의 상태와 실패 코드를 바꾸지 않습니다.
+        </span>
+      </div>
+    </>
   )
 }
