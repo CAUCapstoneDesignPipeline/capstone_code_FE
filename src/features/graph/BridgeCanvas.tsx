@@ -70,6 +70,7 @@ import {
   strokeRgb,
   type BridgePalette,
 } from './bridgeSprites'
+import { focusLevels } from './bridgeFocus'
 import { FrameLoop } from './frameLoop'
 import { MAX_TOPICS } from './starfieldModel'
 import { starfieldSupported } from './starfieldSupport'
@@ -1206,36 +1207,16 @@ class BridgeEngine {
 
     this.quiet = toward(this.quiet, this.selection ? 1 : 0, 420)
 
-    // 밝힐 것: 호버한 것과 고른 것, 그리고 거기에 닿은 선과 상대 주제
-    const litNodes = new Set<string>()
-    const litLinks = new Set<string>()
-    const focus = (target: BridgeHit | BridgeSelection) => {
-      if (!target) return
-      if (target.kind === 'link') {
-        // 주제 쌍을 고른 채로 펼치면 그 쌍이 갈라진 노트 사이 선이 모두 밝다
-        for (const l of this.links) {
-          if (l.leaving || (l.link.id !== target.id && l.link.topicPairId !== target.id)) continue
-          litLinks.add(l.link.id)
-          litNodes.add(l.a.node.id)
-          litNodes.add(l.b.node.id)
-        }
-        return
-      }
-      if (!this.nodes.some((n) => n.node.id === target.id)) return
-      litNodes.add(target.id)
-      // 펼친 주제는 그 노트에 닿은 선까지 밝힌다
-      const touches = (n: EngineNode) => n.node.id === target.id || n.parent?.node.id === target.id
-      for (const l of this.links) {
-        if (l.leaving) continue
-        if (!touches(l.a) && !touches(l.b)) continue
-        litLinks.add(l.link.id)
-        litNodes.add(l.a.node.id)
-        litNodes.add(l.b.node.id)
-      }
-    }
-    focus(this.hover)
-    focus(this.selection)
-    const focused = litNodes.size > 0
+    // 밝힐 것 (주제색·라벨 설계서 11장): 고른 것과 호버한 것, 거기에 닿은 선과 상대 주제.
+    // 선(주제 쌍·노트 쌍)이나 그 카드를 고르면 양 끝 두 주제를 원래 색으로 남긴다 (노트 단계면 노트가 속한 주제도).
+    // 주제를 고르면 그 주제가 가장 밝고 이어진 상대 주제는 중간이다. 호버는 같은 조명을 약하게 미리 보인다
+    const { nodeLevel, linkLevel, dimLevel } = focusLevels(
+      this.nodes,
+      this.links,
+      this.selection,
+      this.hover,
+    )
+    const focused = dimLevel < 0
     const hoverId = this.hover?.id ?? null
     const hoverKind = this.hover?.kind ?? null
     const selectedId = this.selection?.id ?? null
@@ -1258,7 +1239,7 @@ class BridgeEngine {
       n.fade = toward(n.fade, n.node.dimmed ? 1 : 0, OPEN_MS)
       if (n.node.kind === 'topic')
         n.r = n.baseR * (1 + (EXPANDED_SCALE - 1) * easeInOutCubic(n.open))
-      n.emph = toward(n.emph, focused ? (litNodes.has(id) ? 1 : -1) : 0, EMPH_MS)
+      n.emph = toward(n.emph, focused ? (nodeLevel.get(id) ?? dimLevel) : 0, EMPH_MS)
       n.hover = toward(n.hover, hoverKind === 'node' && hoverId === id ? 1 : 0, EMPH_MS)
       n.selected = toward(
         n.selected,
@@ -1315,10 +1296,10 @@ class BridgeEngine {
         }
         busy = true
       }
-      const lit = litLinks.has(id)
+      const lit = linkLevel.has(id)
       const hovered = hoverKind === 'link' && hoverId === id
       const picked = pickedLink(l)
-      l.emph = toward(l.emph, focused ? (lit ? 1 : -1) : 0, EMPH_MS)
+      l.emph = toward(l.emph, focused ? (linkLevel.get(id) ?? dimLevel) : 0, EMPH_MS)
       l.hover = toward(l.hover, hovered ? 1 : 0, EMPH_MS)
       l.selected = toward(l.selected, picked ? 1 : 0, EMPH_MS)
       // 선의 숫자는 호버하거나 고르거나 확대했을 때 보인다. 확인 전 가닥의 "확인할 연결 N"은 고른 주제(쌍)의 것만 보인다

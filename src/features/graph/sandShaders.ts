@@ -251,9 +251,10 @@ void main() {
   }
   // 밝힌 둔덕·띠는 모래 바탕에서 조금 더 멀어지고, 나머지는 모래 바탕 쪽으로 채도가 빠진다
   color = mix(uSand, color, 1.0 + 0.3 * lit);
-  color = mix(color, uSand, 0.55 * dim + 0.3 * uDim);
+  // 고른 것이 있을 때 전체를 낮추는 정도(uDim)는 밝힌 주제에는 걸지 않는다: 고른 연결의 두 주제는 원래 색으로 남는다
+  color = mix(color, uSand, 0.55 * dim + 0.3 * uDim * (1.0 - min(lit, 1.0)));
   alpha *= 1.0 - 0.25 * dim;
-  vSpark = aLook.w * uSpark * (1.0 + 1.2 * lit) * (1.0 - 0.6 * uDim);
+  vSpark = aLook.w * uSpark * (1.0 + 1.2 * lit) * (1.0 - 0.6 * uDim * (1.0 - min(lit, 1.0)));
 
   // 초점은 바닥(z = 0)에 맞춘다. 높이 있는 알갱이는 착란원만큼 커지고 옅어진다
   float coc = abs(p.z) * uBlur * scale;
@@ -438,7 +439,8 @@ void main() {
   // 모래 결: 알갱이 사이로 보이는 면도 매끈하지 않게
   color *= 1.0 + (grainNoise(vWorld) - 0.5) * 0.1 * vGrain;
   float dim = max(-vLight, 0.0);
-  color = mix(color, uSand, 0.55 * dim + 0.3 * uDim);
+  float lit = min(max(vLight, 0.0), 1.0);
+  color = mix(color, uSand, 0.55 * dim + 0.3 * uDim * (1.0 - lit));
   // 밑면 가장자리는 알갱이가 흩어지며 바닥으로 사라진다
   // 들어올 때 가운데부터 넓어진다
   float body = 1.0 - smoothstep(-0.14, 0.0, duneSdf(p, vDune) / R);
