@@ -10,7 +10,7 @@ import {
   safeUrl,
 } from './livePreview'
 import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
-import { analogyCard } from '../recommend/analogyFixture'
+import { analogyCard } from '../../test/analogyFixture'
 
 /** 문서와 커서 위치(줄 번호, 1부터)로 장식을 만들고 알아보기 쉬운 모양으로 돌려준다 */
 function decorate(doc: string, cursorLine: number, focused = true) {

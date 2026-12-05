@@ -21,7 +21,7 @@ import {
   conclusionsFirst,
   recommendationKind,
 } from './recommendations'
-import { ANALOGY } from '../features/recommend/analogyFixture'
+import { ANALOGY } from '../test/analogyFixture'
 
 const rec = (id: string, conclusion = `${id} 결론`) =>
   ({ id, conclusion, freshness: 'current', revision: 1 }) as Recommendation

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Recommendation } from '../api'
-import { analogyCard, ANALOGY } from '../features/recommend/analogyFixture'
+import { analogyCard, ANALOGY } from '../test/analogyFixture'
 import {
   headingTrail,
   INSERTED_KNOWLEDGE_FIRST_LINE,

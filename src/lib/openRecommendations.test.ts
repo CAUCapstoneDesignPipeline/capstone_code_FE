@@ -10,12 +10,7 @@ import {
   waitingCountsByTopic,
   waitingForSelection,
 } from './openRecommendations'
-import {
-  ANALOGY,
-  ETHERNET_ID,
-  openAnalogy,
-  SCHEDULING_ID,
-} from '../features/recommend/analogyFixture'
+import { ANALOGY, ETHERNET_ID, openAnalogy, SCHEDULING_ID } from '../test/analogyFixture'
 
 const OS = { id: 'os', name: '운영체제' }
 const DB = { id: 'db', name: '데이터베이스' }
@@ -221,9 +216,7 @@ describe('그래프 v2 패널의 카드 (waitingForSelection)', () => {
       ['CPU', '버스'],
       ['time quantum', '프레임 길이 상한 1500바이트'],
     ])
-    expect(flipped.analogy?.mappings.every((m) => m.evidenceA.noteId === SCHEDULING_ID)).toBe(
-      true,
-    )
+    expect(flipped.analogy?.mappings.every((m) => m.evidenceA.noteId === SCHEDULING_ID)).toBe(true)
     expect(flipped.analogy?.idea).toBe(ANALOGY.idea)
     // 돌리지 않는 쪽(A 주제를 고름, 선을 고름)은 그대로
     const [kept] = waitingForSelection([openAnalogy()], {}, { kind: 'topic', id: 'net' })

@@ -9,7 +9,7 @@ import {
   ANALOGY_TABLE_LABEL,
   AnalogyCardView,
 } from './AnalogyCard'
-import { ANALOGY, analogyCard } from './analogyFixture'
+import { ANALOGY, analogyCard } from '../../test/analogyFixture'
 
 type ViewProps = Parameters<typeof AnalogyCardView>[0]
 

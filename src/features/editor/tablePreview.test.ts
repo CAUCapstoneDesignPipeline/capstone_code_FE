@@ -11,7 +11,7 @@ import {
   type TableModel,
 } from './tablePreview'
 import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
-import { analogyCard } from '../recommend/analogyFixture'
+import { analogyCard } from '../../test/analogyFixture'
 
 function stateOf(doc: string, cursor: number) {
   const base = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })

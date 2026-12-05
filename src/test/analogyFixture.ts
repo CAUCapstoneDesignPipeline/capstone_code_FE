@@ -1,10 +1,11 @@
-// 비슷한 개념 카드의 테스트용 예시 (docs api/openapi.yaml RecommendationAnalogy의 example, 제안서 2장의 이더넷 ↔ Round Robin).
+// 테스트 전용 자료. 앱 코드에서 불러오지 않는다.
+// 비슷한 개념 카드의 예시 (docs api/openapi.yaml RecommendationAnalogy의 example, 제안서 2장의 이더넷 ↔ Round Robin).
 import type {
   OpenRecommendation,
   Recommendation,
   RecommendationAnalogy,
   RecommendationEvidence,
-} from '../../api'
+} from '../api'
 
 export const ETHERNET_ID = '543e9018-3291-5bf1-bf67-b0e8757f8b4f'
 export const SCHEDULING_ID = '4f73a57d-08ef-57d4-bcea-0c490c096add'

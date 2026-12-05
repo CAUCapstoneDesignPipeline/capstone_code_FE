@@ -6,7 +6,7 @@ import { keys, type RecommendationDeck } from '../../data/queries'
 import { cardsForNote } from '../../lib/openRecommendations'
 import { conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
 import { ANALOGY_KIND_LABEL } from './AnalogyCard'
-import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from './analogyFixture'
+import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from '../../test/analogyFixture'
 import { RecommendPanel } from './RecommendPanel'
 
 // 서버 그리기(renderToStaticMarkup)에는 useSyncExternalStore의 서버 값이 필요하다. 테스트에서만 지금 값을 쓴다
