@@ -528,6 +528,41 @@ function roundRect(
   else ctx.rect(x, y, w, h)
 }
 
+/**
+ * 노드와 그 이름이 화면에서 차지하는 상자 (캔버스 CSS px). drawLabels와 같은 자리 계산이다.
+ * 선 말풍선이 이 상자를 피해 놓인다
+ */
+export function nodeScreenRects(
+  ctx: CanvasRenderingContext2D,
+  n: SceneNode,
+  view: { x: number; y: number; k: number },
+  layout: BridgeLayout,
+  palette: BridgePalette,
+): { left: number; top: number; right: number; bottom: number }[] {
+  const grow = Math.max(0.92, Math.min(1.3, view.k ** 0.3))
+  const note = n.node.kind === 'note'
+  const size = note
+    ? (layout.compact ? 11 : 12) * Math.min(grow, Math.max(0.62, view.k))
+    : (layout.compact ? 12 : 13) * grow
+  const r = n.r * appearScale(n.appear) * view.k
+  const cx = n.x * view.k + view.x
+  const cy = n.y * view.k + view.y
+  const body = { left: cx - r - 4, top: cy - r - 4, right: cx + r + 4, bottom: cy + r + 4 }
+  const reach = r + LABEL_GAP + n.selected * 3
+  const x = cx + n.label.dx * reach
+  const y = cy + n.label.dy * reach + n.label.oy * view.k
+  ctx.save()
+  ctx.font = note ? `400 ${size}px ${palette.font}` : `500 ${size}px ${palette.font}`
+  const width = ctx.measureText(n.label.text).width
+  ctx.restore()
+  // 펼친 주제는 이름 아래 "노트 n개가 이어짐" 줄까지 본다
+  const height = size * 1.3 * (n.center ? 2 : 1)
+  const left = n.label.align === 'left' ? x : n.label.align === 'right' ? x - width : x - width / 2
+  const top =
+    n.label.baseline === 'top' ? y : n.label.baseline === 'bottom' ? y - height : y - height / 2
+  return [body, { left: left - 3, top: top - 3, right: left + width + 3, bottom: top + height + 3 }]
+}
+
 /** 화면 좌표로 그리는 글자. 확대해도 글자 크기는 거의 그대로라 또렷하다 */
 function drawLabels(scene: Scene) {
   const { ctx, palette, view, layout } = scene

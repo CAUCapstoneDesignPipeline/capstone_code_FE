@@ -49,7 +49,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  max-width: min(280px, calc(100% - var(--space-16)));
+  max-width: min(360px, calc(100% - var(--space-16)));
   padding: var(--space-8) var(--space-12);
   border: 1px solid var(--color-border-ghost);
   border-radius: var(--radius-card);
@@ -67,15 +67,65 @@
   opacity: 1;
 }
 
-.tooltipTitle {
+/* 말풍선의 한 줄: 주제 라벨·노트·수 배지 (주제색·라벨 설계서 4장·7장) */
+.tipRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.tipLabel {
+  min-width: 0;
+  max-width: 140px;
+}
+
+.tipArrow {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--color-ink-muted);
+  mask-size: 12px 12px;
+}
+
+.tipNotePart {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.tipNote {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+}
+
+.tipNoteIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--color-ink-muted);
+  mask-size: 14px 14px;
+}
+
+.tipNoteTitle {
+  max-width: 120px;
   overflow: hidden;
-  font: var(--text-ui-label-strong);
   text-overflow: ellipsis;
 }
 
-.tooltipMeta {
+.tipConfused {
+  color: var(--color-status-danger);
   font: var(--text-ui-caption);
+}
+
+.tipMuted {
   color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
 }
 
 @media (prefers-reduced-motion: reduce) {
