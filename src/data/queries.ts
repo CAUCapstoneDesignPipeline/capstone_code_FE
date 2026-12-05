@@ -401,13 +401,26 @@ export function useSetDeveloperFeature(userId: string) {
       /** analogy에만. 켤 때 보내지 않으면 서버가 저장된 값을 둔다 */
       audience?: FeatureAudience
     }) => setDeveloperFeature(key, enabled, audience),
-    onSuccess: (feature: DeveloperFeature) => {
-      qc.setQueryData<{ features: DeveloperFeature[] }>(keys.developerFeatures(userId), (prev) =>
-        prev ? { features: prev.features.map((f) => (f.key === feature.key ? feature : f)) } : prev,
-      )
-      void qc.invalidateQueries({ queryKey: keys.features })
-    },
+    onSuccess: (feature: DeveloperFeature) => afterDeveloperFeatureSet(qc, userId, feature),
   })
+}
+
+/** 기능 플래그를 바꾼 뒤: 목록의 그 줄을 서버 값으로 바꾸고 이 화면의 기능 플래그를 다시 받는다 */
+export function afterDeveloperFeatureSet(
+  qc: QueryClient,
+  userId: string,
+  feature: DeveloperFeature,
+) {
+  qc.setQueryData<{ features: DeveloperFeature[] }>(keys.developerFeatures(userId), (prev) =>
+    prev ? { features: prev.features.map((f) => (f.key === feature.key ? feature : f)) } : prev,
+  )
+  void qc.invalidateQueries({ queryKey: keys.features })
+  // 비슷한 개념 추천을 켜고 끄거나 범위를 바꾸면 추천 목록과 그래프 v2 연결에 그 카드가 들고 난다.
+  // 다시 받아 끈 뒤에 비슷한 개념 카드가 남지 않게 한다 (패널은 새 목록에 없는 카드를 뺀다)
+  if (feature.key === 'analogy') {
+    void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+    void qc.invalidateQueries({ queryKey: keys.bridges })
+  }
 }
 
 /** 추천 작업 polling 간격 (FE 선호안: 작업 ID + polling) */
