@@ -44,16 +44,17 @@ export function LinkTipBody({ info }: { info: LinkTipInfo }) {
           ))}
         </span>
       )}
+      {/* 순서: 전체 수 → 확인할 연결 → 이해 안 됨 → 그 밖의 회색 글자. 회색 배지는 커서를 올릴 수 없으니 "연결"을 글자로 붙인다 */}
       <span className={styles.tipRow}>
-        {info.confused > 0 && (
-          <span className={styles.tipConfused}>이해 안 됨 {info.confused}</span>
-        )}
-        {info.known > 0 && <span className={styles.tipMuted}>알고 있던 내용 {info.known}</span>}
-        {info.lost > 0 && <span className={styles.tipMuted}>근거 소실 {info.lost}</span>}
         {info.count > 0 && (
-          <span className={badgeStyles.badge}>
-            <span aria-hidden>{info.count}</span>
-            <span className="sr-only">{linkCountText(info.count)}</span>
+          <span className={styles.tipCount}>
+            <span aria-hidden className={styles.tipMuted}>
+              연결
+            </span>
+            <span className={badgeStyles.badge}>
+              <span aria-hidden>{info.count}</span>
+              <span className="sr-only">{linkCountText(info.count)}</span>
+            </span>
           </span>
         )}
         {info.pending > 0 && (
@@ -62,6 +63,11 @@ export function LinkTipBody({ info }: { info: LinkTipInfo }) {
             <span className="sr-only">{pendingCountText(info.pending)}</span>
           </span>
         )}
+        {info.confused > 0 && (
+          <span className={styles.tipConfused}>이해 안 됨 {info.confused}</span>
+        )}
+        {info.known > 0 && <span className={styles.tipMuted}>알고 있던 내용 {info.known}</span>}
+        {info.lost > 0 && <span className={styles.tipMuted}>근거 소실 {info.lost}</span>}
       </span>
     </>
   )

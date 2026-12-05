@@ -118,6 +118,12 @@
   text-overflow: ellipsis;
 }
 
+.tipCount {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 .tipConfused {
   color: var(--color-status-danger);
   font: var(--text-ui-caption);

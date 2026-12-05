@@ -87,6 +87,16 @@ describe('LinkTipBody', () => {
     expect(html).toContain('확인할 연결 1개')
   })
 
+  it('수는 전체 → 확인할 연결 → 이해 안 됨 순이고, 회색 배지에는 "연결" 글자를 붙인다', () => {
+    const html = renderToStaticMarkup(
+      <LinkTipBody info={{ ...base, count: 7, confused: 1, pending: 1 }} />,
+    )
+    const at = (text: string) => html.indexOf(text)
+    expect(at('>연결<')).toBeGreaterThan(0)
+    expect(at('연결 7개')).toBeLessThan(at('확인할 연결 1개'))
+    expect(at('확인할 연결 1개')).toBeLessThan(at('이해 안 됨 1'))
+  })
+
   it('0인 수는 적지 않고, 이해 안 됨은 빨간 글자로 덧붙인다', () => {
     const html = renderToStaticMarkup(
       <LinkTipBody info={{ ...base, count: 3, confused: 2, pending: 0 }} />,
