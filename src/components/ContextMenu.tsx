@@ -1,10 +1,12 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import styles from './ContextMenu.module.css'
 import { Icon, type IconName } from './Icon'
 
 export interface MenuItem {
   label: string
   icon: IconName
+  /** icon 대신 그릴 표식 (주제 색 바꾸기의 주제 표식 등) */
+  iconNode?: ReactNode
   onSelect: () => void
   disabled?: boolean
   /** 이 항목 위에 구분선 (Figma MenuDivider) */
@@ -84,7 +86,7 @@ export function ContextMenu({ x, y, align = 'left', items, label, onClose }: Pro
               item.onSelect()
             }}
           >
-            <Icon name={item.icon} />
+            {item.iconNode ?? <Icon name={item.icon} />}
             {item.label}
           </button>
         </li>,

@@ -784,6 +784,73 @@ export function useRenameTopic() {
   })
 }
 
+/** 목록 캐시의 주제 하나를 서버 응답으로 바꾼다 (noteCount는 목록 값을 그대로 둔다) */
+function replaceTopic(qc: QueryClient, topic: Topic) {
+  qc.setQueryData<TopicList>(keys.topics, (data) =>
+    data
+      ? {
+          ...data,
+          topics: data.topics.map((t) =>
+            t.id === topic.id ? { ...topic, noteCount: t.noteCount } : t,
+          ),
+        }
+      : data,
+  )
+}
+
+/**
+ * 최상위 주제의 색 칸을 바꾼다 (PATCH colorSlot, BE #204). 사이드바·그래프·전체 요약이 같은 캐시를 보므로
+ * 먼저 캐시를 바꿔 새로 고치지 않아도 함께 바뀌게 하고, 실패하면 되돌린다.
+ */
+export function useSetTopicColor() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ topicId, colorSlot }: { topicId: string; colorSlot: number }) =>
+      updateTopic(topicId, { colorSlot }),
+    onMutate: async ({ topicId, colorSlot }) => {
+      await qc.cancelQueries({ queryKey: keys.topics })
+      const previous = qc.getQueryData<TopicList>(keys.topics)
+      qc.setQueryData<TopicList>(keys.topics, (data) =>
+        data
+          ? {
+              ...data,
+              topics: data.topics.map((t) => (t.id === topicId ? { ...t, colorSlot } : t)),
+            }
+          : data,
+      )
+      return { previous }
+    },
+    onError: (_e, _input, context) => {
+      if (context?.previous) qc.setQueryData(keys.topics, context.previous)
+    },
+    onSuccess: (topic) => replaceTopic(qc, topic),
+  })
+}
+
+/** 이번 탭에서 이미 올려 보낸 주제. 사이드바·그래프가 같은 훅을 함께 써도 한 번만 보낸다 */
+const uploadedSlots = new Set<string>()
+
+/**
+ * 서버 칸이 비어 있는 이전 주제에 이 브라우저가 쓰던 칸을 한 번 올려 보낸다 (BE #204).
+ * 실패해도 이번 화면은 브라우저의 칸으로 그리고, 다시 보내지 않는다 (다음에 열 때 다시 시도한다).
+ */
+export function useUploadTopicSlots() {
+  const qc = useQueryClient()
+  return useCallback(
+    (pending: readonly (readonly [string, number])[]) => {
+      for (const [topicId, colorSlot] of pending) {
+        if (uploadedSlots.has(topicId)) continue
+        uploadedSlots.add(topicId)
+        updateTopic(topicId, { colorSlot }).then(
+          (topic) => replaceTopic(qc, topic),
+          () => {},
+        )
+      }
+    },
+    [qc],
+  )
+}
+
 /** 주제 이름을 바꾼 뒤 (Galaxy의 노드 이름·경로) */
 export function afterTopicRenamed(qc: QueryClient) {
   void refreshGalaxy(qc, 'topicRenamed')

@@ -9,6 +9,7 @@ import type { TopicColorKey } from '../../lib/topicColors'
 import { indentDepth } from '../../lib/topicTree'
 import { hasNoteDrag, readNoteDrag, setNoteDrag, type NoteDrag } from './noteDrag'
 import styles from './Sidebar.module.css'
+import { TopicColorPicker } from './TopicColorPicker'
 import { TopicNameForm } from './TopicNameForm'
 
 interface Props {
@@ -38,6 +39,12 @@ interface Props {
   onDropNote: (drag: NoteDrag) => void
   selectedNoteId: string | null
   onSelectNote: (noteId: string) => void
+  /** 색 바꾸기 (최상위 주제만). 지금 칸, 칸마다 쓰는 다른 주제 이름, 고른 칸을 받는다 */
+  colorChoice?: {
+    current: number | null
+    usedBy: ReadonlyMap<number, readonly string[]>
+    onPick: (slot: number) => void
+  }
   /** 이 주제와 하위 주제의 노트가 근거인 답 대기 추천 수. 접혀 있을 때만 줄에 보인다 (design.md 발견) */
   waiting?: number
   /** 노트 id → 그 노트가 근거인 답 대기 추천 수 (노트 줄의 candidate-count 배지) */
@@ -56,6 +63,9 @@ export function TopicNode(props: Props) {
   const [dropActive, setDropActive] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
+  // 색 고르기는 메뉴의 "색 바꾸기" 줄 오른쪽에 띄운다 (Figma TC-03)
+  const [picker, setPicker] = useState<{ x: number; y: number } | null>(null)
+  const closePicker = useCallback(() => setPicker(null), [])
   const rename = useRenameTopic()
 
   return (
@@ -140,6 +150,17 @@ export function TopicNode(props: Props) {
           onClose={closeMenu}
           items={[
             { label: '이름 변경', icon: 'pencil', onSelect: () => setRenaming(true) },
+            ...(props.colorChoice
+              ? [
+                  {
+                    label: '색 바꾸기',
+                    icon: 'topic' as const,
+                    iconNode: <TopicMark colorKey={props.colorKey ?? 'topic-other'} size="sm" />,
+                    // 메뉴 폭 200 + 4, 두 번째 줄 높이에 맞춘다
+                    onSelect: () => setPicker({ x: menu.x + 204, y: menu.y + 4 + 28 - 8 }),
+                  },
+                ]
+              : []),
             {
               label: '하위 주제 만들기',
               icon: 'plus',
@@ -171,6 +192,17 @@ export function TopicNode(props: Props) {
               dividerBefore: true,
             },
           ]}
+        />
+      )}
+      {picker && topic && props.colorChoice && (
+        <TopicColorPicker
+          x={picker.x}
+          y={picker.y}
+          topicName={label}
+          current={props.colorChoice.current}
+          usedBy={props.colorChoice.usedBy}
+          onPick={props.colorChoice.onPick}
+          onClose={closePicker}
         />
       )}
       {expanded && props.childTopics}

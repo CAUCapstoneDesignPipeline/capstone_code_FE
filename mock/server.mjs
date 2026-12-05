@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -24,6 +24,8 @@
 //   플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있어 /graph/bridges가 404 NOT_FOUND다. PUT으로 켜면 200이다.
 //   플래그 graph_v2_starfield(다크 모드 3D 별 무리 배경)와 graph_v2_sand(라이트 모드 모래알 배경)도 같은 방법으로 켜고 끈다.
 //   변형은 fakeBridges.mjs 맨 위 주석에 있다 (연결 0개·1개, 주제 1개, 주제 12개). 이 옵션이 없으면 /features는 graphV2Enabled: false다.
+//   --legacy-topic-colors: 시작할 때 만든 데모 주제의 색 칸(colorSlot)을 비운다. 색 칸이 생기기 전(BE #204 이전) 주제처럼 두고
+//   앱이 브라우저에 기억한 칸을 한 번 PATCH로 올려 보내는지 볼 때 쓴다.
 //   --ai-off: 지금 BE(AI-off)처럼 GET /capabilities가 모두 false, 분석 요청은 503 AI_UNAVAILABLE, 그래프·추천 경로는 404.
 
 import { randomUUID } from 'node:crypto'
@@ -37,13 +39,16 @@ import { seedGalaxyDemo } from './fakeGalaxy.mjs'
 import { createRecommendationQueue } from './fakeRecommend.mjs'
 
 /**
- * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, createdAt: string }} Topic
+ * colorSlot: 주제 색 칸 1~24 (docs api/rules.md "주제 색", BE #204). 최상위 주제만 값을 가진다.
+ * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, createdAt: string }} Topic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number, createdAt: string, updatedAt: string }} Note
  * stream이 있으면 본문 대신 SSE 이벤트를 차례로 보낸다 (추천 챗봇).
  * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[] }} Reply
  */
 
 const NAME_MAX = 50
+/** 주제 색 칸 수 (앱 팔레트 --color-topic-1 ~ 24) */
+const COLOR_SLOTS = 24
 const TITLE_MAX = 200
 const BODY_MAX = 1_000_000
 const Q_MAX = 100
@@ -231,6 +236,19 @@ export function createStore(analysisOptions) {
   /** @param {Topic} t */
   const topicView = (t) => ({ ...t, noteCount: notesIn(t.id).length })
 
+  /**
+   * 최상위 주제가 쓰지 않는 가장 작은 색 칸. 없으면 null (docs api/rules.md "주제 색").
+   * except는 지우거나 옮기는 주제라 그 주제의 칸은 빈 칸으로 센다 (다른 최상위 주제도 같은 칸이면 쓰는 중)
+   * @param {string} [except]
+   */
+  function freeColorSlot(except) {
+    const used = childrenOf(null)
+      .filter((t) => t.id !== except)
+      .map((t) => t.colorSlot)
+    for (let slot = 1; slot <= COLOR_SLOTS; slot++) if (!used.includes(slot)) return slot
+    return null
+  }
+
   return {
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
@@ -269,19 +287,41 @@ export function createStore(analysisOptions) {
         parentId,
         name,
         sortOrder: nextOrder(parentId),
+        colorSlot: parentId === null ? freeColorSlot() : null,
         createdAt: now(),
       }
       topics.set(topic.id, topic)
       return topicView(topic)
     },
 
-    /** 이름만 바꾼다. 순서는 reorderTopics @param {string} id @param {unknown} input */
+    /**
+     * 이름이나 색 칸을 바꾼다. 보낸 값만 바꾸고 둘 다 없으면 400 (body empty).
+     * 색은 1~24(out_of_range), 최상위 주제만(not_root). 다른 주제가 쓰는 칸도 고를 수 있다. 순서는 reorderTopics
+     * @param {string} id @param {unknown} input
+     */
     updateTopic(id, input) {
-      const name = checkName(asObject(input).name, 'name', '주제 이름', NAME_MAX)
+      const body = asObject(input)
+      const hasName = body.name !== undefined && body.name !== null
+      const hasColor = body.colorSlot !== undefined && body.colorSlot !== null
+      if (!hasName && !hasColor) throw invalid('body', 'empty', '바꿀 내용을 보내세요.')
+      const name = hasName ? checkName(body.name, 'name', '주제 이름', NAME_MAX) : null
+      const slot = body.colorSlot
+      if (hasColor && (!Number.isInteger(slot) || Number(slot) < 1 || Number(slot) > COLOR_SLOTS))
+        throw invalid('colorSlot', 'out_of_range', '색은 1번부터 24번 사이에서 고르세요.')
       const topic = topicOr404(id)
-      assertTopicNameFree(topic.parentId, name, id)
-      topic.name = name
+      if (hasColor && topic.parentId !== null)
+        throw invalid('colorSlot', 'not_root', '색은 최상위 주제만 바꿀 수 있습니다.')
+      if (name !== null) {
+        assertTopicNameFree(topic.parentId, name, id)
+        topic.name = name
+      }
+      if (hasColor) topic.colorSlot = Number(slot)
       return topicView(topic)
+    },
+
+    /** 이 필드가 생기기 전에 만든 주제처럼 색 칸을 모두 비운다 (--legacy-topic-colors, 브라우저 기록 올려 보내기 확인용) */
+    forgetTopicColors() {
+      for (const t of topics.values()) t.colorSlot = null
     },
 
     /**
@@ -301,6 +341,8 @@ export function createStore(analysisOptions) {
       if (parentId === topic.parentId) return topicView(topic)
       assertTopicNameFree(parentId, topic.name, id)
       const from = topic.parentId
+      // 하위 주제는 색을 갖지 않고, 최상위로 올라오면 그때 빈 칸을 받는다
+      topic.colorSlot = parentId === null ? freeColorSlot(id) : null
       topic.sortOrder = nextOrder(parentId)
       topic.parentId = parentId
       renumber(from)
@@ -382,11 +424,12 @@ export function createStore(analysisOptions) {
       }
       for (const n of notesIn(id)) n.topicId = up
       topics.delete(id)
-      // 올라간 하위 주제는 부모의 마지막 순서로 붙는다
+      // 올라간 하위 주제는 부모의 마지막 순서로 붙는다. 최상위가 되면 차례로 빈 색 칸을 받는다
       let order = nextOrder(up)
       for (const child of childrenOf(id)) {
         child.parentId = up
         child.sortOrder = order++
+        if (up === null) child.colorSlot = freeColorSlot(child.id)
       }
       renumber(up)
     },
@@ -957,7 +1000,7 @@ async function readBody(req) {
 
 /**
  * graphV2: --graph-v2-demo의 변형 (fakeBridges.mjs). 없으면 전체 그래프 v2와 기능 플래그 API가 없다
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant }} [options]
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -965,6 +1008,7 @@ export function createMockServer({
   analysis,
   developer: developerMode,
   graphV2,
+  legacyTopicColors = false,
 } = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
@@ -975,6 +1019,8 @@ export function createMockServer({
   const galaxy = analysis?.galaxyDemo ? seedGalaxyDemo(store) : null
   // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고(Galaxy 데모와 이름이 같으면 그것을 쓴다), 연결은 요청마다 저장소에서 만든다
   const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now) : null
+  // 데모 주제를 색 칸이 생기기 전 주제처럼 둔다 (앱이 브라우저에 기억한 칸을 한 번 올려 보내는지 본다)
+  if (legacyTopicColors) store.forgetTopicColors()
 
   return createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin ?? '*')
@@ -1099,6 +1145,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     log: true,
     analysis,
     graphV2,
+    legacyTopicColors: argv.includes('--legacy-topic-colors'),
     developer: argv.includes('--developer-empty')
       ? 'empty'
       : argv.includes('--developer-demo')

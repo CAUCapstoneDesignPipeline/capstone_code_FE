@@ -13,6 +13,7 @@ import {
   useNoteTopicId,
   useOpenRecommendations,
   useRecommendationAnswers,
+  useSetTopicColor,
   useSwapTopicOrder,
   useTopics,
 } from '../../data/queries'
@@ -28,6 +29,7 @@ import { withRo } from '../../lib/korean'
 import { normalizeName } from '../../lib/names'
 import { childrenOf, topicChildren, topicPath, topicPathName } from '../../lib/topicTree'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
+import { slotOf } from '../../lib/topicColors'
 import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { AccountMenu } from './AccountMenu'
 import { DeleteTopicDialog } from './DeleteTopicDialog'
@@ -89,6 +91,16 @@ export function Sidebar(props: Props) {
   const topics = useTopics()
   // 그래프와 같은 주제 색 (최상위 주제마다 한 칸, 하위 주제는 최상위 색)
   const colorKeys = useTopicColorKeys(topics.data?.topics)
+  const setColor = useSetTopicColor()
+  // 칸 → 그 칸을 쓰는 최상위 주제 이름 (색 고르기의 "쓰는 중" 표시)
+  const slotUsers = useMemo(() => {
+    const users = new Map<number, string[]>()
+    for (const t of topics.data?.topics ?? []) {
+      const slot = t.parentId === null ? slotOf(colorKeys?.get(t.id)) : null
+      if (slot !== null) users.set(slot, [...(users.get(slot) ?? []), t.name])
+    }
+    return users
+  }, [topics.data, colorKeys])
   const createTopic = useCreateTopic()
   const swapOrder = useSwapTopicOrder()
   const moveNote = useMoveNote()
@@ -176,6 +188,17 @@ export function Sidebar(props: Props) {
     )
   }
 
+  /** 이 주제를 뺀 칸별 사용 주제 (자기 칸에는 폴더를 그리지 않고 테두리만) */
+  function othersUsing(name: string, own: number | null) {
+    if (own === null || !slotUsers.has(own)) return slotUsers
+    const users = new Map(slotUsers)
+    // 최상위 주제 이름은 서로 겹치지 않는다
+    const rest = slotUsers.get(own)!.filter((n) => n !== name)
+    if (rest.length > 0) users.set(own, rest)
+    else users.delete(own)
+    return users
+  }
+
   /** 하위 주제 입력칸을 띄운다. 그 주제를 펼쳐 입력칸이 보이게 한다 */
   function addChild(topic: Topic) {
     setQuery('')
@@ -222,6 +245,19 @@ export function Sidebar(props: Props) {
         topic={topic}
         label={topic?.name ?? '미분류'}
         colorKey={topic ? colorKeys?.get(topic.id) : undefined}
+        colorChoice={
+          topic && topic.parentId === null
+            ? {
+                current: slotOf(colorKeys?.get(topic.id)),
+                usedBy: othersUsing(topic.name, slotOf(colorKeys?.get(topic.id))),
+                onPick: (slot) =>
+                  setColor.mutate(
+                    { topicId: topic.id, colorSlot: slot },
+                    { onError: (e) => toast('error', `색을 바꾸지 못했습니다. ${e.message}`) },
+                  ),
+              }
+            : undefined
+        }
         count={topic?.noteCount ?? topics.data?.unassignedNoteCount ?? 0}
         depth={depth}
         fullName={topic && topics.data ? topicPathName(topics.data.topics, topic.id) : undefined}
