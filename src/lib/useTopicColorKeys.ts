@@ -1,12 +1,12 @@
 import { useEffect, useMemo } from 'react'
-import type { Topic } from '../../api'
+import type { Topic } from '../api'
 import {
   assignTopicSlots,
   topicColorKeys,
   type TopicColorKey,
   type TopicSlots,
-} from '../../lib/topicColors'
-import { inheritFromRoot, rootTopics } from '../../lib/topicTree'
+} from './topicColors'
+import { inheritFromRoot, rootTopics } from './topicTree'
 
 const STORAGE_KEY = 'capstone.graph.topicSlots'
 

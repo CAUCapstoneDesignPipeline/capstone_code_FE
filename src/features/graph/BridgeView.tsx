@@ -55,7 +55,7 @@ import {
 import styles from './BridgeView.module.css'
 import { graphErrorMessage } from './pageGraph'
 import { PendingCards } from './PendingCards'
-import { useTopicColorKeys } from './useTopicColorKeys'
+import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 
 export interface BridgeViewProps {
   /** 패널의 근거 문장을 눌렀다. App의 openEvidence에 잇는다 (노트를 열고 문장을 강조) */

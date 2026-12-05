@@ -3,7 +3,9 @@ import type { Topic } from '../../api'
 import { CandidateCountBadge, CountBadge } from '../../components/Badge'
 import { ContextMenu } from '../../components/ContextMenu'
 import { Icon } from '../../components/Icon'
+import { TopicMark } from '../../components/TopicMark'
 import { useNotesIn, useRenameTopic } from '../../data/queries'
+import type { TopicColorKey } from '../../lib/topicColors'
 import { indentDepth } from '../../lib/topicTree'
 import { hasNoteDrag, readNoteDrag, setNoteDrag, type NoteDrag } from './noteDrag'
 import styles from './Sidebar.module.css'
@@ -13,6 +15,8 @@ interface Props {
   /** null이면 미분류 (메뉴 없음) */
   topic: Topic | null
   label: string
+  /** 주제 표식의 색. 하위 주제는 최상위 주제의 색, 25번째부터는 기타 (미분류는 쓰지 않는다) */
+  colorKey?: TopicColorKey
   count: number
   expanded: boolean
   onToggle: () => void
@@ -41,7 +45,7 @@ interface Props {
 }
 
 /**
- * Figma TreeItem: topic(화살표 + 주제 아이콘 + 이름 + 노트 수), unassigned-group(미분류).
+ * Figma TreeItem: topic(화살표 + 주제 표식 + 이름 + 노트 수), unassigned-group(미분류).
  * 주제 메뉴는 우클릭(또는 키보드 메뉴 키)으로 연다 (W1-04). 메뉴가 열린 줄은 selected.
  */
 export function TopicNode(props: Props) {
@@ -117,7 +121,11 @@ export function TopicNode(props: Props) {
             name="chevron-right"
             className={expanded ? `${styles.chevron} ${styles.chevronOpen}` : styles.chevron}
           />
-          <Icon name={topic ? 'topic' : 'unassigned'} />
+          {topic ? (
+            <TopicMark colorKey={props.colorKey ?? 'topic-other'} />
+          ) : (
+            <Icon name="unassigned" />
+          )}
           <span className={styles.label}>{label}</span>
           <CountBadge count={count} />
           {/* 펼치면 노트 줄마다 보이므로 접혀 있을 때만 합계를 함께 보인다 */}
