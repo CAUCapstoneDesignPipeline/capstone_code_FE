@@ -26,6 +26,7 @@ import {
   CURVE_SEGMENTS,
   drawScene,
   easeInOutCubic,
+  nodeScreenRects,
   easeOutCubic,
   type SceneLink,
   type SceneNode,
@@ -54,7 +55,6 @@ import type { BridgeFieldHandle } from './BridgeField'
 import {
   linkedNotesText,
   linkStrands,
-  linkSummaryText,
   type BridgeLink,
   type BridgeModel,
   type BridgeNode,
@@ -71,6 +71,8 @@ import {
   type BridgePalette,
 } from './bridgeSprites'
 import { focusLevels } from './bridgeFocus'
+import { createTipStore, placeTip, type LinkTipInfo, type TipEnd, type TipRect } from './bridgeTip'
+import { LinkTip } from './LinkTip'
 import { FrameLoop } from './frameLoop'
 import { MAX_TOPICS } from './starfieldModel'
 import { starfieldSupported } from './starfieldSupport'
@@ -185,6 +187,8 @@ interface EngineHooks {
     view: View,
     quiet: number,
   ) => void
+  /** 선 말풍선의 내용이 바뀌었다 (LinkTip이 그린다). 말풍선을 닫으면 null */
+  tip: (info: LinkTipInfo | null) => void
 }
 
 interface Body extends SimulationNodeDatum {
@@ -307,7 +311,6 @@ class BridgeEngine {
   private panning = false
   private pointer: Point | null = null
   private tipId: string | null = null
-  private tipSize = { width: 0, height: 0 }
 
   /** 엔진 시계 (ms). 그린 프레임의 시간만 더해 탭이 가려진 동안에는 흐르지 않는다 */
   private clock = 0
@@ -1578,28 +1581,94 @@ class BridgeEngine {
     if (!link) {
       this.tipId = null
       this.tip.dataset.open = 'false'
+      this.hooks.tip(null)
       return
     }
     if (this.tipId !== link.link.id) {
       this.tipId = link.link.id
-      const [title, meta] = this.tip.children
-      title.textContent = `${link.a.node.name} – ${link.b.node.name}`
-      meta.textContent = linkSummaryText(link.link)
-      this.tipSize = { width: this.tip.offsetWidth, height: this.tip.offsetHeight }
+      this.hooks.tip(this.tipInfo(link))
+      // 내용은 다음 렌더에 바뀐다. 그 크기로 한 번 더 놓는다
+      requestAnimationFrame(() => this.moveTip())
     }
     this.tip.dataset.open = 'true'
     this.moveTip()
   }
 
-  /** 말풍선은 포인터 위쪽에 둔다. 화면 밖으로 나가면 안쪽으로 당기고, 위가 모자라면 아래에 둔다 */
+  /** 선 말풍선의 내용: 양 끝의 주제 라벨(노트 단계면 노트 제목도)과 수 (주제색·라벨 설계서 4장·7장) */
+  private tipInfo(l: EngineLink): LinkTipInfo {
+    const end = (n: EngineNode): TipEnd => {
+      const topic =
+        n.node.kind === 'note'
+          ? (n.parent ?? this.nodes.find((x) => x.node.id === n.node.topicId) ?? null)
+          : n
+      return {
+        topicId: n.node.topicId,
+        topicName: topic?.node.name ?? n.node.topicId,
+        colorKey: topic?.node.colorKey ?? n.node.colorKey,
+        note: n.node.kind === 'note' ? n.node.name : null,
+      }
+    }
+    const link = l.link
+    return {
+      a: end(l.a),
+      b: end(l.b),
+      count: link.count,
+      confused: link.confusedCount,
+      known: link.knownCount,
+      lost: link.lostCount,
+      pending: link.pendingCount + (link.pendingHidden ?? 0),
+    }
+  }
+
+  /**
+   * 말풍선은 선에서 조금 띄워, 그 선의 양 끝 노드와 이름(노트 단계면 노트가 속한 주제의 것도)과 포인터 바로 아래를 가리지 않는 곳에 둔다.
+   * 화면 가장자리에서는 안쪽으로 뒤집는다 (placeTip)
+   */
   private moveTip() {
-    if (this.tipId === null || !this.pointer) return
-    const { width, height } = this.tipSize
+    if (this.tipId === null || !this.pointer || !this.layout) return
+    const width = this.tip.offsetWidth
+    const height = this.tip.offsetHeight
+    const link = this.links.find((l) => l.link.id === this.tipId)
+    const obstacles: TipRect[] = []
+    let normal: { x: number; y: number } | null = null
+    if (link) {
+      const ends = new Set<EngineNode>([link.a, link.b])
+      for (const n of [link.a, link.b]) if (n.parent) ends.add(n.parent)
+      for (const n of ends)
+        if (n.appear > 0)
+          obstacles.push(...nodeScreenRects(this.ctx, n, this.view, this.layout, this.palette))
+      normal = this.normalAt(link, this.world(this.pointer))
+    }
     const gap = this.press?.touch ? 28 : 14
-    const x = Math.max(8, Math.min(this.width - width - 8, this.pointer.x - width / 2))
-    let y = this.pointer.y - height - gap
-    if (y < 8) y = Math.min(this.height - height - 8, this.pointer.y + gap + 6)
+    const { x, y } = placeTip(
+      this.pointer,
+      { width, height },
+      { width: this.width, height: this.height },
+      obstacles,
+      normal,
+      gap,
+    )
     this.tip.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`
+  }
+
+  /** 곡선 위에서 p와 가장 가까운 곳의 법선 (화면에서도 같은 방향이다) */
+  private normalAt(l: EngineLink, p: Point): { x: number; y: number } | null {
+    const pts = l.points
+    let best = 0
+    let bestD = Infinity
+    for (let i = 0; i <= CURVE_SEGMENTS; i++) {
+      const d = (pts[i * 2] - p.x) ** 2 + (pts[i * 2 + 1] - p.y) ** 2
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    const i0 = Math.max(0, best - 1)
+    const i1 = Math.min(CURVE_SEGMENTS, best + 1)
+    const tx = pts[i1 * 2] - pts[i0 * 2]
+    const ty = pts[i1 * 2 + 1] - pts[i0 * 2 + 1]
+    const len = Math.hypot(tx, ty)
+    return len > 1e-6 ? { x: -ty / len, y: tx / len } : null
   }
 }
 
@@ -1643,6 +1712,7 @@ export function BridgeCanvas({
   const rootRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const tipRef = useRef<HTMLDivElement>(null)
+  const [tipStore] = useState(createTipStore)
   const backdropRef = useRef<BridgeBackdropHandle>(null)
   const starRef = useRef<BridgeFieldHandle>(null)
   // WebGL 배경: loading(불러오는 중, 2D 배경이 보인다) → ready(첫 프레임, 2D 위로 나타나는 중) → settled(2D 배경을 내린다)
@@ -1688,6 +1758,7 @@ export function BridgeCanvas({
           starRef.current?.setView(x, y, k)
         },
         scene: (nodes, links, view, quiet) => starRef.current?.setScene(nodes, links, view, quiet),
+        tip: (info) => tipStore.set(info),
       },
       seenAtRef.current,
       now.theme,
@@ -1699,8 +1770,10 @@ export function BridgeCanvas({
     return () => {
       engineRef.current = null
       engine.destroy()
+      tipStore.set(null)
     }
-  }, [])
+    // tipStore는 처음 한 번 만든 그대로다
+  }, [tipStore])
 
   useEffect(() => engineRef.current?.setModel(model), [model])
   useEffect(() => engineRef.current?.setSelection(selection), [selection])
@@ -1775,8 +1848,7 @@ export function BridgeCanvas({
       )}
       <canvas ref={canvasRef} className={styles.graph} aria-hidden="true" />
       <div ref={tipRef} className={styles.tooltip} data-open="false" aria-hidden="true">
-        <span className={styles.tooltipTitle} />
-        <span className={styles.tooltipMeta} />
+        <LinkTip store={tipStore} />
       </div>
     </div>
   )
