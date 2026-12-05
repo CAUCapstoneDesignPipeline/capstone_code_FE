@@ -502,6 +502,8 @@ export interface paths {
          *     topics는 최상위 주제 전부다(연결이 없어도 준다). 주제 쌍으로 묶는 일은 앱이 한다.
          *     기능 플래그 graph_v2가 꺼져 있으면 404 NOT_FOUND다. 응답은 Cache-Control: no-store다.
          *     AI-off(graphEnabled=false)에서는 앱이 요청하지 않는다. 서버는 따로 막지 않는다(Galaxy와 같다).
+         *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 그 추천도 같은 규칙으로 bridges와 pending·pendingNotes에 들어가고 연결마다 kind가 온다.
+         *     꺼져 있으면 비슷한 개념 추천은 연결·개수·summary 어디에도 넣지 않아 응답이 이전과 같다(api/rules.md "비슷한 개념 추천").
          */
         get: operations["getBridgeGraph"];
         put?: never;
@@ -523,6 +525,7 @@ export interface paths {
          * 켜진 기능
          * @description 로그인한 사용자에게 보일 기능. 값은 모든 사용자에게 같다. 서버는 요청마다 저장된 값을 읽는다(캐시 없음).
          *     앱은 시작할 때와 창에 다시 초점이 올 때 읽는다. 공개 GET /capabilities와는 별개다.
+         *     선택 필드 analogyEnabled(비슷한 개념 추천, docs #55, 제안)만 계정에 따라 다르다. 기능 플래그 analogy가 이 계정에 켜져 있을 때만 오고, 꺼져 있으면 응답은 이전과 같다.
          */
         get: operations["getFeatures"];
         put?: never;
@@ -751,7 +754,7 @@ export interface paths {
         /**
          * 후보 목록 (F-CAN-01, W2-03)
          * @deprecated
-         * @description 사용자 소유 결과. 계산 판정·soundness·사용자 검토·최신성을 분리한다. 기본 추천은 검증된 두 문서 독립 기여/conclusion/sound/current만 최대5개, held/rejected/known/hypothesis 제외.
+         * @description 사용자 소유 결과. 계산 판정·soundness·사용자 검토·최신성을 분리한다. 기본 추천은 검증된 두 문서 독립 기여/conclusion/sound/current만 최대5개, held/rejected/known/hypothesis 제외. 비슷한 개념 추천(제안)의 결과는 view와 플래그 값에 상관없이 넣지 않는다.
          */
         get: operations["listCandidates"];
         put?: never;
@@ -774,7 +777,7 @@ export interface paths {
         /**
          * 후보 상세 (F-CAN-01, W2-04·W2-05)
          * @deprecated
-         * @description 사용자 소유 결과. 계산 판정·soundness·사용자 검토·최신성을 분리한다. 기본 추천은 검증된 두 문서 독립 기여/conclusion/sound/current만 최대5개, held/rejected/known/hypothesis 제외.
+         * @description 사용자 소유 결과. 계산 판정·soundness·사용자 검토·최신성을 분리한다. 기본 추천은 검증된 두 문서 독립 기여/conclusion/sound/current만 최대5개, held/rejected/known/hypothesis 제외. 비슷한 개념 추천(제안)의 결과 id는 플래그 값에 상관없이 없는 결과와 같게 404다.
          */
         get: operations["getCandidate"];
         put?: never;
@@ -799,7 +802,7 @@ export interface paths {
         /**
          * 후보 승인·수정·기각 (F-REV-01, W2-04·W2-05·W2-06)
          * @deprecated
-         * @description 현재 projection과 append-only event를 원자적으로 갱신한다. expectedRevision과 idempotencyKey 필수. accept는soundness를 바꾸지 않고 자동confirmed relation을 만들지 않는다. modify는 새revision·unchecked로 바꾸며 기존 검사 승계 금지. 동일key/payload 재시도는 같은 event 반환; 다른payload·stale revision409.
+         * @description 현재 projection과 append-only event를 원자적으로 갱신한다. expectedRevision과 idempotencyKey 필수. accept는soundness를 바꾸지 않고 자동confirmed relation을 만들지 않는다. modify는 새revision·unchecked로 바꾸며 기존 검사 승계 금지. 동일key/payload 재시도는 같은 event 반환; 다른payload·stale revision409. 비슷한 개념 추천(제안)의 결과 id는 플래그 값에 상관없이 없는 결과와 같게 404이고 검토를 기록하지 않는다.
          */
         post: operations["reviewCandidate"];
         delete?: never;
@@ -818,7 +821,7 @@ export interface paths {
         /**
          * 검토 이력 (F-REV-01, F-EVAL-04)
          * @deprecated
-         * @description 최근 검토순.
+         * @description 최근 검토순. 비슷한 개념 추천(제안)에 답해 남은 검토 이벤트는 플래그 값에 상관없이 넣지 않는다.
          */
         get: operations["listReviews"];
         put?: never;
@@ -857,6 +860,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notes/{noteId}/recommendation-jobs/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 노트의 최근 추천 작업
+         * @description 이 노트의 가장 최근 추천 작업을 준다. 추천 작업을 만든 적이 없으면 job이 null이다.
+         *     job의 모양, status·outcome·freshness 계산은 GET /recommendation-jobs/{jobId}와 같다. pending이면 FE가 그 조회로 polling한다.
+         *     작업을 만들거나 상태를 바꾸지 않고 AI-off여도 과거 작업을 준다. 끝난 작업은 노트가 지워질 때까지 보관한다.
+         *     타 사용자·없는 노트는 같은 404, 미인증은 401이다. Cache-Control은 no-store다.
+         *     이 조회가 생기면 FE는 deprecated인 GET /notes/{noteId}/analysis로 추천 작업을 찾지 않는다.
+         */
+        get: operations["getLatestRecommendationJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/recommendation-jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -880,6 +909,8 @@ export interface paths {
          *     재분석에서 다시 나오지 않은 추천도 근거 문장이 본문에 있으면 남는다. 다른 페이지가 요청한 작업에서 나온 추천도 evidenceA를 이 페이지로 돌려 준다.
          *     접수 후 15분(분석 작업 마감)까지 끝나지 않으면 completed + RECOMMENDATION_FAILED로 닫는다.
          *     끝난 작업은 페이지가 지워질 때까지 보관한다. 페이지를 지우면 함께 지워져 404다 (BE 결정 11/11, 팀 회의 확인 전).
+         *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 위 5개 뒤에 kind=analogy인 추천이 따로 최대 3개 더 온다(가장 새 것부터). outcome은 두 종류를 합쳐 정한다.
+         *     비슷한 개념 흐름이 실패하거나 건너뛰어도 outcome은 RECOMMENDATION_FAILED가 되지 않는다. 꺼져 있으면 kind=analogy인 추천은 오지 않고 outcome도 이전처럼 정한다(api/rules.md "비슷한 개념 추천").
          */
         get: operations["getRecommendationJob"];
         put?: never;
@@ -903,6 +934,8 @@ export interface paths {
          *     status는 pending(답 대기) 또는 confused(이해가 안 됨만 남김)다. 페이지별 상한은 없고 전체 최대 500개다.
          *     가장 새 결과가 나온 순(createdAt 최신순, 같으면 id 순)이다. evidenceA·evidenceB는 가장 새 결과의 전제 근거 페이지 두 개이며, 그 결과를 낸 작업의 요청 페이지가 근거면 그쪽이 evidenceA다. 도출은 작업의 모든 문서를 받으므로 요청 페이지가 근거에 없는 추천도 있다.
          *     앱은 이 목록에서 사이드바 노트 줄의 답 대기 수(evidenceA·evidenceB의 페이지마다 하나)와 "발견" 목록, 열린 페이지의 추천 패널을 만든다. 응답은 Cache-Control: no-store다.
+         *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 kind=analogy인 추천도 같은 순서에 섞여 오고, 앱이 kind로 구역을 나눈다. 꺼져 있으면 오지 않는다.
+         *     answeredSameNotes는 같은 종류의 추천끼리만 센다. 켜져 있어도 새 결론 추천의 값에 비슷한 개념 추천을 넣지 않는다.
          */
         get: operations["listRecommendations"];
         put?: never;
@@ -937,6 +970,7 @@ export interface paths {
          *     다시 보낼 때 (BE 결정 11/11, 팀 회의 확인 전): 같은 action 재전송은 204. confused 뒤 understood·known은 204.
          *     understood·known 뒤 다른 action은 409 REVIEW_CONFLICT. 근거 문장이 지금 페이지 본문에 하나라도 없는 추천에는 어떤 action이든 409 RECOMMENDATION_STALE(details.freshness=evidence_lost)이며 답을 기록하지 않는다.
          *     재분석에서 다시 나오지 않았을 뿐(예전의 stale) 문장이 남아 있으면 답할 수 있다.
+         *     비슷한 개념 추천(kind=analogy, docs #55 제안)도 같은 세 가지로 답한다. 근거는 대응 항목의 양쪽 근거 문장 전부다. 그 기능이 이 사용자에게 꺼져 있으면 비슷한 개념 추천의 id는 404다.
          */
         post: operations["sendRecommendationFeedback"];
         delete?: never;
@@ -965,6 +999,7 @@ export interface paths {
          *     응답은 SSE(text/event-stream)다. 이벤트는 start(conversationId) · delta(text) · done(stopReason) · error(code, message, retryable)뿐이다.
          *     첫 글자가 나오기 전의 오류는 보통의 HTTP 오류로, 글이 나온 뒤의 오류나 중간에 끊긴 스트림은 error 이벤트(code CHAT_INTERRUPTED)로 끝난다.
          *     FE가 연결을 끊으면 AI 호출도 멈춘다. 한 응답은 최대 3분이다. 카드와 대화가 AI 입력 한도(60,000자)를 넘으면 자르지 않고 413이다.
+         *     비슷한 개념 추천(kind=analogy, docs #55 제안)도 이 경로를 쓴다. BE가 공통 발상·다른 점·대응 항목의 근거로 카드를 채우고 요청·이벤트 모양은 같다. 그 기능이 이 사용자에게 꺼져 있으면 비슷한 개념 추천의 id는 404다.
          */
         post: operations["chatAboutRecommendation"];
         delete?: never;
@@ -1010,6 +1045,7 @@ export interface paths {
          * @description 작업 한 건의 단계 기록, 입력 노트별 캐시 사용 여부, 결과 수와 피드백 집계를 준다.
          *     실패한 작업은 failureCode와, completed가 false인 마지막 단계로 어디서 멈췄는지 본다.
          *     jobId가 정규 UUID가 아니면 400, 없는 작업이면 404다. 응답은 Cache-Control: no-store다.
+         *     비슷한 개념 추천 흐름(docs #55, 제안)을 따져 본 작업에는 선택 필드 analogy가 온다. 그 흐름의 실패는 작업의 status·failureCode를 바꾸지 않고 여기에만 남는다.
          */
         get: operations["getDeveloperAnalysisJob"];
         put?: never;
@@ -1038,6 +1074,7 @@ export interface paths {
          *     노트와 주제는 그대로다. 같은 노트를 다시 분석하면 키워드와 추천이 처음처럼 나오고, "이해함"·"알고 있던 내용"으로 답했던 추천도 다시 나온다.
          *     자동으로 다시 분석하지는 않는다. 되돌릴 수 없다. 요청 본문은 없다.
          *     userId가 정규 UUID가 아니면 400, 없는 계정이면 404다. 응답은 Cache-Control: no-store다.
+         *     비슷한 개념 추천(docs #55, 제안)의 카드·실행 기록·단계 결과 보관도 함께 지운다. 문단 색인은 노트에서 다시 만들 수 있는 것이라 남긴다.
          */
         post: operations["resetDeveloperUserAnalysis"];
         delete?: never;
@@ -1071,7 +1108,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy) */
                 key: string;
             };
             cookie?: never;
@@ -1082,6 +1119,10 @@ export interface paths {
          * @description 모든 사용자에게 한꺼번에 적용된다. 서버를 다시 띄우지 않아도 다음 요청부터 반영된다. 바꾼 계정과 시각을 기록한다.
          *     같은 값으로 다시 보내도 200이고 updatedBy·updatedAt은 새로 기록한다.
          *     없는 key는 404, enabled가 없거나 boolean이 아니면 400이다. 응답은 Cache-Control: no-store다.
+         *     analogy(비슷한 개념 추천, docs #55 제안)만 선택 필드 audience로 범위를 정한다: developers면 개발자 계정에만, all이면 모든 사용자에게 켜진다.
+         *     켤 때 audience를 보내지 않으면 저장된 값을 그대로 둔다(처음 값 developers). 끌 때(enabled=false)는 audience를 developers로 되돌려 저장하며, 요청에 audience가 있어도 같다.
+         *     그래서 enabled만 보내 켜면 언제나 개발자 계정에만 켜지고, 전체로 넓히려면 켤 때마다 audience=all을 함께 보낸다.
+         *     audience가 허용 값이 아니거나 analogy가 아닌 key에 audience를 보내면 400(field=audience, reason=invalid)이다.
          */
         put: operations["setDeveloperFeature"];
         post?: never;
@@ -1987,6 +2028,9 @@ export interface components {
          *     id는 주장 id다. 주장은 사용자 + 전제 근거 페이지 + 정규화한 결론 문장(NFC, ASCII 공백·대소문자 정리)이고, 지문(사용자 + 근거 페이지 + 경로 키워드 이름)
          *     여럿을 묶는다. 같은 페이지 쌍에서 같은 결론이 다른 경로로 여러 번 나와도 카드는 하나다. 결론 문장이 바뀌면 새 주장이 된다(api/rules.md "추천 노출과 답").
          *     revision은 묶인 지문의 가장 큰 revision이며 근거가 바뀌면 오른다. FE는 id로 중복을 거르고 같은 id면 카드 내용을 바꾼다.
+         *     비슷한 개념 추천(docs #55, 팀 확인 전 제안): 선택 필드 kind·analogy는 그 기능이 이 사용자에게 켜져 있을 때만 온다. kind=analogy인 카드는 필수 필드를 이렇게 채운다:
+         *     conclusion은 공통 발상 한 문장(analogy.idea와 같다), evidenceA·evidenceB는 첫 대응 항목의 양쪽 근거, externalKnowledge는 null, relatedKeywords는 빈 배열.
+         *     id는 사용자 + 종류 + 두 근거 페이지 + 두 문단 위치로 정해져 공통 발상 문장이 바뀌어도 유지된다(api/rules.md "비슷한 개념 추천").
          * @example {
          *       "id": "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e",
          *       "revision": 1,
@@ -2040,6 +2084,14 @@ export interface components {
             conclusion: string;
             /** @description 관련 키워드 이름. 비어 있을 수 있다 */
             relatedKeywords: string[];
+            /**
+             * @description 추천 종류 (docs #55, 팀 확인 전 제안). conclusion은 새 결론 추천(지금의 추천), analogy는 비슷한 개념 추천이다.
+             *     비슷한 개념 추천이 이 사용자에게 켜져 있을 때만 모든 카드에 온다. 필드가 없으면 conclusion으로 본다.
+             * @enum {string}
+             */
+            kind?: "conclusion" | "analogy";
+            /** @description kind=analogy인 카드에만 온다 */
+            analogy?: components["schemas"]["RecommendationAnalogy"];
         };
         /**
          * @description 근거 문장 하나와 출처 페이지. quote는 페이지 원문 그대로다(LLM이 다시 쓴 문장이 아니다).
@@ -2068,6 +2120,91 @@ export interface components {
             startOffset: number;
             endOffset: number;
             quote: string;
+        };
+        /**
+         * @description 비슷한 개념 추천의 내용 (docs #55, 팀 확인 전 제안). 지금 노트의 문단(A)과 최상위 주제가 다른 노트의 문단(B)이 같은 발상을 설명할 때
+         *     두 개념이 어떻게 대응하는지와 어디가 다른지를 준다. A·B는 카드의 evidenceA·evidenceB와 같은 쪽이며, 서버가 카드의 A·B를 돌려 주면 이 안의 A·B도 함께 돈다.
+         *     대응 항목은 양쪽 모두 원문 근거가 있는 것만 온다. 항목이 둘 미만이거나 다른 점이 없는 추천은 만들지 않는다.
+         * @example {
+         *       "idea": "먼저 자원을 잡은 쪽이 계속 쓰지 못하도록 한 번에 쓸 수 있는 양에 상한을 두고, 상한에 닿으면 다른 쪽에 기회를 준다.",
+         *       "mappings": [
+         *         {
+         *           "itemA": "버스",
+         *           "itemB": "CPU",
+         *           "evidenceA": {
+         *             "noteId": "543e9018-3291-5bf1-bf67-b0e8757f8b4f",
+         *             "noteTitle": "이더넷",
+         *             "noteVersion": 3,
+         *             "startOffset": 24,
+         *             "endOffset": 44,
+         *             "quote": "여러 노드가 버스 하나를 함께 쓴다."
+         *           },
+         *           "evidenceB": {
+         *             "noteId": "4f73a57d-08ef-57d4-bcea-0c490c096add",
+         *             "noteTitle": "CPU 스케줄링",
+         *             "noteVersion": 5,
+         *             "startOffset": 28,
+         *             "endOffset": 62,
+         *             "quote": "FCFS에서는 먼저 온 프로세스가 끝날 때까지 CPU를 쓴다."
+         *           }
+         *         },
+         *         {
+         *           "itemA": "프레임 길이 상한 1500바이트",
+         *           "itemB": "time quantum",
+         *           "evidenceA": {
+         *             "noteId": "543e9018-3291-5bf1-bf67-b0e8757f8b4f",
+         *             "noteTitle": "이더넷",
+         *             "noteVersion": 3,
+         *             "startOffset": 90,
+         *             "endOffset": 111,
+         *             "quote": "프레임 길이를 1500바이트로 제한하고"
+         *           },
+         *           "evidenceB": {
+         *             "noteId": "4f73a57d-08ef-57d4-bcea-0c490c096add",
+         *             "noteTitle": "CPU 스케줄링",
+         *             "noteVersion": 5,
+         *             "startOffset": 113,
+         *             "endOffset": 147,
+         *             "quote": "time quantum이 끝나면 실행 중인 프로세스를 선점하고"
+         *           }
+         *         }
+         *       ],
+         *       "difference": "Round Robin은 ready queue의 다음 프로세스에 CPU를 주지만, 이더넷은 프레임 하나를 보낸 뒤 모든 노드가 다시 경쟁한다.",
+         *       "headingPathA": [
+         *         "이더넷 🧵",
+         *         "프레임 길이 상한"
+         *       ],
+         *       "headingPathB": [
+         *         "CPU 스케줄링",
+         *         "Round Robin"
+         *       ]
+         *     }
+         */
+        RecommendationAnalogy: {
+            /** @description 두 문단에 공통인 발상 한 문장. Recommendation.conclusion과 같은 값 */
+            idea: string;
+            /** @description 대응 항목. 대상·자원, 문제, 해법, 대가 가운데 가장 확실한 짝 2~3개이고 네 역할을 다 채우지 않는다. 이 역할 순서로 놓는 것은 권장이며 순서에 뜻은 없다. 첫 항목의 근거가 카드의 evidenceA·evidenceB다 */
+            mappings: components["schemas"]["RecommendationAnalogyMapping"][];
+            /** @description 비유가 깨지는 지점 한 가지. 두 문단에 적힌 내용으로 확인되는 것만 */
+            difference: string;
+            /** @description A쪽 문단의 제목 경로(바깥 제목부터). 제목 아래가 아닌 문단이면 빈 배열 */
+            headingPathA: string[];
+            /** @description B쪽 문단의 제목 경로 */
+            headingPathB: string[];
+        };
+        /**
+         * @description 대응 항목 하나. 두 항목은 각자의 문단에서 같은 역할을 한다. 근거는 그 문단 안의 원문 그대로이고 한 줄을 넘지 않는다(RecommendationEvidence와 같은 위치 기준).
+         *     FE는 근거를 누르면 그 페이지를 열고 그 문장을 강조한다.
+         */
+        RecommendationAnalogyMapping: {
+            /** @description A쪽 항목 이름. 그 문단의 용어로 쓴 짧은 명사구 */
+            itemA: string;
+            /** @description B쪽 항목 이름 */
+            itemB: string;
+            /** @description A쪽 근거 문장 */
+            evidenceA: components["schemas"]["RecommendationEvidence"];
+            /** @description B쪽 근거 문장 */
+            evidenceB: components["schemas"]["RecommendationEvidence"];
         };
         /**
          * @description 생성에 쓴 외부 지식(인터넷)과 출처 URL. 카드에서 링크로 연다.
@@ -2301,12 +2438,71 @@ export interface components {
             /** @description 작업에 넣은 노트(analysis_snapshot), noteId 순 */
             inputs: components["schemas"]["DeveloperAnalysisInput"][];
             results: components["schemas"]["DeveloperAnalysisResults"];
+            /** @description 비슷한 개념 추천 흐름의 실행 기록 (docs #55, 제안). 그 기능이 노트 소유자에게 켜져 있어 흐름을 따져 본 작업에만 온다 */
+            analogy?: components["schemas"]["DeveloperAnalogyRun"];
+        };
+        /**
+         * @description 분석 작업 하나에서 비슷한 개념 추천 흐름이 어떻게 끝났는지 (docs #55, 팀 확인 전 제안). 문단·근거·카드 내용은 주지 않는다.
+         *     이 흐름의 결과는 작업의 status·failureCode를 바꾸지 않는다. AI 호출은 stages에 다른 단계와 함께 보인다.
+         * @example {
+         *       "status": "partial",
+         *       "reason": "TIMEOUT",
+         *       "queries": 18,
+         *       "candidates": 2140,
+         *       "attempts": 2,
+         *       "cards": 1,
+         *       "durationMs": 300000,
+         *       "inputTokens": 212000,
+         *       "outputTokens": 9800,
+         *       "feedback": {
+         *         "understood": 0,
+         *         "known": 0,
+         *         "confused": 0
+         *       }
+         *     }
+         */
+        DeveloperAnalogyRun: {
+            /**
+             * @description completed: 끝까지 돌았다(카드가 0장이어도).
+             *     partial: 시간이 다 되거나 오류가 나거나 다른 분석 작업에 양보해 도중에 멈췄다. 그때까지 검사를 통과한 카드는 저장했다(작업이 대체된 SUPERSEDED만 저장하지 않는다).
+             *     skipped: 시작하지 않았다.
+             *     failed: 시작했지만 오류로 카드 없이 끝났다.
+             * @enum {string}
+             */
+            status: "completed" | "partial" | "skipped" | "failed";
+            /**
+             * @description completed면 null. 그 밖에는 이유 코드.
+             *     skipped: TIME_BUDGET(남은 시간 부족) · AI_UNAVAILABLE(AI가 꺼져 있거나 준비되지 않음) · NO_PARAGRAPHS(질의할 문단 없음) · NO_CANDIDATES(다른 주제의 색인된 문단 없음) · CARD_LIMIT(답 대기 카드가 이미 3장) · YIELDED(다른 분석 작업이 기다리고 있어 시작하지 않음).
+             *     partial·failed: 분석 작업의 failureCode와 같은 코드(TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL).
+             *     partial에는 YIELDED(도는 중에 다른 분석 작업이 생겨 멈춤) · SUPERSEDED(이 분석 작업이 대체되거나 취소돼 멈춤. 이 작업의 카드는 게시되지 않아 cards는 0)도 온다.
+             */
+            reason: string | null;
+            /** @description 질의로 쓴 문단 수 */
+            queries: number;
+            /** @description 견준 후보 문단 수 (최상위 주제가 다른 노트의 색인된 문단) */
+            candidates: number;
+            /** @description 이 작업에서 대응 작성을 부른 횟수. 보관해 둔 결과를 다시 쓴 것은 세지 않는다 */
+            attempts: number;
+            /** @description 검사를 통과해 저장한 카드 수 */
+            cards: number;
+            /** @description 흐름이 쓴 시간. skipped면 0 */
+            durationMs: number;
+            /** @description AI가 알려 준 LLM 입력 토큰 합. 알 수 없으면 필드가 없다 */
+            inputTokens?: number;
+            /** @description AI가 알려 준 LLM 출력 토큰 합. 알 수 없으면 필드가 없다 */
+            outputTokens?: number;
+            /** @description 이 작업이 저장한 비슷한 개념 카드에 남은 피드백 기록 수 */
+            feedback?: {
+                understood: number;
+                known: number;
+                confused: number;
+            };
         };
         /** @description AI 호출 한 단계. 요청·응답 원문은 주지 않는다 */
         DeveloperAnalysisStage: {
-            /** @description 단계 식별자 (예 facts:<해시>, derive:<설정 지문>) */
+            /** @description 단계 식별자 (예 facts:<해시>, derive:<설정 지문>). 비슷한 개념 추천 흐름(docs #55, 제안)의 단계는 analogy:로 시작한다 */
             stageKey: string;
-            /** @description 내부 AI operation (예 FACTS · DERIVE) */
+            /** @description 내부 AI operation (예 FACTS · DERIVE · ANALOGY_MAPPINGS) */
             operation: string;
             /** @description 이 단계의 호출 시도 횟수 */
             attempts: number;
@@ -2326,7 +2522,7 @@ export interface components {
              */
             factsCacheHit: boolean | null;
         };
-        /** @description 이 작업이 낸 분석 결과의 집계. 결론·근거 문장은 주지 않는다 */
+        /** @description 이 작업이 낸 분석 결과의 집계. 결론·근거 문장은 주지 않는다. 비슷한 개념 추천(docs #55, 제안)의 결과는 여기에 세지 않고 DeveloperAnalysisJob.analogy에 따로 준다 */
         DeveloperAnalysisResults: {
             /** @description 결과(analysis_result) 수 */
             total: number;
@@ -2361,6 +2557,12 @@ export interface components {
          *     }
          */
         Features: {
+            /**
+             * @description 비슷한 개념 추천(기능 플래그 analogy, docs #55, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). 다른 값과 달리 계정에 따라 다르다:
+             *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. 추천·그래프 응답의 kind·analogy 필드는 이 값이 true인 계정에만 온다
+             */
+            analogyEnabled?: boolean;
             /** @description 전체 그래프 v2(기능 플래그 graph_v2). 기본 false */
             graphV2Enabled: boolean;
             /**
@@ -2390,6 +2592,13 @@ export interface components {
         DeveloperFeature: {
             key: string;
             enabled: boolean;
+            /**
+             * @description 켜졌을 때 적용되는 범위 (docs #55, 팀 확인 전 제안). developers는 개발자 계정만, all은 모든 사용자다.
+             *     범위를 정할 수 있는 플래그(지금은 analogy)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
+             *     enabled=false면 꺼짐, enabled=true + developers면 개발자 계정만, enabled=true + all이면 전체다. 꺼져 있는 동안의 값은 늘 developers다(끌 때 되돌린다)
+             * @enum {string}
+             */
+            audience?: "all" | "developers";
             /** @description 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
             updatedBy: {
                 /** Format: uuid */
@@ -2406,6 +2615,11 @@ export interface components {
          */
         DeveloperFeatureUpdate: {
             enabled: boolean;
+            /**
+             * @description 선택. analogy에만 보낼 수 있다(docs #55, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
+             * @enum {string}
+             */
+            audience?: "all" | "developers";
         };
         /**
          * @description 전체 그래프 v2. 노드는 최상위 주제, 연결(bridge)은 사용자가 답한 추천 하나, pending은 답 대기 추천의 주제 쌍별 개수다.
@@ -2415,6 +2629,7 @@ export interface components {
          *     - 답하지 않았고 근거가 살아 있는 추천은 결론 없이 pending에 주제 쌍별로 센다. 근거를 잃은 답 대기 추천은 거둬 어디에도 넣지 않는다.
          *     - 근거 노트의 주제는 요청 시점에 그 노트가 속한 주제의 최상위 주제다. 노트를 옮기면 연결도 옮겨 간다.
          *     - 수(topics[].*Count, unassigned, summary)는 bridges를 500개로 자르기 전의 전체를 센다. topics[].*Count는 답한 연결만 센다.
+         *     - 비슷한 개념 추천(docs #55, 제안)은 그 기능이 이 사용자에게 켜져 있을 때만 위 규칙대로 연결과 수에 들어간다. 꺼져 있으면 어디에도 세지 않는다.
          */
         BridgeGraph: {
             /** @description 최상위 주제 전부. 사이드바와 같은 sortOrder 순 */
@@ -2488,6 +2703,13 @@ export interface components {
             crossTopic: boolean;
             /** @description 근거 문장이 지금 페이지 본문에 하나라도 없으면 true (근거 소실). 문장을 되돌리면 false로 돌아온다 */
             evidenceLost: boolean;
+            /**
+             * @description 추천 종류 (docs #55, 팀 확인 전 제안). Recommendation.kind와 같은 규칙으로, 비슷한 개념 추천이 이 사용자에게 켜져 있을 때만 온다. 없으면 conclusion으로 본다
+             * @enum {string}
+             */
+            kind?: "conclusion" | "analogy";
+            /** @description kind=analogy인 연결에만 온다. A·B는 이 연결의 a·b와 같은 쪽이다. 이때 conclusion은 공통 발상, a·b의 evidence는 첫 대응 항목의 근거, relatedKeywords는 빈 배열, externalKnowledge는 null이다 */
+            analogy?: components["schemas"]["RecommendationAnalogy"];
         };
         /** @description 답 대기 추천이 이을 주제 쌍과 그 수. 결론은 주지 않는다 */
         BridgePending: {
@@ -4441,6 +4663,34 @@ export interface operations {
             503: components["responses"]["AiUnavailable"];
         };
     };
+    getLatestRecommendationJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 최근 추천 작업 또는 null */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job: components["schemas"]["RecommendationJob"] | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NoteNotFoundOnGet"];
+            500: components["responses"]["Internal"];
+        };
+    };
     getRecommendationJob: {
         parameters: {
             query?: never;
@@ -4796,7 +5046,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy) */
                 key: string;
             };
             cookie?: never;

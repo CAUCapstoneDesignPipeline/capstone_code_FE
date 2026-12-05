@@ -108,9 +108,15 @@ export function demoSet(variant) {
 /**
  * 데모 주제·노트를 저장소에 만들고, 연결 조회와 기능 플래그를 답하는 객체를 돌려준다.
  * 같은 이름의 최상위 주제나 같은 주제 안의 같은 제목 노트가 이미 있으면(--galaxy-demo와 함께 켠 경우) 그것을 쓴다.
- * @param {BridgeStore} store @param {GraphV2Variant} [variant] @param {() => string} [now]
+ * analogy는 --analogy일 때만 있다. 켜져 있으면 모든 연결에 kind를, 비슷한 개념 연결에는 analogy도 준다 (없으면 응답이 이전과 같다)
+ * @param {BridgeStore} store @param {GraphV2Variant} [variant] @param {() => string} [now] @param {{ on: () => boolean } | null} [analogy]
  */
-export function seedBridgesDemo(store, variant = 'default', now = () => new Date().toISOString()) {
+export function seedBridgesDemo(
+  store,
+  variant = 'default',
+  now = () => new Date().toISOString(),
+  analogy = null,
+) {
   const set = demoSet(variant)
 
   /** @param {string} name */
@@ -335,6 +341,7 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
         externalKnowledge: b.externalKnowledge,
         crossTopic,
         evidenceLost: lost,
+        ...(analogy?.on() && { kind: 'conclusion' }),
       })
     }
     // 앱에서 답한 추천 (데모의 답 대기 추천, 앱에서 분석한 추천)
@@ -361,6 +368,8 @@ export function seedBridgesDemo(store, variant = 'default', now = () => new Date
         externalKnowledge: r.card.externalKnowledge,
         crossTopic,
         evidenceLost: !r.intact,
+        ...(analogy?.on() && { kind: r.card.kind ?? 'conclusion' }),
+        ...(r.card.analogy && { analogy: r.card.analogy }),
       })
     }
     bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt) || x.id.localeCompare(y.id))

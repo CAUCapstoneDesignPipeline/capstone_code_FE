@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many --analogy]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -27,12 +27,17 @@
 //   --legacy-topic-colors: 시작할 때 만든 데모 주제의 색 칸(colorSlot)을 비운다. 색 칸이 생기기 전(BE #204 이전) 주제처럼 두고
 //   앱이 브라우저에 기억한 칸을 한 번 PATCH로 올려 보내는지 볼 때 쓴다.
 //   --ai-off: 지금 BE(AI-off)처럼 GET /capabilities가 모두 false, 분석 요청은 503 AI_UNAVAILABLE, 그래프·추천 경로는 404.
+//   --analogy: 비슷한 개념 추천(docs #55, 팀 확인 전 제안)을 켠다. GET /features에 analogyEnabled: true, 추천 작업·목록에 새 결론 카드 뒤로
+//   kind=analogy 카드 3장(이더넷↔CPU 스케줄링, 버퍼 풀 교체↔가상 메모리, ARP 캐시↔TLB. 시작할 때 가짜 노트 5개를 만든다), 그래프 v2 연결의 kind·analogy,
+//   기능 플래그 analogy(GET·PUT /developer/features/analogy, audience), --developer-demo의 작업 상세에 실행 기록을 준다. 자세한 내용은 fakeAnalogy.mjs 맨 위 주석.
+//   플래그를 PUT으로 끄면 analogyEnabled와 모든 kind·analogy·카드가 사라지고 옵션이 없을 때와 같다. 없으면 이 옵션이 생기기 전과 응답이 같다.
 
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { createAnalysisQueue, createConceptRegistry } from './fakeAnalysis.mjs'
 import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat.mjs'
+import { createAnalogyFlag, seedAnalogyDemo } from './fakeAnalogy.mjs'
 import { createDeveloperDemo } from './fakeDeveloper.mjs'
 import { GRAPH_V2_VARIANTS, seedBridgesDemo } from './fakeBridges.mjs'
 import { seedGalaxyDemo } from './fakeGalaxy.mjs'
@@ -125,8 +130,12 @@ function snippet(text, q) {
   return flat.slice(start, start + SNIPPET_LEN)
 }
 
-/** @param {import('./fakeAnalysis.mjs').AnalysisOptions} [analysisOptions] */
-export function createStore(analysisOptions) {
+/**
+ * analogy는 --analogy의 기능 플래그 (fakeAnalogy.mjs createAnalogyFlag). 없으면 비슷한 개념 추천이 없다
+ * @param {import('./fakeAnalysis.mjs').AnalysisOptions} [analysisOptions]
+ * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy]
+ */
+export function createStore(analysisOptions, analogy = null) {
   /** @type {Map<string, Topic>} */
   const topics = new Map()
   /** @type {Map<string, Note>} */
@@ -160,6 +169,7 @@ export function createStore(analysisOptions) {
       allNotes: () => [...notes.values()],
       now,
       topicOf: rootTopicOf,
+      analogy,
     },
     {
       runMs: analysisOptions?.runMs,
@@ -656,7 +666,7 @@ export function createStore(analysisOptions) {
           'CHAT_INPUT_TOO_LARGE',
           '대화가 너무 깁니다. 새 대화로 다시 시작해 주세요.',
         )
-      return chatEvents(body, card.conclusion)
+      return chatEvents(body, card.conclusion, card.analogy)
     },
 
     /** @param {string} jobId */
@@ -804,6 +814,7 @@ function consentRoute(auth, req, parts, body) {
  * @param {ReturnType<typeof seedGalaxyDemo> | null} [galaxy] --galaxy-demo일 때만 있다
  * @param {ReturnType<typeof createDeveloperDemo> | null} [developer] 개발자 조회 합성 데이터
  * @param {ReturnType<typeof seedBridgesDemo> | null} [bridges] --graph-v2-demo일 때만 있다
+ * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy] --analogy일 때만 있다
  * @returns {Reply}
  */
 function route(
@@ -817,6 +828,7 @@ function route(
   galaxy = null,
   developer = null,
   bridges = null,
+  analogy = null,
 ) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
@@ -849,20 +861,48 @@ function route(
   const user = auth.requireUser(req.headers.authorization)
 
   // 기능 플래그 (계약 GET /features). --graph-v2-demo가 아니면 v2는 꺼져 있다
-  if (resource === 'features' && !id && method === 'GET')
-    return {
-      status: 200,
-      body: bridges
-        ? bridges.features()
-        : { graphV2Enabled: false, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
-    }
+  if (resource === 'features' && !id && method === 'GET') {
+    const features = bridges
+      ? bridges.features()
+      : { graphV2Enabled: false, graphV2StarfieldEnabled: false, graphV2SandEnabled: false }
+    // analogyEnabled는 비슷한 개념 추천이 켜져 있을 때만 온다 (꺼져 있으면 필드가 없다)
+    return { status: 200, body: analogy?.on() ? { ...features, analogyEnabled: true } : features }
+  }
 
   // 개발자 기능 플래그 (계약 GET /developer/features, PUT /developer/features/{key}). --graph-v2-demo일 때만 있고,
   // 그때는 --developer-demo 없이도 개발 사용자를 개발자로 본다 (플래그를 켜 보려고 다른 옵션을 함께 줄 필요가 없게)
-  if (resource === 'developer' && id === 'features' && bridges) {
-    if (!sub && method === 'GET') return { status: 200, body: bridges.developerFeatures() }
+  // --analogy만 줘도 있다: 이때 목록은 analogy 행뿐이다 (다른 플래그의 상태는 --graph-v2-demo가 가진다)
+  if (resource === 'developer' && id === 'features' && (bridges || analogy)) {
+    if (!sub && method === 'GET')
+      return {
+        status: 200,
+        body: analogy
+          ? { features: [analogy.row(), ...(bridges?.developerFeatures().features ?? [])] }
+          : bridges?.developerFeatures(),
+      }
+    if (sub === 'analogy' && analogy && method === 'PUT') {
+      const result = analogy.update(body, user)
+      if (result.row) return { status: 200, body: result.row }
+      throw invalid(
+        result.field ?? 'enabled',
+        'invalid',
+        result.message ?? '요청이 올바르지 않습니다.',
+      )
+    }
     if (sub && method === 'PUT') {
-      const result = bridges.setDeveloperFeature(sub, body, user)
+      // audience는 analogy에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
+      const hasAudience =
+        typeof body === 'object' &&
+        body !== null &&
+        'audience' in body &&
+        body.audience !== undefined
+      if (
+        analogy &&
+        hasAudience &&
+        bridges?.developerFeatures().features.some((f) => f.key === sub)
+      )
+        throw invalid('audience', 'invalid', '이 기능 플래그에는 audience를 보낼 수 없습니다.')
+      const result = bridges?.setDeveloperFeature(sub, body, user) ?? null
       if (result === null) throw new HttpError(404, 'NOT_FOUND', '없는 기능 플래그입니다.')
       if (result === 'invalid')
         throw invalid('enabled', 'invalid', 'enabled는 true 또는 false입니다.')
@@ -1000,7 +1040,8 @@ async function readBody(req) {
 
 /**
  * graphV2: --graph-v2-demo의 변형 (fakeBridges.mjs). 없으면 전체 그래프 v2와 기능 플래그 API가 없다
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean }} [options]
+ * analogy: --analogy (비슷한 개념 추천, fakeAnalogy.mjs). 없으면 이 기능이 생기기 전과 응답이 같다
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1009,16 +1050,22 @@ export function createMockServer({
   developer: developerMode,
   graphV2,
   legacyTopicColors = false,
+  analogy: analogyOn = false,
 } = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
-  const store = createStore(analysis)
+  const analogy = analogyOn ? createAnalogyFlag(now) : null
+  const store = createStore(analysis, analogy)
   const auth = createAuth()
-  const developer = developerMode ? createDeveloperDemo(developerMode === 'empty') : null
+  const developer = developerMode
+    ? createDeveloperDemo(developerMode === 'empty', analogy !== null)
+    : null
   // Galaxy 데모: 주제·노트를 저장소에 넣고, 주제 계층은 저장소에서, 키워드는 고정 데이터로 답한다 (fakeGalaxy.mjs)
   const galaxy = analysis?.galaxyDemo ? seedGalaxyDemo(store) : null
   // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고(Galaxy 데모와 이름이 같으면 그것을 쓴다), 연결은 요청마다 저장소에서 만든다
-  const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now) : null
+  const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now, analogy) : null
+  // 비슷한 개념 추천 데모: 가짜 노트와 카드 3장 (위의 데모와 같은 이름의 주제·노트가 있으면 그것을 쓴다)
+  if (analogy) seedAnalogyDemo(store)
   // 데모 주제를 색 칸이 생기기 전 주제처럼 둔다 (앱이 브라우저에 기억한 칸을 한 번 올려 보내는지 본다)
   if (legacyTopicColors) store.forgetTopicColors()
 
@@ -1059,6 +1106,7 @@ export function createMockServer({
         galaxy,
         developer,
         bridges,
+        analogy,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -1146,12 +1194,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     analysis,
     graphV2,
     legacyTopicColors: argv.includes('--legacy-topic-colors'),
+    analogy: argv.includes('--analogy'),
     developer: argv.includes('--developer-empty')
       ? 'empty'
       : argv.includes('--developer-demo')
         ? 'demo'
-        : // --graph-v2-demo만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
-          graphV2
+        : // --graph-v2-demo·--analogy만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
+          graphV2 || argv.includes('--analogy')
           ? 'empty'
           : undefined,
   }).listen(port, '127.0.0.1', () => {
@@ -1161,6 +1210,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (graphV2)
       console.log(
         `전체 그래프 v2 데모 (${graphV2}). 플래그 graph_v2는 꺼져 있다: PUT /developer/features/graph_v2 {"enabled":true}로 켠다.`,
+      )
+    if (argv.includes('--analogy'))
+      console.log(
+        '비슷한 개념 추천 데모. 플래그 analogy는 켜져 있다: PUT /developer/features/analogy {"enabled":false}로 끈다.',
       )
     console.log('데이터는 메모리에만 있다. 끄면 사라진다.')
   })

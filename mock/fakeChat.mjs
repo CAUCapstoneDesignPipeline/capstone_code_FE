@@ -38,15 +38,19 @@ export function invalidChatRequest(input) {
  * 보낼 SSE 이벤트들. conclusion은 카드의 결론이다.
  * @param {{ conversationId?: string, messages: { role: string, content: string }[] }} body
  * @param {string} conclusion
+ * @param {{ idea: string, difference: string, mappings: { itemA: string, itemB: string }[] } | undefined} [analogy]
+ *   비슷한 개념 카드(--analogy)면 그 내용. 있으면 첫 답이 대응 항목과 다른 점을 말한다
  * @returns {{ event: string, data: unknown }[]}
  */
-export function chatEvents(body, conclusion) {
+export function chatEvents(body, conclusion, analogy) {
   const last = body.messages[body.messages.length - 1].content
   const turn = Math.ceil(body.messages.length / 2)
   const answer =
-    turn === 1
-      ? `쉽게 말하면, ${conclusion}\n\n두 노트의 근거 문장이 같은 키워드로 이어져 있어서 함께 보면 새로운 연결이 보입니다. (가짜 서버의 예시 답)`
-      : `'${last.slice(0, 40)}'에 대한 예시 답입니다. 실제 답은 AI 챗봇이 카드의 근거를 바탕으로 만듭니다. (가짜 서버, ${turn}번째 답)`
+    turn === 1 && analogy
+      ? `쉽게 말하면, ${analogy.idea}\n\n대응은 ${analogy.mappings.map((m) => `${m.itemA} ↔ ${m.itemB}`).join(', ')}입니다. 다른 점은, ${analogy.difference} (가짜 서버의 예시 답)`
+      : turn === 1
+        ? `쉽게 말하면, ${conclusion}\n\n두 노트의 근거 문장이 같은 키워드로 이어져 있어서 함께 보면 새로운 연결이 보입니다. (가짜 서버의 예시 답)`
+        : `'${last.slice(0, 40)}'에 대한 예시 답입니다. 실제 답은 AI 챗봇이 카드의 근거를 바탕으로 만듭니다. (가짜 서버, ${turn}번째 답)`
   const chunks = answer.match(/[\s\S]{1,6}/g) ?? []
   const interrupt = last.includes('끊김')
   /** @type {{ event: string, data: unknown }[]} */

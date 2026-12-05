@@ -3,7 +3,12 @@
 // 계약: docs `api/openapi.yaml`의 `GET /graph/bridges`, 스키마 `BridgeGraph`. 포함 규칙은 docs `api/rules.md`의 "전체 그래프 v2 연결".
 // 기능 플래그 graph_v2가 꺼져 있으면 404 NOT_FOUND다.
 import { request } from './client'
-import type { ExternalKnowledge, RecommendationEvidence } from './types'
+import type {
+  ExternalKnowledge,
+  RecommendationAnalogy,
+  RecommendationEvidence,
+  RecommendationKind,
+} from './types'
 
 /** 미분류를 가리키는 주제 id (`BridgeTopicRef.id`). Galaxy의 UNASSIGNED_TOPIC_ID와 같은 값이다 */
 export const BRIDGE_UNASSIGNED_ID = 'none'
@@ -59,6 +64,12 @@ export interface Bridge {
   crossTopic: boolean
   /** 근거 문장이 지금 본문에 하나라도 없다 (근거 소실). 지우지 않고 남긴다 */
   evidenceLost: boolean
+  /**
+   * 추천 종류 (docs #55, 팀 확인 전 제안). 비슷한 개념 추천이 이 계정에 켜져 있을 때만 온다. 없으면 conclusion이다
+   */
+  kind?: RecommendationKind
+  /** kind=analogy인 연결에만 온다. A·B는 이 연결의 a·b와 같은 쪽이고, conclusion은 공통 발상이다 */
+  analogy?: RecommendationAnalogy
 }
 
 /** 답 대기 추천이 이을 주제 쌍과 그 수 (확인 전 연결). 결론은 오지 않는다. a.id <= b.id */

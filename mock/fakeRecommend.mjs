@@ -11,6 +11,7 @@
 // 외부 지식은 지금 AI가 만들지 않아 기본은 null이다 (AI #19). external 옵션을 켜면 예시 외부 지식을 준다.
 
 import { createHash, randomUUID } from 'node:crypto'
+import { analogyEvidences, swapAnalogy } from './fakeAnalogy.mjs'
 
 const BOLD = /\*\*(?=\S)(.+?)(?<=\S)\*\*/g
 const SENTENCE = /[^\n.!?]+(?:[.!?]+|$)/gm
@@ -166,13 +167,17 @@ const FINAL = new Set(['understood', 'known'])
 
 /** 노트별 추천 작업이 돌려주는 카드 수 (계약: 한 작업에 최대 5개) */
 const JOB_CARD_LIMIT = 5
+/** 비슷한 개념 추천은 따로 최대 3개 (계약: 새 결론 추천의 5개와 별개) */
+const ANALOGY_CARD_LIMIT = 3
 
 /**
  * 추천 작업. 같은 노트에 끝나지 않은 작업이 있으면 그 작업을 돌려준다. runMs 뒤에 끝난다.
  * 끝난 작업의 recommendations는 조회할 때 그 노트가 근거인 답할 수 있는 추천이다 (docs api/rules.md "추천 노출과 답").
  * outcome은 추천 있음 RECOMMENDED · 없음 NO_RECOMMENDATIONS. fail이면 RECOMMENDATION_FAILED + 빈 배열로 끝난다 (--fail-analysis).
  * @param {{ getNote: (id: string) => NoteLike | undefined, allNotes: () => NoteLike[], now: () => string,
- *   topicOf?: (noteId: string) => { id: string, name: string } }} deps topicOf는 노트의 지금 최상위 주제 (미분류는 none)
+ *   topicOf?: (noteId: string) => { id: string, name: string }, analogy?: { on: () => boolean } | null }} deps
+ *   topicOf는 노트의 지금 최상위 주제 (미분류는 none). analogy는 --analogy일 때만 있다: 켜져 있으면 모든 카드에 kind를 주고
+ *   비슷한 개념 카드(kind=analogy)를 보인다. 없거나 꺼져 있으면 비슷한 개념 카드는 없는 추천과 같고 kind·analogy도 어디에도 없다
  * @param {{ runMs?: number, fail?: boolean, external?: boolean }} [options]
  */
 export function createRecommendationQueue(deps, options = {}) {
@@ -195,12 +200,19 @@ export function createRecommendationQueue(deps, options = {}) {
   const createdAt = new Map()
   const unassigned = { id: 'none', name: '미분류' }
 
-  /** 근거 문장이 모두 지금 본문에 그대로 있는지 (노트가 지워졌으면 false) @param {any} card */
+  /** 비슷한 개념 추천이 이 사용자에게 켜져 있다 */
+  const analogyOn = () => deps.analogy?.on() === true
+  /** 꺼져 있을 때의 비슷한 개념 카드: 없는 추천과 같다 (조회·답·챗봇 모두 404) @param {any} card */
+  const hidden = (card) => card.kind === 'analogy' && !analogyOn()
+
+  /** 근거 문장이 모두 지금 본문에 그대로 있는지 (노트가 지워졌으면 false). 비슷한 개념 카드는 대응 항목의 근거도 모두 본다 @param {any} card */
   function intact(card) {
-    return [card.evidenceA, card.evidenceB].every((/** @type {Evidence} */ e) => {
-      const note = deps.getNote(e.noteId)
-      return note !== undefined && note.body.includes(e.quote)
-    })
+    return [card.evidenceA, card.evidenceB, ...analogyEvidences(card)].every(
+      (/** @type {Evidence} */ e) => {
+        const note = deps.getNote(e.noteId)
+        return note !== undefined && note.body.includes(e.quote)
+      },
+    )
   }
 
   /** 카드의 근거 offset·제목·version을 지금 노트에 맞춘다 @param {Evidence} e */
@@ -217,8 +229,25 @@ export function createRecommendationQueue(deps, options = {}) {
     }
   }
 
-  /** 두 근거 노트 (순서 없이) @param {any} card */
-  const pairOf = (card) => [card.evidenceA.noteId, card.evidenceB.noteId].sort().join('|')
+  /** 비슷한 개념 카드의 근거를 지금 노트에 맞춘다 (카드 자체는 그대로) @param {any} card */
+  const freshAnalogy = (card) => ({
+    ...card.analogy,
+    mappings: card.analogy.mappings.map((/** @type {any} */ m) => ({
+      ...m,
+      evidenceA: current(m.evidenceA),
+      evidenceB: current(m.evidenceB),
+    })),
+  })
+
+  /** 두 근거 노트 (순서 없이). 종류가 다르면 다른 추천이라 answeredSameNotes도 같은 종류끼리만 센다 @param {any} card */
+  const pairOf = (card) =>
+    [
+      card.kind === 'analogy' ? 'analogy' : 'conclusion',
+      card.evidenceA.noteId,
+      card.evidenceB.noteId,
+    ]
+      .sort()
+      .join('|')
 
   /** 답할 수 있는 추천: 최종 답이 없고 근거가 살아 있다. 새로 나온 순 */
   function open() {
@@ -232,7 +261,7 @@ export function createRecommendationQueue(deps, options = {}) {
     for (const [id, card] of cards) {
       const action = feedback.get(id) ?? null
       if (action !== null && action !== 'confused') continue
-      if (!intact(card)) continue
+      if (hidden(card) || !intact(card)) continue
       const evidenceA = current(card.evidenceA)
       const evidenceB = current(card.evidenceB)
       out.push({
@@ -240,6 +269,8 @@ export function createRecommendationQueue(deps, options = {}) {
         freshness: 'current',
         evidenceA,
         evidenceB,
+        ...(analogyOn() && { kind: card.kind ?? 'conclusion' }),
+        ...(card.analogy && { analogy: freshAnalogy(card) }),
         status: action === 'confused' ? 'confused' : 'pending',
         topicA: deps.topicOf?.(evidenceA.noteId) ?? unassigned,
         topicB: deps.topicOf?.(evidenceB.noteId) ?? unassigned,
@@ -258,7 +289,12 @@ export function createRecommendationQueue(deps, options = {}) {
         ({ status: _s, topicA: _a, topicB: _b, createdAt: _c, answeredSameNotes: _n, ...card }) =>
           card.evidenceA.noteId === noteId
             ? card
-            : { ...card, evidenceA: card.evidenceB, evidenceB: card.evidenceA },
+            : {
+                ...card,
+                evidenceA: card.evidenceB,
+                evidenceB: card.evidenceA,
+                ...(card.analogy && { analogy: swapAnalogy(card.analogy) }),
+              },
       )
   }
 
@@ -316,7 +352,7 @@ export function createRecommendationQueue(deps, options = {}) {
      */
     feedback(recommendationId, action) {
       const card = cards.get(recommendationId)
-      if (!feedback.has(recommendationId) || !card) return 'missing'
+      if (!feedback.has(recommendationId) || !card || hidden(card)) return 'missing'
       if (!intact(card)) return 'stale'
       const before = feedback.get(recommendationId)
       if (before && FINAL.has(before)) return before === action ? 'ok' : 'conflict'
@@ -370,7 +406,8 @@ export function createRecommendationQueue(deps, options = {}) {
       for (const [id, card] of cards) {
         const action = feedback.get(id)
         if (action !== 'confused' && action !== 'understood') continue
-        if (!intact(card)) continue
+        // 비슷한 개념 추천은 경로 키워드가 없어 주제 그래프의 지식 노드에 넣지 않는다
+        if (card.kind === 'analogy' || !intact(card)) continue
         out.push({ card, understanding: action })
       }
       return out
@@ -387,12 +424,17 @@ export function createRecommendationQueue(deps, options = {}) {
       const out = []
       for (const [id, card] of cards) {
         const action = feedback.get(id)
-        if (!action) continue
+        if (!action || hidden(card)) continue
         const exists = [card.evidenceA, card.evidenceB].every(
           (/** @type {Evidence} */ e) => deps.getNote(e.noteId) !== undefined,
         )
         out.push({
-          card: { ...card, evidenceA: current(card.evidenceA), evidenceB: current(card.evidenceB) },
+          card: {
+            ...card,
+            evidenceA: current(card.evidenceA),
+            evidenceB: current(card.evidenceB),
+            ...(card.analogy && { analogy: freshAnalogy(card) }),
+          },
           action,
           answeredAt: answeredAt.get(id) ?? deps.now(),
           intact: intact(card),
@@ -404,7 +446,8 @@ export function createRecommendationQueue(deps, options = {}) {
 
     /** 마지막으로 준 추천 카드 (챗봇이 카드 내용을 채울 때 쓴다) @param {string} recommendationId */
     find(recommendationId) {
-      return cards.get(recommendationId)
+      const card = cards.get(recommendationId)
+      return card && hidden(card) ? undefined : card
     },
 
     /** @param {string} jobId */
@@ -412,7 +455,12 @@ export function createRecommendationQueue(deps, options = {}) {
       const job = jobs.get(jobId)
       if (!job) return undefined
       if (job.status !== 'completed' || job.outcome === 'RECOMMENDATION_FAILED') return { ...job }
-      const recommendations = cardsFor(job.noteId).slice(0, JOB_CARD_LIMIT)
+      const mine = cardsFor(job.noteId)
+      // 켜져 있으면 새 결론 추천 최대 5개 뒤에 비슷한 개념 추천 최대 3개 (옵션이 없으면 비슷한 개념 카드가 없어 앞의 5개만 남는다)
+      const recommendations = [
+        ...mine.filter((r) => r.kind !== 'analogy').slice(0, JOB_CARD_LIMIT),
+        ...mine.filter((r) => r.kind === 'analogy').slice(0, ANALOGY_CARD_LIMIT),
+      ]
       return {
         ...job,
         outcome: recommendations.length > 0 ? 'RECOMMENDED' : 'NO_RECOMMENDATIONS',

@@ -25,6 +25,27 @@ export interface DeveloperAnalysisStage {
   completed: boolean
   createdAt: string
 }
+/** 비슷한 개념 추천 흐름이 한 분석 작업에서 어떻게 끝났는지 (docs #55, 팀 확인 전 제안). 문단·근거·카드 내용은 오지 않는다 */
+export interface DeveloperAnalogyRun {
+  /** completed 끝까지 돌았다 · partial 도중에 멈췄다(카드는 저장) · skipped 시작하지 않았다 · failed 오류로 카드 없이 끝났다 */
+  status: 'completed' | 'partial' | 'skipped' | 'failed'
+  /** completed면 null. 그 밖에는 이유 코드(TIME_BUDGET · AI_UNAVAILABLE · NO_PARAGRAPHS · NO_CANDIDATES · CARD_LIMIT · YIELDED · SUPERSEDED · TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL) */
+  reason: string | null
+  /** 질의로 쓴 문단 수 */
+  queries: number
+  /** 견준 후보 문단 수 */
+  candidates: number
+  /** 대응 작성을 부른 횟수 (최대 6) */
+  attempts: number
+  /** 검사를 통과해 저장한 카드 수 (최대 3) */
+  cards: number
+  durationMs: number
+  /** AI가 알려 준 토큰 합. 알 수 없으면 필드가 없다 */
+  inputTokens?: number
+  outputTokens?: number
+  /** 이 작업이 저장한 비슷한 개념 카드에 남은 피드백 기록 수 */
+  feedback?: { understood: number; known: number; confused: number }
+}
 export interface DeveloperAnalysisJob extends DeveloperAnalysisJobSummary {
   extractor: string
   deadline: string | null
@@ -35,6 +56,8 @@ export interface DeveloperAnalysisJob extends DeveloperAnalysisJobSummary {
     recommendable: number
     feedback: { understood: number; known: number; confused: number }
   }
+  /** 비슷한 개념 추천 흐름을 따져 본 작업에만 온다. 플래그를 끈 뒤에도 온다 */
+  analogy?: DeveloperAnalogyRun
 }
 export interface DeveloperJobListParams {
   status?: DeveloperJobStatus

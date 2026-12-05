@@ -4,8 +4,13 @@
 // 스키마 `Features`, `DeveloperFeature`. Galaxy·개발자 API처럼 공개 계약의 타입을 이곳에 둔다.
 import { request } from './client'
 
-/** 로그인 사용자에게 보일 기능. 값은 모든 사용자에게 같다 */
+/** 로그인 사용자에게 보일 기능. analogyEnabled만 계정에 따라 다르고 나머지는 모든 사용자에게 같다 */
 export interface Features {
+  /**
+   * 비슷한 개념 추천(기능 플래그 analogy, docs #55, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 추천·그래프 응답의 kind·analogy도 이때만 온다
+   */
+  analogyEnabled?: boolean
   /** 전체 그래프 v2 (기능 플래그 graph_v2). 꺼져 있으면 사이드바 항목이 없고 `GET /graph/bridges`는 404다 */
   graphV2Enabled: boolean
   /** 전체 그래프 v2의 다크 모드 3D 별 무리 배경 (기능 플래그 graph_v2_starfield). graph_v2와 따로 켜고 끈다 */
@@ -17,10 +22,23 @@ export interface Features {
 /** 개발자 대시보드가 다루는 기능 플래그 이름 */
 export type FeatureKey = 'graph_v2' | 'graph_v2_sand' | 'graph_v2_starfield'
 
+/** 비슷한 개념 추천 플래그 (docs #55, 팀 확인 전 제안). 스위치 화면이 아직 다루지 않아 FeatureKey에는 넣지 않았다 */
+export type AnalogyFeatureKey = 'analogy'
+
+/** PUT /developer/features/{key}에 보낼 수 있는 이름 */
+export type DeveloperFeatureKey = FeatureKey | AnalogyFeatureKey
+/**
+ * 켜졌을 때 적용되는 범위 (analogy에만 있다). developers는 개발자 계정만, all은 모든 사용자.
+ * 꺼짐 = enabled false, 개발자 계정만 = enabled true + developers, 전체 = enabled true + all
+ */
+export type FeatureAudience = 'all' | 'developers'
+
 /** 기능 플래그 하나 (개발자용) */
 export interface DeveloperFeature {
   key: string
   enabled: boolean
+  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
+  audience?: FeatureAudience
   /** 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
   updatedBy: { id: string; email: string | null } | null
   updatedAt: string
@@ -35,9 +53,17 @@ export function listDeveloperFeatures(signal?: AbortSignal) {
   return request<{ features: DeveloperFeature[] }>('GET', '/developer/features', { signal })
 }
 
-/** 모든 사용자에게 한꺼번에 적용된다. 바뀐 플래그를 돌려준다. 없는 key는 404 NOT_FOUND, 개발자 계정이 아니면 403 FORBIDDEN */
-export function setDeveloperFeature(key: FeatureKey, enabled: boolean) {
+/**
+ * 기본은 모든 사용자에게 한꺼번에 적용된다. 바뀐 플래그를 돌려준다. 없는 key는 404 NOT_FOUND, 개발자 계정이 아니면 403 FORBIDDEN.
+ * audience는 analogy에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
+ * 끌 때(enabled=false)는 무엇을 보내도 서버가 developers로 되돌린다. 그래서 전체로 넓힐 때마다 audience: 'all'을 함께 보낸다
+ */
+export function setDeveloperFeature(
+  key: DeveloperFeatureKey,
+  enabled: boolean,
+  audience?: FeatureAudience,
+) {
   return request<DeveloperFeature>('PUT', `/developer/features/${encodeURIComponent(key)}`, {
-    body: { enabled },
+    body: audience === undefined ? { enabled } : { enabled, audience },
   })
 }
