@@ -210,6 +210,32 @@ describe('그래프 v2 패널의 카드 (waitingForSelection)', () => {
       ['r2', 'db', 'p'],
     ])
   })
+
+  it('비슷한 개념 카드를 돌리면 대응 항목·근거·제목 경로의 A·B도 함께 돌린다', () => {
+    // openAnalogy는 A = 네트워크(이더넷), B = 운영체제(CPU 스케줄링)
+    const [flipped] = waitingForSelection([openAnalogy()], {}, { kind: 'topic', id: 'os' })
+    expect(flipped.evidenceA.noteId).toBe(SCHEDULING_ID)
+    expect(flipped.analogy?.headingPathA).toEqual(ANALOGY.headingPathB)
+    expect(flipped.analogy?.headingPathB).toEqual(ANALOGY.headingPathA)
+    expect(flipped.analogy?.mappings.map((m) => [m.itemA, m.itemB])).toEqual([
+      ['CPU', '버스'],
+      ['time quantum', '프레임 길이 상한 1500바이트'],
+    ])
+    expect(flipped.analogy?.mappings.every((m) => m.evidenceA.noteId === SCHEDULING_ID)).toBe(
+      true,
+    )
+    expect(flipped.analogy?.idea).toBe(ANALOGY.idea)
+    // 돌리지 않는 쪽(A 주제를 고름, 선을 고름)은 그대로
+    const [kept] = waitingForSelection([openAnalogy()], {}, { kind: 'topic', id: 'net' })
+    expect(kept.analogy).toBe(ANALOGY)
+    const [link] = waitingForSelection(
+      [openAnalogy()],
+      {},
+      { kind: 'link', id: topicPairId('net', 'os') },
+    )
+    expect(link.analogy).toBe(ANALOGY)
+    expect(link.evidenceA.noteId).toBe(ETHERNET_ID)
+  })
 })
 
 describe('같은 두 노트 묶음 (#110)', () => {
