@@ -1,0 +1,81 @@
+/* 칸의 경계선 (#116). 보이는 선(2)보다 넓게(8) 잡아 쉽게 집히게 한다 */
+.handle {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* 겹쳐 띄운 칸(z 30)보다 위 */
+.handle.overlay {
+  z-index: 31;
+}
+
+.handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+}
+
+.handle:hover::after,
+.handle:focus-visible::after,
+.dragging::after {
+  background: var(--color-border-ghost);
+}
+
+.handle:focus-visible {
+  outline: none;
+}
+
+.handle:focus-visible::after,
+.dragging::after {
+  background: var(--color-ink-muted);
+}
+
+/* 지나가기만 할 때 깜박이지 않게 잠시 뒤에 선을 보인다 */
+@media (prefers-reduced-motion: no-preference) {
+  .handle::after {
+    transition: background-color var(--duration-fast) var(--ease-out);
+  }
+
+  .handle:hover::after {
+    transition-delay: 100ms;
+  }
+}
+
+/* 끄는 동안: 커서가 경계선을 벗어나도 좌우 화살표로 두고 글자를 선택하지 않는다 */
+:global(html.resizing-panel),
+:global(html.resizing-panel *) {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* 경계선 안내: 진한 배경, 동작 이름은 굵게 */
+.tip {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-control);
+  background: var(--color-ink);
+  box-shadow: var(--shadow-float);
+  color: color-mix(in srgb, var(--color-canvas) 65%, transparent);
+  font: var(--text-ui-caption);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.tip strong {
+  color: var(--color-canvas);
+  font-weight: 600;
+}

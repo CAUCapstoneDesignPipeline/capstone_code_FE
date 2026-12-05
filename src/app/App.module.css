@@ -8,14 +8,42 @@
   /* 행 높이를 화면에 고정한다. 없으면 긴 노트만큼 행이 늘어나 편집기·패널이 각자 스크롤하지 않고 화면 전체가 밀린다. */
   grid-template-rows: minmax(0, 1fr);
   height: 100vh;
-  /* 좁은 창에서 가운데(편집기·그래프 캔버스)가 0으로 줄지 않게 한다. 양쪽 칸을 다 펴도 가운데에 400을 남기고, 그보다 좁으면 가로로 스크롤한다. */
-  min-width: calc(var(--layout-sidebar-width) + var(--layout-panel-width) + 400px);
+  /* 가운데(편집기·그래프 캔버스)의 최소 너비 400은 칸 너비를 줄여 지킨다 (panelLayout.ts의 fitWidths).
+     창이 좁으면 칸을 접어 두므로 가로로 스크롤하지 않는다. */
 }
 
 /* 접으면 가운데가 그 폭까지 쓴다. 가운데 상단 막대들은 펴기 버튼(28) + 사이 8만큼 그쪽 끝을 비운다. */
 .sidebarCollapsed {
   --sidebar-column: 0px;
   --sidebar-expand-space: 36px;
+}
+
+/* 좁은 창에서 편 칸: 가운데를 밀지 않고 위에 겹쳐 띄운다 (#116) */
+.sidebarOverlay .sidebar,
+.panelOverlay .panel {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  box-shadow: var(--shadow-float);
+}
+
+.sidebarOverlay .sidebar {
+  left: 0;
+  width: var(--layout-sidebar-width);
+}
+
+.panelOverlay .panel {
+  right: 0;
+  width: var(--layout-panel-width);
+}
+
+/* 겹쳐 띄운 칸 바깥: 누르면 닫는다 */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: color-mix(in srgb, var(--color-ink) 12%, transparent);
 }
 
 /* 패널을 접었거나 그래프 화면이라 숨겼을 때 */

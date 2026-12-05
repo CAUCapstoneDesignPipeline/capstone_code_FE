@@ -1,5 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { Button, PanelToggleButton } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
@@ -23,7 +32,17 @@ import { cardsForNote } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
 import { GRAPH_V2_OFF_MESSAGE, graphV2Lost, type GraphMode } from './graphMode'
-import { useCollapsible } from './useCollapsible'
+import {
+  dragMax,
+  fitWidths,
+  isMacPlatform,
+  overlayWidth,
+  shortcutLabel,
+  shortcutSide,
+  type Side,
+} from './panelLayout'
+import { ResizeHandle } from './ResizeHandle'
+import { usePanelSide, useViewportWidth } from './usePanelSide'
 
 // 그래프 화면은 Cytoscape가 커서(약 400KB) 열 때 따로 불러온다.
 const GraphView = lazy(() =>
@@ -49,20 +68,83 @@ export function App() {
   const [discoverOpen, setDiscoverOpen] = useState(false)
   /** "발견"에서 고른 추천. 패널이 그 카드를 맨 앞에 두고 보인다 */
   const [panelFocus, setPanelFocus] = useState<PanelFocus | null>(null)
+  // 양옆 칸 (#116): 경계선을 끌어 너비를 바꾸고, 좁은 창에서는 접어 두었다가 펴면 가운데 위에 겹쳐 띄운다
+  const viewportWidth = useViewportWidth()
+  // 칸 상태와 ref를 나눠 둔다 (렌더 중에 ref가 든 객체를 읽지 않게)
   const {
-    collapsed: sidebarCollapsed,
-    setCollapsed: setSidebarCollapsed,
+    containerRef: sidebarRef,
     collapseRef: collapseSidebarRef,
     expandRef: expandSidebarRef,
-  } = useCollapsible('sidebar')
+    ...sidebar
+  } = usePanelSide('sidebar', viewportWidth)
   const {
-    collapsed: panelCollapsed,
-    setCollapsed: setPanelCollapsed,
+    containerRef: panelRef,
     collapseRef: collapsePanelRef,
     expandRef: expandPanelRef,
-  } = useCollapsible('panel')
+    ...panel
+  } = usePanelSide<HTMLDivElement>('panel', viewportWidth)
+  const mac = isMacPlatform()
   // 그래프 화면은 오른쪽에 자기 정보 패널이 있어 추천 패널을 숨긴다 (접힘 상태는 그대로 둔다).
-  const panelHidden = panelCollapsed || graphOpen
+  const panelPlacement = graphOpen ? 'hidden' : panel.placement
+  const panelCollapsed = panel.placement === 'hidden'
+  const panelHidden = panelPlacement === 'hidden'
+  const fitted = fitWidths(
+    viewportWidth,
+    sidebar.placement === 'docked' ? sidebar.width : null,
+    panelPlacement === 'docked' ? panel.width : null,
+  )
+  const sidebarWidth =
+    sidebar.placement === 'overlay'
+      ? overlayWidth('sidebar', sidebar.width, viewportWidth)
+      : (fitted.sidebar ?? sidebar.width)
+  const panelWidth =
+    panelPlacement === 'overlay'
+      ? overlayWidth('panel', panel.width, viewportWidth)
+      : (fitted.panel ?? panel.width)
+  const overlayOpen = sidebar.placement === 'overlay' || panelPlacement === 'overlay'
+
+  /** 칸을 편다. 겹쳐 띄우는 칸은 한 번에 하나만 둔다 */
+  function openSide(side: Side, moveFocus = true) {
+    const [me, other] = side === 'sidebar' ? [sidebar, panel] : [panel, sidebar]
+    if (other.placement === 'overlay') other.setOpen(false, { moveFocus: false })
+    me.setOpen(true, { moveFocus })
+  }
+
+  function closeOverlays() {
+    if (sidebar.placement === 'overlay') sidebar.setOpen(false, { moveFocus: false })
+    if (panel.placement === 'overlay') panel.setOpen(false, { moveFocus: false })
+  }
+
+  /** ⌘\ · ⌘⇧\: 초점은 그대로 두고 접거나 편다 (접는 칸 안에 초점이 있었으면 펴기 버튼으로 옮긴다) */
+  function toggleSide(side: Side) {
+    if (side === 'panel' && graphOpen) return
+    const me = side === 'sidebar' ? sidebar : panel
+    if (me.open) me.setOpen(false, { moveFocus: false })
+    else openSide(side, false)
+  }
+  const toggleSideRef = useRef(toggleSide)
+  useEffect(() => {
+    toggleSideRef.current = toggleSide
+  })
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.repeat) return
+      const side = shortcutSide(e, isMacPlatform())
+      if (!side) return
+      e.preventDefault()
+      toggleSideRef.current(side)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  /** 겹쳐 띄운 칸은 Esc로 닫는다 */
+  function closeOnEscape(e: ReactKeyboardEvent, side: Side) {
+    const me = side === 'sidebar' ? sidebar : panel
+    if (e.key !== 'Escape' || e.defaultPrevented || me.placement !== 'overlay') return
+    e.preventDefault()
+    me.setOpen(false)
+  }
   /** 사이드바 트리에 새 주제 입력칸을 띄웠는지 (사이드바 아래 버튼·빈 화면 버튼 공통) */
   const [addingTopic, setAddingTopic] = useState(false)
   const createNote = useCreateUntitledNote()
@@ -117,6 +199,8 @@ export function App() {
     panelCollapsed && !graphOpen ? visibleIds.filter((id) => !sameNote || !seen.has(id)).length : 0
 
   function show(target: Target) {
+    // 좁은 창에서 겹쳐 띄운 사이드바로 다른 화면을 골랐으면 닫아 가운데를 보인다
+    if (sidebar.placement === 'overlay') sidebar.setOpen(false, { moveFocus: false })
     if (target.kind === 'graph') {
       setGraphMode(target.mode)
       setDiscoverOpen(false)
@@ -173,7 +257,7 @@ export function App() {
     const [card] = cardsForNote([r], noteId)
     setEvidenceRequest((prev) => ({ evidence: r.evidenceA, seq: (prev?.seq ?? 0) + 1 }))
     setPanelFocus((prev) => ({ noteId, card, seq: (prev?.seq ?? 0) + 1 }))
-    setPanelCollapsed(false)
+    openSide('panel')
     go({ kind: 'note', noteId })
   }
 
@@ -190,15 +274,28 @@ export function App() {
       <div
         className={[
           styles.app,
-          sidebarCollapsed && styles.sidebarCollapsed,
-          panelHidden && styles.panelHidden,
+          sidebar.placement !== 'docked' && styles.sidebarCollapsed,
+          sidebar.placement === 'overlay' && styles.sidebarOverlay,
+          panelPlacement !== 'docked' && styles.panelHidden,
+          panelPlacement === 'overlay' && styles.panelOverlay,
           panelCollapsed && !graphOpen && styles.panelExpandable,
         ]
           .filter(Boolean)
           .join(' ')}
+        style={
+          {
+            '--layout-sidebar-width': `${sidebarWidth}px`,
+            '--layout-panel-width': `${panelWidth}px`,
+          } as CSSProperties
+        }
       >
         {/* 접어도 내리지 않고 숨긴다. 검색어·펼친 주제가 그대로 남는다. */}
-        <aside className={styles.sidebar} hidden={sidebarCollapsed}>
+        <aside
+          ref={sidebarRef}
+          className={styles.sidebar}
+          hidden={sidebar.placement === 'hidden'}
+          onKeyDown={(e) => closeOnEscape(e, 'sidebar')}
+        >
           <Sidebar
             selectedNoteId={selectedNoteId}
             graphMode={graphMode}
@@ -211,18 +308,18 @@ export function App() {
             onAddingTopicChange={setAddingTopic}
             onCreateNote={createNoteIn}
             creatingNote={createNote.isPending}
-            onCollapse={() => setSidebarCollapsed(true)}
+            onCollapse={() => sidebar.setOpen(false)}
             collapseRef={collapseSidebarRef}
           />
         </aside>
         <main className={styles.main}>
-          {sidebarCollapsed && (
+          {sidebar.placement === 'hidden' && (
             <PanelToggleButton
               ref={expandSidebarRef}
               icon="panel-left-open"
               label="사이드바 펼치기"
               className={`${styles.expandButton} ${styles.expandSidebar}`}
-              onClick={() => setSidebarCollapsed(false)}
+              onClick={() => openSide('sidebar')}
             />
           )}
           {panelCollapsed && !graphOpen && (
@@ -235,7 +332,7 @@ export function App() {
                   : '패널 펼치기'
               }
               className={`${styles.expandButton} ${styles.expandPanel}`}
-              onClick={() => setPanelCollapsed(false)}
+              onClick={() => openSide('panel')}
             />
           )}
           {panelCollapsed && !graphOpen && newRecommendations > 0 && (
@@ -285,16 +382,49 @@ export function App() {
           )}
         </main>
         {/* 노트를 열지 않아도 보인다. 그래프 화면에서는 숨긴다 (W3-13). 숨겨도 내리지 않아 챗봇 대화가 남는다. */}
-        <div className={styles.panel} hidden={panelHidden}>
+        <div
+          ref={panelRef}
+          className={styles.panel}
+          hidden={panelHidden}
+          onKeyDown={(e) => closeOnEscape(e, 'panel')}
+        >
           <RecommendPanel
             noteId={graphOpen ? null : panelNoteId}
             hidden={panelHidden}
             onOpenEvidence={openEvidence}
-            onCollapse={() => setPanelCollapsed(true)}
+            onCollapse={() => panel.setOpen(false)}
             collapseRef={collapsePanelRef}
             focus={panelFocus}
           />
         </div>
+
+        {overlayOpen && (
+          <div className={styles.backdrop} onPointerDown={closeOverlays} aria-hidden />
+        )}
+        {sidebar.placement !== 'hidden' && (
+          <ResizeHandle
+            side="sidebar"
+            width={sidebarWidth}
+            maxWidth={dragMax('sidebar', viewportWidth, sidebar.placement, fitted.panel)}
+            overlay={sidebar.placement === 'overlay'}
+            shortcut={shortcutLabel('sidebar', mac)}
+            onResize={sidebar.setWidth}
+            onReset={sidebar.resetWidth}
+            onClose={() => sidebar.setOpen(false)}
+          />
+        )}
+        {panelPlacement !== 'hidden' && (
+          <ResizeHandle
+            side="panel"
+            width={panelWidth}
+            maxWidth={dragMax('panel', viewportWidth, panelPlacement, fitted.sidebar)}
+            overlay={panelPlacement === 'overlay'}
+            shortcut={shortcutLabel('panel', mac)}
+            onResize={panel.setWidth}
+            onReset={panel.resetWidth}
+            onClose={() => panel.setOpen(false)}
+          />
+        )}
 
         {leaving && (
           <ConfirmDialog
