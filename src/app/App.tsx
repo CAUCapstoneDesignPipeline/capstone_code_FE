@@ -27,6 +27,7 @@ import { NotePane, type EvidenceRequest } from '../features/note/NotePane'
 import { InsertBridge, InsertBridgeContext } from '../features/recommend/insertBridge'
 import { RecommendPanel, type PanelFocus } from '../features/recommend/RecommendPanel'
 import { DiscoverView } from '../features/discover/DiscoverView'
+import { TopicView } from '../features/topic/TopicView'
 import { Sidebar } from '../features/sidebar/Sidebar'
 import { cardsForNote } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
@@ -57,8 +58,9 @@ const BridgeView = lazy(() =>
 /** viaEvidence: 추천 카드의 근거를 눌러 가는 이동 (패널은 원래 추천을 그대로 보인다, W3-12) */
 type Target =
   | { kind: 'note'; noteId: string; viaEvidence?: boolean }
-  | { kind: 'graph'; mode: Exclude<GraphMode, null> }
+  | { kind: 'graph'; mode: Exclude<GraphMode, null>; topicId?: string }
   | { kind: 'discover' }
+  | { kind: 'topic'; topicId: string }
 
 export function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
@@ -66,6 +68,10 @@ export function App() {
   const graphOpen = graphMode !== null
   /** 가운데에 "발견"(답 대기 추천 모아 보기)을 보이는지 (#107) */
   const [discoverOpen, setDiscoverOpen] = useState(false)
+  /** 가운데에 연 주제 화면 (주제색·라벨 설계서 9장). 노트·그래프·발견을 열면 닫힌다 */
+  const [openTopicId, setOpenTopicId] = useState<string | null>(null)
+  /** 주제 화면의 "그래프에서 보기"로 전체 그래프 v2를 열 때 처음 고를 주제 */
+  const [graphTopicId, setGraphTopicId] = useState<string | null>(null)
   /** "발견"에서 고른 추천. 패널이 그 카드를 맨 앞에 두고 보인다 */
   const [panelFocus, setPanelFocus] = useState<PanelFocus | null>(null)
   // 양옆 칸 (#116): 경계선을 끌어 너비를 바꾸고, 좁은 창에서는 접어 두었다가 펴면 가운데 위에 겹쳐 띄운다
@@ -201,12 +207,17 @@ export function App() {
   function show(target: Target) {
     // 좁은 창에서 겹쳐 띄운 사이드바로 다른 화면을 골랐으면 닫아 가운데를 보인다
     if (sidebar.placement === 'overlay') sidebar.setOpen(false, { moveFocus: false })
+    setOpenTopicId(target.kind === 'topic' ? target.topicId : null)
     if (target.kind === 'graph') {
+      setGraphTopicId(target.topicId ?? null)
       setGraphMode(target.mode)
       setDiscoverOpen(false)
     } else if (target.kind === 'discover') {
       setDiscoverOpen(true)
       setGraphMode(null)
+    } else if (target.kind === 'topic') {
+      setGraphMode(null)
+      setDiscoverOpen(false)
     } else {
       setSelectedNoteId(target.noteId)
       if (!target.viaEvidence) setPanelNoteId(target.noteId)
@@ -220,11 +231,19 @@ export function App() {
       ? `graph:${target.mode}`
       : target.kind === 'discover'
         ? 'discover'
-        : target.noteId
+        : target.kind === 'topic'
+          ? `topic:${target.topicId}`
+          : target.noteId
 
   /** 다른 노트나 그래프로 간다. 열린 노트에 저장 안 된 내용이 있으면 먼저 묻는다. */
   function go(target: Target) {
-    const here = graphMode ? `graph:${graphMode}` : discoverOpen ? 'discover' : selectedNoteId
+    const here = graphMode
+      ? `graph:${graphMode}`
+      : discoverOpen
+        ? 'discover'
+        : openTopicId
+          ? `topic:${openTopicId}`
+          : selectedNoteId
     if (targetKey(target) === here) return
     const reason = leaveGuard.current?.() ?? null
     if (reason) setLeaving({ to: target, reason })
@@ -303,6 +322,8 @@ export function App() {
             onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
             discoverOpen={discoverOpen}
             onOpenDiscover={() => go({ kind: 'discover' })}
+            openTopicId={openTopicId}
+            onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
             onSelectNote={selectNote}
             addingTopic={addingTopic}
             onAddingTopicChange={setAddingTopic}
@@ -356,6 +377,7 @@ export function App() {
               <Suspense fallback={<p className={styles.notice}>불러오는 중…</p>}>
                 {graphMode === 'v2' ? (
                   <BridgeView
+                    initialTopicId={graphTopicId ?? undefined}
                     onOpenEvidence={openEvidence}
                     onOpenNote={selectNote}
                     onUnavailable={leaveGraphV2}
@@ -367,6 +389,18 @@ export function App() {
             </ErrorBoundary>
           ) : discoverOpen ? (
             <DiscoverView onOpen={openDiscovery} />
+          ) : openTopicId ? (
+            <TopicView
+              topicId={openTopicId}
+              onOpenNote={selectNote}
+              onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
+              onOpenDiscover={() => go({ kind: 'discover' })}
+              onOpenGraph={(topicId) => go({ kind: 'graph', mode: 'v2', topicId })}
+              onOpenDiscovery={openDiscovery}
+              onOpenEvidence={openEvidence}
+              onCreateNote={createNoteIn}
+              creatingNote={createNote.isPending}
+            />
           ) : (
             <NotePane
               noteId={selectedNoteId}

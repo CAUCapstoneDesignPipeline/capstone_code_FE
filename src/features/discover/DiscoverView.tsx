@@ -140,7 +140,7 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
                   {section.title}
                 </h2>
                 {section.groups.map((g) => (
-                  <Group
+                  <DiscoveryGroupView
                     key={g.id}
                     group={g}
                     colors={colors}
@@ -160,9 +160,10 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
 
 /**
  * 묶음 하나 (Figma TC-08 GroupHeader): 꺾쇠 + 주제 알약(과목 사이는 두 알약을 "확인 전" 점선으로) + 까만 수 배지.
- * 머리 줄 전체가 접고 펴는 버튼이다. 수 배지는 펼쳤을 때 둘 이상일 때만, 접혔을 때는 늘 보인다
+ * 머리 줄 전체가 접고 펴는 버튼이다. 수 배지는 펼쳤을 때 둘 이상일 때만, 접혔을 때는 늘 보인다.
+ * 주제 화면의 확인할 연결도 이 부품을 그대로 쓴다
  */
-function Group({
+export function DiscoveryGroupView({
   group,
   colors,
   open,

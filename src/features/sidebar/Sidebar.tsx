@@ -54,6 +54,10 @@ interface Props {
   discoverOpen: boolean
   /** "발견"을 연다 */
   onOpenDiscover: () => void
+  /** 가운데에 열린 주제 화면의 주제 (주제색·라벨 설계서 9장). 없으면 null */
+  openTopicId?: string | null
+  /** 주제 이름을 눌렀다: 그 주제의 화면을 연다 */
+  onOpenTopic?: (topicId: string) => void
   /** 트리에 새 주제 입력칸을 띄웠는지 (빈 화면의 "새 주제" 버튼과 공유) */
   addingTopic: boolean
   onAddingTopicChange: (adding: boolean) => void
@@ -107,7 +111,7 @@ export function Sidebar(props: Props) {
   const toast = useToast()
   const selectedTopicId = useNoteTopicId(selectedNoteId)
   // 그래프를 보는 동안에는 트리에서 노트를 강조하지 않는다
-  const currentNoteId = graphOpen || props.discoverOpen ? null : selectedNoteId
+  const currentNoteId = graphOpen || props.discoverOpen || props.openTopicId ? null : selectedNoteId
 
   // 답 대기 추천 수 (design.md 발견): 노트 줄, 접힌 주제 줄, "발견". 분석이 끝나도 알림 없이 수만 바뀐다
   const discoveries = useCapabilities()?.discoveriesEnabled === true
@@ -199,6 +203,14 @@ export function Sidebar(props: Props) {
     return users
   }
 
+  /** 주제 이름: 그 주제의 화면을 열고 노트 목록을 펼친다. 이미 펼쳐져 있으면 접지 않는다 */
+  function openTopic(topic: Topic) {
+    setExpanded((prev) =>
+      prev.has(nodeKey(topic.id)) ? prev : new Set(prev).add(nodeKey(topic.id)),
+    )
+    props.onOpenTopic?.(topic.id)
+  }
+
   /** 하위 주제 입력칸을 띄운다. 그 주제를 펼쳐 입력칸이 보이게 한다 */
   function addChild(topic: Topic) {
     setQuery('')
@@ -264,6 +276,8 @@ export function Sidebar(props: Props) {
         childTopics={childTopics}
         expanded={expanded.has(nodeKey(topicId))}
         onToggle={() => toggle(topicId)}
+        onOpen={topic && props.onOpenTopic ? () => openTopic(topic) : undefined}
+        open={topic !== null && topic.id === props.openTopicId}
         onMoveUp={canMove && index > 0 ? () => move('up') : undefined}
         onMoveDown={canMove && index < list.length - 1 ? () => move('down') : undefined}
         onAddChild={topic ? () => addChild(topic) : undefined}
