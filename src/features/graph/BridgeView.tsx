@@ -70,6 +70,8 @@ export interface BridgeViewProps {
   onUnavailable: () => void
   /** 펼친 주제의 노트 노드를 눌렀다. App의 selectNote에 잇는다 */
   onOpenNote?: (noteId: string) => void
+  /** 처음 고를 주제 (주제 화면의 "그래프에서 보기"). 최상위 주제 id */
+  initialTopicId?: string
 }
 
 /** 펼친 주제가 있을 때 도구 막대에 놓는 단추 */
@@ -99,7 +101,12 @@ const STATUS_TEXT: Record<Bridge['status'], string> = {
 const TITLE = '전체 그래프 v2'
 
 /** 전체 그래프 v2 화면 (설계서 4장): 상단 요약, 캔버스, 오른쪽 패널, 빈 상태. App이 lazy로 불러온다 */
-export function BridgeView({ onOpenEvidence, onUnavailable, onOpenNote }: BridgeViewProps) {
+export function BridgeView({
+  onOpenEvidence,
+  onUnavailable,
+  onOpenNote,
+  initialTopicId,
+}: BridgeViewProps) {
   const { user } = useAuth()
   const capabilities = useCapabilities()
   const graphOn = capabilities?.graphEnabled === true
@@ -157,6 +164,7 @@ export function BridgeView({ onOpenEvidence, onUnavailable, onOpenNote }: Bridge
       seenAt={seenAt}
       onOpenEvidence={onOpenEvidence}
       onOpenNote={onOpenNote}
+      initialSelection={initialTopicId ? { kind: 'topic', id: initialTopicId } : null}
       open={open.data?.recommendations}
       answers={answers}
       onAnswer={onAnswer}
