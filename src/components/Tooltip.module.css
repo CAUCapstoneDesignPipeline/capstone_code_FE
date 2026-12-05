@@ -1,0 +1,17 @@
+.anchor {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Figma Tooltip: ink 바탕, canvas 글자, 위아래 4 · 좌우 8, 모서리 6, 그림자 없음 */
+.tip {
+  position: fixed;
+  z-index: 100;
+  padding: var(--space-4) var(--space-8);
+  border-radius: 6px;
+  background: var(--color-ink);
+  color: var(--color-canvas);
+  font: var(--text-ui-caption);
+  white-space: nowrap;
+  pointer-events: none;
+}

@@ -13,9 +13,11 @@ import {
   type RecommendationEvidence,
 } from '../../api'
 import type { Bridge, BridgeGraph } from '../../api/bridges'
+import { CandidateCountBadge, CountBadge } from '../../components/Badge'
 import { Button } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
 import { Icon } from '../../components/Icon'
+import { TopicLabel, TopicPill } from '../../components/TopicLabel'
 import { useToast } from '../../components/toastContext'
 import {
   useBridgeGraph,
@@ -25,6 +27,7 @@ import {
   useRecommendationAnswers,
   useTopics,
 } from '../../data/queries'
+import { josaWa } from '../../lib/korean'
 import { waitingForSelection } from '../../lib/openRecommendations'
 import {
   ALREADY_ANSWERED_TOAST,
@@ -295,6 +298,11 @@ function BridgeContent({
     [confusedOnly, graph, colorKeys, expanded],
   )
   const fullModel = topicModel
+  // 주제 라벨의 색 (미분류는 topic-none이라 라벨이 미분류 아이콘을 쓴다)
+  const colors = useMemo(
+    () => new Map(topicModel.nodes.map((n) => [n.id, n.colorKey])),
+    [topicModel],
+  )
   // 주제 이름과 지금 펼친 노트의 제목
   const names = useMemo(
     () => new Map([...topicModel.nodes, ...model.nodes].map((n) => [n.id, n.name])),
@@ -480,6 +488,7 @@ function BridgeContent({
             topicModel={topicModel}
             expanded={expanded}
             names={names}
+            colors={colors}
             selection={shown}
             confusedOnly={confusedOnly}
             canClear={!single}
@@ -544,6 +553,8 @@ interface BridgePanelProps {
   /** 지금 펼친 주제 (선 id를 노트 쌍으로 풀 때 쓴다) */
   expanded?: ReadonlySet<string>
   names: ReadonlyMap<string, string>
+  /** 주제 id → 라벨 색. 없는 주제는 기타 */
+  colors?: ReadonlyMap<string, TopicColorKey>
   selection: BridgeSelection
   confusedOnly: boolean
   /** 선택을 풀 수 있는지 (주제가 하나뿐이면 풀지 않는다) */
@@ -557,6 +568,85 @@ interface BridgePanelProps {
 
 const NO_ANSWERS: Readonly<Record<string, RecommendationAnswer>> = {}
 const NO_EXPANDED: ReadonlySet<string> = new Set()
+const NO_COLORS: ReadonlyMap<string, TopicColorKey> = new Map()
+const colorOf = (colors: ReadonlyMap<string, TopicColorKey>, id: string): TopicColorKey =>
+  colors.get(id) ?? 'topic-other'
+
+/**
+ * Figma PairRow: 주제 알약 두 개를 쌓고 세로선으로 잇는다. 선은 그래프 범례와 같은 뜻이다(점선 확인 전, 실선 답한 연결).
+ * 수는 오른쪽 배지 (확인할 연결은 사이드바와 같은 까만 배지, 연결 수는 회색 배지). 이해 안 됨은 있을 때만 배지 왼쪽에 빨간 글자로
+ */
+function PairRow({
+  link,
+  names,
+  colors,
+  kind,
+  onSelect,
+}: {
+  link: BridgeLink
+  names: ReadonlyMap<string, string>
+  colors: ReadonlyMap<string, TopicColorKey>
+  kind: 'pending' | 'linked'
+  onSelect: () => void
+}) {
+  const name = (id: string) => names.get(id) ?? id
+  return (
+    <button type="button" className={styles.pair} onClick={onSelect}>
+      <span className={styles.pairStack}>
+        <TopicPill name={name(link.sourceId)} colorKey={colorOf(colors, link.sourceId)} />
+        <span
+          aria-hidden
+          className={`${styles.connector} ${kind === 'pending' ? styles.connectorPending : ''}`}
+        />
+        <span className={styles.srOnly}> – </span>
+        <TopicPill name={name(link.targetId)} colorKey={colorOf(colors, link.targetId)} />
+      </span>
+      {kind === 'linked' && link.confusedCount > 0 && (
+        <span className={styles.confusedText}>
+          {BRIDGE_CONFUSED_TEXT} {link.confusedCount}
+        </span>
+      )}
+      {kind === 'pending' ? (
+        <CandidateCountBadge count={link.pendingCount} />
+      ) : (
+        <CountBadge count={link.count} label={`연결 ${link.count}개`} />
+      )}
+    </button>
+  )
+}
+
+/** 패널 제목: 주제 쌍이면 두 라벨 사이에 양쪽 화살표, 주제 하나면 라벨 하나. 노트 쌍으로 갈라진 선은 이름만 */
+function PanelTitle({
+  ids,
+  names,
+  colors,
+}: {
+  ids: readonly string[]
+  names: ReadonlyMap<string, string>
+  colors: ReadonlyMap<string, TopicColorKey>
+}) {
+  const name = (id: string) => names.get(id) ?? id
+  if (!ids.every((id) => colors.has(id))) return <>{ids.map(name).join(' – ')}</>
+  return (
+    <span className={styles.titleLabels}>
+      {ids.map((id, i) => (
+        <span key={id} className={styles.titleLabels}>
+          {i > 0 && (
+            <>
+              <Icon name="arrow-both" className={styles.arrowBoth} />
+              <span className={styles.srOnly}> – </span>
+            </>
+          )}
+          <TopicLabel
+            name={name(id)}
+            colorKey={colorOf(colors, id)}
+            className={styles.titleLabel}
+          />
+        </span>
+      ))}
+    </span>
+  )
+}
 
 /**
  * 오른쪽 패널 (설계서 4.3): 고르지 않았으면 전체 요약, 선이면 그 쌍의 연결, 주제면 그 주제의 연결 전부.
@@ -565,6 +655,7 @@ const NO_EXPANDED: ReadonlySet<string> = new Set()
 export function BridgePanel(props: BridgePanelProps) {
   const { graph, model, names, selection, confusedOnly, canClear, onSelect, onOpenEvidence } = props
   const { open, answers = NO_ANSWERS, onAnswer, expanded = NO_EXPANDED } = props
+  const colors = props.colors ?? NO_COLORS
   if (!selection) {
     const overview = bridgeOverview(
       confusedOnly
@@ -583,14 +674,13 @@ export function BridgePanel(props: BridgePanelProps) {
             <ul className={styles.pairList}>
               {overview.pendingLinks.map((l) => (
                 <li key={l.id}>
-                  <button
-                    type="button"
-                    className={styles.pair}
-                    onClick={() => onSelect({ kind: 'link', id: l.id })}
-                  >
-                    <span className={styles.pairName}>{pairName(l, names)}</span>
-                    <span className={styles.caption}>확인할 연결 {l.pendingCount}</span>
-                  </button>
+                  <PairRow
+                    link={l}
+                    names={names}
+                    colors={colors}
+                    kind="pending"
+                    onSelect={() => onSelect({ kind: 'link', id: l.id })}
+                  />
                 </li>
               ))}
             </ul>
@@ -601,22 +691,13 @@ export function BridgePanel(props: BridgePanelProps) {
           <ul className={styles.pairList}>
             {overview.topLinks.map((l) => (
               <li key={l.id}>
-                <button
-                  type="button"
-                  className={styles.pair}
-                  onClick={() => onSelect({ kind: 'link', id: l.id })}
-                >
-                  <span className={styles.pairName}>{pairName(l, names)}</span>
-                  <span className={styles.caption}>
-                    연결 {l.count}
-                    {l.confusedCount > 0 && (
-                      <span className={styles.confusedText}>
-                        {' '}
-                        · {BRIDGE_CONFUSED_TEXT} {l.confusedCount}
-                      </span>
-                    )}
-                  </span>
-                </button>
+                <PairRow
+                  link={l}
+                  names={names}
+                  colors={colors}
+                  kind="linked"
+                  onSelect={() => onSelect({ kind: 'link', id: l.id })}
+                />
               </li>
             ))}
           </ul>
@@ -627,6 +708,7 @@ export function BridgePanel(props: BridgePanelProps) {
         <BridgeList
           bridges={overview.recent}
           names={names}
+          colors={colors}
           showTopics
           onOpenEvidence={onOpenEvidence}
         />
@@ -638,14 +720,11 @@ export function BridgePanel(props: BridgePanelProps) {
   const confused = list.filter((b) => b.status === 'confused').length
   const link = selection.kind === 'link' ? model.links.find((l) => l.id === selection.id) : null
   // 주제 쌍을 고른 채 펼쳐 그 쌍이 노트 사이 선으로 갈라졌으면 두 주제 이름을 쓴다
-  const title = link
-    ? pairName(link, names)
+  const titleIds = link
+    ? [link.sourceId, link.targetId]
     : selection.kind === 'link'
-      ? selection.id
-          .split('~')
-          .map((id) => names.get(id) ?? id)
-          .join(' – ')
-      : (names.get(selection.id) ?? selection.id)
+      ? selection.id.split('~')
+      : [selection.id]
   const cards =
     open && !confusedOnly
       ? waitingForSelection(open, answers, selection, (r) =>
@@ -661,7 +740,7 @@ export function BridgePanel(props: BridgePanelProps) {
     <aside className={styles.panel} aria-labelledby="bridge-panel-title">
       <header className={styles.panelHeader}>
         <h2 id="bridge-panel-title" className={styles.panelTitle}>
-          {title}
+          <PanelTitle ids={titleIds} names={names} colors={colors} />
         </h2>
         {canClear && (
           <Button variant="text-link" onClick={() => onSelect(null)}>
@@ -693,6 +772,7 @@ export function BridgePanel(props: BridgePanelProps) {
         key={`${selection.kind}:${selection.id}`}
         bridges={list}
         names={names}
+        colors={colors}
         showTopics={selection.kind === 'topic'}
         onOpenEvidence={onOpenEvidence}
       />
@@ -704,11 +784,13 @@ export function BridgePanel(props: BridgePanelProps) {
 function BridgeList({
   bridges,
   names,
+  colors,
   showTopics,
   onOpenEvidence,
 }: {
   bridges: readonly Bridge[]
   names: ReadonlyMap<string, string>
+  colors: ReadonlyMap<string, TopicColorKey>
   /** 연결마다 두 주제 이름을 보인다 (주제 선택·전체 요약) */
   showTopics: boolean
   onOpenEvidence: (evidence: RecommendationEvidence) => void
@@ -750,6 +832,7 @@ function BridgeList({
           key={b.id}
           bridge={b}
           names={names}
+          colors={colors}
           showTopics={showTopics}
           open={expanded.has(b.id)}
           onToggle={() => toggle(b.id)}
@@ -766,6 +849,7 @@ const dateText = (value: string) =>
 export function BridgeItem({
   bridge,
   names,
+  colors = NO_COLORS,
   showTopics,
   open,
   onToggle,
@@ -773,6 +857,8 @@ export function BridgeItem({
 }: {
   bridge: Bridge
   names: ReadonlyMap<string, string>
+  /** 주제 id → 라벨 색 */
+  colors?: ReadonlyMap<string, TopicColorKey>
   showTopics: boolean
   open: boolean
   onToggle: () => void
@@ -811,10 +897,30 @@ export function BridgeItem({
           )}
           <span className={styles.bridgeConclusion}>{bridge.conclusion}</span>
           {showTopics && (
-            <span className={styles.caption}>
-              {bridge.crossTopic
-                ? `${topicName(bridge.a)} – ${topicName(bridge.b)}`
-                : `${topicName(bridge.a)} 안의 연결`}
+            // 과목 사이는 두 라벨 사이에 양쪽 화살표, 과목 안은 라벨 하나 (설계서 4장 연결 기호). 화면 낭독기는 문장으로 읽는다
+            <span className={styles.bridgeTopics}>
+              <span aria-hidden className={styles.bridgeTopicsVisual}>
+                <TopicLabel
+                  size="sm"
+                  name={topicName(bridge.a)}
+                  colorKey={colorOf(colors, bridge.a.topic.id)}
+                />
+                {bridge.crossTopic && (
+                  <>
+                    <Icon name="arrow-both" className={styles.arrowBoth} />
+                    <TopicLabel
+                      size="sm"
+                      name={topicName(bridge.b)}
+                      colorKey={colorOf(colors, bridge.b.topic.id)}
+                    />
+                  </>
+                )}
+              </span>
+              <span className={styles.srOnly}>
+                {bridge.crossTopic
+                  ? `${topicName(bridge.a)}${josaWa(topicName(bridge.a))} ${topicName(bridge.b)}의 연결`
+                  : `${topicName(bridge.a)} 안의 연결`}
+              </span>
             </span>
           )}
         </span>

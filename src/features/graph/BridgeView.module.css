@@ -361,19 +361,73 @@
   cursor: pointer;
 }
 
+/* Figma PairRow: 알약 쌍 · (이해 안 됨) · 배지, 사이 8, 여백 8, 모서리 card */
 .pair {
+  align-items: center;
+  gap: var(--space-8);
+  border-radius: var(--radius-card);
+}
+
+.pairStack {
+  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: var(--space-2);
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* 알약 사이 세로선: 폭 20 가운데 1.5 × 6. 답한 연결은 실선, 확인 전은 2px 점선 둘 (그래프 범례와 같은 뜻) */
+.connector {
+  width: 20px;
+  height: 6px;
+  background: linear-gradient(var(--color-ink), var(--color-ink)) center / 1.5px 100% no-repeat;
+}
+
+.connectorPending {
+  background: repeating-linear-gradient(to bottom, var(--color-ink) 0 2px, transparent 2px 4px)
+    center / 1.5px 100% no-repeat;
+}
+
+.pair .confusedText {
+  flex: none;
+  font: var(--text-ui-caption);
+}
+
+/* "최근 연결" 설명 줄: 작은 라벨, 과목 사이는 양쪽 화살표 12px */
+.bridgeTopics {
+  min-width: 0;
+}
+
+.bridgeTopicsVisual {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.arrowBoth {
+  width: 12px;
+  height: 12px;
+  color: var(--color-ink-muted);
+  mask-size: 12px 12px;
+}
+
+/* 선·주제를 골랐을 때의 패널 제목 */
+.titleLabels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.titleLabel {
+  font: var(--text-ui-body-sm-strong);
 }
 
 .pair:hover,
 .bridgeHead:hover {
   background: var(--color-surface-emphasis);
-}
-
-.pairName {
-  font: var(--text-ui-label);
-  font-weight: 500;
 }
 
 .bridge {

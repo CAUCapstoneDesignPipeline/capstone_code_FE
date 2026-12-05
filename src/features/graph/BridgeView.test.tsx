@@ -45,6 +45,8 @@ const ready = (g: BridgeGraph = graph): BridgeScreenState => ({
   graph: g,
   colorKeys,
 })
+/** 태그를 뺀 글자 */
+const text = (html: string) => html.replace(/<[^>]+>/g, '')
 /** 패널(aside)만 */
 const panelOf = (html: string) => html.slice(html.indexOf('<aside'), html.indexOf('</aside>'))
 
@@ -84,16 +86,37 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
     const panel = panelOf(render(ready()))
     expect(panel).toContain('전체 요약')
     expect(panel).toContain('가장 많이 이어진 주제')
-    // 가장 많이 이어진 쌍이 맨 위다
-    expect(panel.indexOf('운영체제 – 데이터베이스')).toBeGreaterThan(-1)
+    // 가장 많이 이어진 쌍이 맨 위다. 두 주제는 알약으로 쌓고 수는 회색 배지 (뜻은 툴팁·화면 낭독기)
+    const top = panel.slice(panel.indexOf('가장 많이 이어진 주제'))
+    expect(text(top).indexOf('운영체제 – 데이터베이스이해 안 됨 14연결 4개')).toBeGreaterThan(-1)
     expect(panel).toContain('최근 연결')
     expect(panel).toContain('aria-expanded="false"')
+  })
+
+  it('전체 요약: 확인할 연결은 까만 배지와 점선, 이해 안 됨은 있을 때만 배지 왼쪽에 쓴다', () => {
+    const panel = panelOf(render(ready()))
+    const pending = panel.slice(
+      panel.indexOf('확인할 연결이 많은 주제'),
+      panel.indexOf('가장 많이 이어진 주제'),
+    )
+    // 배지 숫자(3)는 화면 낭독기에 숨기고 "확인할 연결 3개"로 읽힌다
+    expect(text(pending)).toContain('인공지능 – 데이터사이언스3확인할 연결 3개')
+    expect(pending).toContain('connectorPending')
+    const linked = panel.slice(panel.indexOf('가장 많이 이어진 주제'), panel.indexOf('최근 연결'))
+    expect(linked).not.toContain('connectorPending')
+    expect(text(linked)).toContain('운영체제 – 데이터베이스이해 안 됨 14연결 4개')
+    expect(text(linked)).not.toContain('이해 안 됨 0')
+    // 예전의 글자 수 표시("확인할 연결 N" 캡션)는 없다
+    expect(pending).not.toContain('_caption_')
   })
 
   it('선을 고르면 그 주제 쌍의 연결 목록, 이해 안 됨은 글자로도 보인다', () => {
     const html = render(ready(), { initialSelection: { kind: 'link', id: bridgeLinkId(OS, DB) } })
     const panel = panelOf(html)
-    expect(panel).toContain('운영체제 – 데이터베이스')
+    // 제목은 두 주제 라벨 사이에 양쪽 화살표
+    const title = panel.slice(panel.indexOf('<h2'), panel.indexOf('</h2>'))
+    expect(text(title)).toBe('운영체제 – 데이터베이스')
+    expect(title).toContain('arrowBoth')
     expect(panel).toContain('연결 4')
     expect(panel).toContain('이해 안 됨 1')
     expect(panel.match(/data-bridge-item/g)).toHaveLength(4)
@@ -106,8 +129,10 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
     expect(panel).toContain('운영체제')
     // 운영체제: 데이터베이스 4 + 네트워크 1 + 주제 안 1
     expect(panel.match(/data-bridge-item/g)).toHaveLength(6)
+    // 설명 줄: 과목 안은 라벨 하나, 과목 사이는 라벨 둘과 화살표. 화면 낭독기는 문장으로 읽는다
     expect(panel).toContain('운영체제 안의 연결')
-    expect(panel).toContain('네트워크 – 운영체제')
+    expect(panel).toContain('네트워크와 운영체제의 연결')
+    expect(panel.match(/arrowBoth/g)?.length).toBe(5)
   })
 
   it('이해 안 됨만 보기: 캔버스에 거른 모델을, 패널에 이해 안 됨만 준다', () => {

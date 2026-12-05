@@ -1,0 +1,43 @@
+/* Figma TopicLabel: 표식과 이름 사이 4. md는 18px 표식 + label-strong, sm은 14px 표식 + caption */
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-ink);
+  font: var(--text-ui-label-strong);
+}
+
+.sm {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iconSm {
+  width: 14px;
+  height: 14px;
+  mask-size: 14px 14px;
+}
+
+/* Figma TopicPill neutral: surface-card 바탕 + border-subtle 1px, 왼쪽 3 · 오른쪽 8 · 위아래 2 */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-8) var(--space-2) 3px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+}
