@@ -100,3 +100,13 @@ describe('사이드바의 전체 그래프 v2 항목', () => {
     ).not.toContain('aria-current="true"')
   })
 })
+
+describe('사이드바 맨 아래 줄 (#143)', () => {
+  it('새 주제·새 노트는 아이콘만 남는 너비에서도 이름을 aria-label로 갖는다', () => {
+    const html = render('pending')
+    expect(html).toContain('aria-label="새 주제"')
+    expect(html).toContain('aria-label="새 노트"')
+    // 너비를 재기 전(서버 렌더링)에는 글자를 보인다
+    expect(html).toContain('data-icon-only="false"')
+  })
+})
