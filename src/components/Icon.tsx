@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import alert from '../assets/icons/alert.svg'
+import arrowBoth from '../assets/icons/arrow-both.svg'
 import arrowDown from '../assets/icons/arrow-down.svg'
 import arrowUp from '../assets/icons/arrow-up.svg'
 import check from '../assets/icons/check.svg'
@@ -41,6 +42,7 @@ import styles from './Icon.module.css'
 // Figma CAPSTONE "02 Components"의 Icon/* (16px 선 아이콘). SVG는 받은 그대로 두고 mask로 입혀 글자색(currentColor)을 따른다.
 const ICONS = {
   alert,
+  'arrow-both': arrowBoth,
   'arrow-down': arrowDown,
   'arrow-up': arrowUp,
   check,

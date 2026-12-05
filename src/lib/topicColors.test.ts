@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GraphNode, Topic } from '../api'
-import { assignTopicSlots, nodeColorKey, topicColorKeys } from './topicColors'
+import { assignTopicSlots, nodeColorKey, slotsToUpload, topicColorKeys } from './topicColors'
 
 const topic = (id: string, createdAt: string, sortOrder = 0): Topic => ({
   id,
@@ -9,6 +9,7 @@ const topic = (id: string, createdAt: string, sortOrder = 0): Topic => ({
   sortOrder,
   createdAt,
   noteCount: 0,
+  colorSlot: null,
 })
 
 const node = (topicId: string | null): GraphNode => ({ id: 'n', title: '노트', topicId })
@@ -63,5 +64,23 @@ describe('주제 색', () => {
     expect(nodeColorKey(node('a'), keys)).toBe('topic-1')
     expect(nodeColorKey(node(null), keys)).toBe('topic-none')
     expect(nodeColorKey(node('zzz'), keys)).toBe('topic-other')
+  })
+
+  it('서버 칸이 있으면 그대로 쓰고, 다른 주제와 겹쳐도 바꾸지 않는다 (BE #204)', () => {
+    const a = { ...topic('a', '2026-10-01T00:00:00Z'), colorSlot: 5 }
+    const b = { ...topic('b', '2026-10-02T00:00:00Z'), colorSlot: 5 }
+    const c = topic('c', '2026-10-03T00:00:00Z')
+    // 브라우저가 기억한 칸보다 서버 칸이 먼저다. 서버 칸이 빈 주제는 기억한 칸, 그 칸이 쓰는 중이면 빈 칸
+    expect(assignTopicSlots([a, b, c], { a: 1, c: 5 })).toEqual({ a: 5, b: 5, c: 1 })
+  })
+
+  it('서버 칸이 비어 있는 주제만 한 번 올려 보낸다. 필드가 없는 이전 서버에는 보내지 않는다', () => {
+    const fromServer = { ...topic('a', '2026-10-01T00:00:00Z'), colorSlot: 3 }
+    const legacy = topic('b', '2026-10-02T00:00:00Z')
+    const { colorSlot: _, ...oldServer } = topic('c', '2026-10-03T00:00:00Z')
+    const topics = [fromServer, legacy, oldServer as Topic]
+    const slots = assignTopicSlots(topics, { b: 7 })
+    expect(slots).toEqual({ a: 3, b: 7, c: 1 })
+    expect(slotsToUpload(topics, slots)).toEqual([['b', 7]])
   })
 })

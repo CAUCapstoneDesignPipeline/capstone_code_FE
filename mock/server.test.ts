@@ -74,6 +74,44 @@ describe('주제', () => {
   })
 })
 
+describe('주제 색 (docs api/rules.md "주제 색")', () => {
+  it('최상위가 될 때 빈 칸 중 가장 작은 번호, 하위 주제는 null', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const b = (await call('POST', '/topics', { name: 'B' })).data
+    const sub = (await call('POST', '/topics', { name: '하위', parentId: a.id })).data
+    expect([a.colorSlot, b.colorSlot, sub.colorSlot]).toEqual([1, 2, null])
+    // 하위로 옮기면 비우고, 다시 최상위로 오면 빈 칸을 받는다
+    expect((await call('PUT', `/topics/${b.id}/parent`, { parentId: a.id })).data.colorSlot).toBe(
+      null,
+    )
+    expect((await call('POST', '/topics', { name: 'C' })).data.colorSlot).toBe(2)
+    expect((await call('PUT', `/topics/${b.id}/parent`, { parentId: null })).data.colorSlot).toBe(3)
+    // 최상위 주제를 지우면 올라온 하위 주제가 빈 칸(지운 주제의 칸 포함)을 받는다
+    await call('DELETE', `/topics/${a.id}`)
+    const topics = (await call('GET', '/topics')).data.topics as {
+      name: string
+      colorSlot: number
+    }[]
+    expect(topics.find((t) => t.name === '하위')?.colorSlot).toBe(1)
+  })
+
+  it('PATCH로 색을 바꾸고, 범위 밖·하위 주제·빈 요청은 400', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const b = (await call('POST', '/topics', { name: 'B' })).data
+    const sub = (await call('POST', '/topics', { name: '하위', parentId: a.id })).data
+    // 다른 주제가 쓰는 칸도 고를 수 있다
+    expect((await call('PATCH', `/topics/${b.id}`, { colorSlot: 1 })).data).toMatchObject({
+      name: 'B',
+      colorSlot: 1,
+    })
+    const reason = async (id: string, body: unknown) =>
+      (await call('PATCH', `/topics/${id}`, body)).data.error.details.fields[0].reason
+    expect(await reason(a.id, { colorSlot: 25 })).toBe('out_of_range')
+    expect(await reason(sub.id, { colorSlot: 3 })).toBe('not_root')
+    expect(await reason(a.id, {})).toBe('empty')
+  })
+})
+
 describe('로그인', () => {
   it('토큰이 없으면 401 UNAUTHENTICATED', async () => {
     const r = await call('GET', '/topics', undefined, false)

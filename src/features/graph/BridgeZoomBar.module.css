@@ -1,0 +1,110 @@
+/* 확대 막대: 왼쪽 아래 */
+.bar {
+  position: absolute;
+  bottom: var(--space-16);
+  left: var(--space-16);
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 4px var(--space-8) 4px var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+}
+
+.step,
+.percent {
+  border: 0;
+  border-radius: var(--radius-inline);
+  background: none;
+  color: var(--color-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.step {
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.percent {
+  min-width: 5ch;
+  padding: 2px var(--space-2);
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.step:hover,
+.percent:hover {
+  background: var(--color-surface-muted);
+}
+
+.percent:hover {
+  color: var(--color-ink);
+}
+
+.step:focus-visible,
+.percent:focus-visible,
+.slider:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* 슬라이더: 가는 홈과 둥근 손잡이 */
+.slider {
+  --track: var(--color-border-ghost);
+  --thumb: var(--color-surface-raised);
+  width: 120px;
+  height: 20px;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+
+/* 다크: 어두운 홈 위에서 손잡이가 묻히지 않게 밝은 손잡이를 쓴다 */
+:global(:root[data-theme='dark']) .slider {
+  --thumb: var(--color-accent-link);
+}
+
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.slider::-webkit-slider-thumb {
+  width: 24px;
+  height: 14px;
+  margin-top: -5px;
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-pill);
+  background: var(--thumb);
+  box-shadow: 0 1px 2px rgb(28 27 26 / 0.2);
+  appearance: none;
+}
+
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.slider::-moz-range-thumb {
+  width: 24px;
+  height: 14px;
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-pill);
+  background: var(--thumb);
+  box-shadow: 0 1px 2px rgb(28 27 26 / 0.2);
+}
+
+.slider:active::-webkit-slider-thumb {
+  cursor: grabbing;
+}

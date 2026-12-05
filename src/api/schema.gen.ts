@@ -386,8 +386,11 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 주제 이름 변경
-         * @description 이름만 바꾼다. 같은 부모 안에서 이름이 겹치면 409. 순서 변경은 PUT /topics/order, 부모 변경은 PUT /topics/{topicId}/parent.
+         * 주제 이름·색 변경
+         * @description 이름이나 색 칸(colorSlot)을 바꾼다. 보낸 필드만 바꾸고 둘 중 하나는 있어야 한다. 같은 부모 안에서 이름이 겹치면 409.
+         *     순서 변경은 PUT /topics/order, 부모 변경은 PUT /topics/{topicId}/parent.
+         *     colorSlot(BE #204, 팀 확인 전 제안): 최상위 주제만 바꿀 수 있다. 하위 주제에 보내면 400(reason=not_root), 1~24 밖이면 400(reason=out_of_range).
+         *     다른 주제가 쓰는 칸도 고를 수 있다(맞바꾸지 않는다). 배정 규칙은 api/rules.md "주제 색".
          *     두 곳에서 동시에 바꾸면 나중 요청이 이긴다(단일 사용자라 드묾).
          */
         patch: operations["updateTopic"];
@@ -1289,6 +1292,12 @@ export interface components {
             sortOrder: number;
             /** @description 이 주제에 바로 속한 노트 수 */
             noteCount: number;
+            /**
+             * @description 주제 색 칸 번호(BE #204, 팀 확인 전 제안). 앱의 24색 팔레트(--color-topic-1 ~ 24) 번호이고 색상 값은 저장하지 않는다(테마마다 같은 칸의 색이 다르다).
+             *     최상위 주제만 값을 가진다. 하위 주제는 항상 null이고 앱이 최상위 주제의 색을 쓴다.
+             *     최상위 주제가 null이면 24칸을 모두 쓰고 있어 받지 못했거나, 이 필드가 생기기 전에 만든 주제다. 앱은 회색 "기타"로 그리고, 이전 주제는 앱이 기억한 칸을 PATCH로 한 번 올려 보낸다.
+             */
+            colorSlot: number | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -1311,8 +1320,11 @@ export interface components {
              */
             parentId: string | null;
         };
+        /** @description 보낸 필드만 바꾼다. 둘 중 하나는 있어야 한다. */
         TopicUpdate: {
-            name: string;
+            name?: string;
+            /** @description 새 색 칸 번호. 최상위 주제만 바꿀 수 있다 (BE #204, 팀 확인 전 제안) */
+            colorSlot?: number;
         };
         /**
          * @description Galaxy 그래프 한 단계.
@@ -2635,6 +2647,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description 주제 이름이나 색 칸이 규칙에 맞지 않음. 이름 오류는 TopicValidationFailed와 같다 */
+        TopicUpdateValidationFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description 검색어가 100자를 넘음 */
         QueryValidationFailed: {
             headers: {
@@ -3748,7 +3769,7 @@ export interface operations {
                     "application/json": components["schemas"]["Topic"];
                 };
             };
-            400: components["responses"]["TopicValidationFailed"];
+            400: components["responses"]["TopicUpdateValidationFailed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["TopicNotFound"];
             409: components["responses"]["TopicNameTaken"];
