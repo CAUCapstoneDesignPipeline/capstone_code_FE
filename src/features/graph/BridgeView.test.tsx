@@ -54,13 +54,17 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
   it('상단 요약, 범례, 확대 막대, 캔버스를 그린다', () => {
     const html = render(ready(), { seenAt: '2026-11-01T00:00:00Z' })
     expect(html).toContain('전체 그래프 v2')
-    expect(html).toContain(
-      '과목을 넘는 연결 11 · 이해함 11 · 이해 안 됨 2 · 알고 있던 내용 4 · 확인할 연결 6 · 근거 소실 1',
-    )
-    expect(html).toContain('실선 이해함')
-    expect(html).toContain('점선 섞임 이해 안 됨')
-    expect(html).toContain('가는 실선 알고 있던 내용')
-    expect(html).toContain('가는 점선 확인 전')
+    // 상단에는 과목을 넘는 연결 수 하나만, 상태별 수는 범례에 (설계서 7장 A안)
+    const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+    expect(text(header)).toBe('전체 그래프 v2과목을 넘는 연결 11')
+    const legend = html.slice(html.indexOf('aria-label="범례"'), html.indexOf('</section>'))
+    expect(legend).toContain('이해함 11개')
+    expect(legend).toContain('이해 안 됨 2개')
+    expect(legend).toContain('알고 있던 내용 4개')
+    expect(legend).toContain('확인 전 6개')
+    expect(legend).toContain('근거 소실 1개')
+    expect(legend).not.toContain('실선')
+    expect(legend).not.toContain('점선')
     expect(html).toContain('굵기 = 연결 수')
     expect(html).toContain('aria-label="확대"')
     expect(html).toContain('aria-label="축소"')
@@ -72,6 +76,16 @@ describe('전체 그래프 v2 화면: 예시 데이터', () => {
     expect(canvasProps[0]!.selection).toBeNull()
     expect(canvasProps[0]!.seenAt).toBe('2026-11-01T00:00:00Z')
     expect(canvasProps[0]!.model.nodes.map((n) => n.name)).toContain('운영체제')
+  })
+
+  it('범례: 0인 상태도 줄은 남기고 수만 흐리게, 근거 소실은 있을 때만, 이해 안 됨만 보기에서도 전체 수', () => {
+    const g = { ...graph, summary: { ...graph.summary, confused: 0, evidenceLost: 0 } }
+    const html = render(ready(g), { initialConfusedOnly: true })
+    const legend = html.slice(html.indexOf('aria-label="범례"'), html.indexOf('</section>'))
+    expect(legend).toContain('이해 안 됨 0개')
+    expect(legend.match(/legendCountZero/g)).toHaveLength(1)
+    expect(legend).not.toContain('근거 소실')
+    expect(legend).toContain('이해함 11개')
   })
 
   it('화면 낭독기용 목록에 주제 쌍, 연결 수, 이해 안 됨 수가 있다', () => {

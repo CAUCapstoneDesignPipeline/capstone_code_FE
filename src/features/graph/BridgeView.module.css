@@ -30,6 +30,18 @@
   font: var(--text-ui-caption);
 }
 
+/* 상단 핵심 수: 글자는 caption 회색, 숫자만 ink label-strong */
+.headline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.headlineCount {
+  color: var(--color-ink);
+  font: var(--text-ui-label-strong);
+}
+
 .topBar .caption {
   min-width: 0;
   overflow: hidden;
@@ -156,9 +168,28 @@
 
 .legendItem {
   display: flex;
+  margin: 0;
   align-items: center;
   gap: var(--space-8);
   font: var(--text-ui-caption);
+}
+
+/* 뜻은 남는 폭을 차지하고 수는 줄 오른쪽 끝 (Figma TC-07 A안) */
+.legendLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.legendCount {
+  flex: none;
+  margin-left: var(--space-8);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.legendCountZero {
+  color: var(--color-ink-muted);
 }
 
 .legendNote {

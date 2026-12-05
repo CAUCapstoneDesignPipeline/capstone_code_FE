@@ -360,12 +360,10 @@ function BridgeContent({
     <div ref={rootRef} className={`${styles.view} ${compact ? styles.compact : ''}`}>
       <header className={styles.topBar}>
         <h1 className={styles.title}>{TITLE}</h1>
-        <span className={styles.caption}>
-          과목을 넘는 연결 {crossBridgeCount(graph)} · 이해함 {graph.summary.understood} ·{' '}
-          {BRIDGE_CONFUSED_TEXT} {graph.summary.confused} · {BRIDGE_KNOWN_TEXT}{' '}
-          {graph.summary.known}
-          {graph.summary.pending > 0 && ` · 확인할 연결 ${graph.summary.pending}`}
-          {graph.summary.evidenceLost > 0 && ` · ${BRIDGE_LOST_TEXT} ${graph.summary.evidenceLost}`}
+        {/* 상단에는 이 화면의 핵심 수 하나만 둔다. 상태별 수는 범례에 (주제색·라벨 설계서 7장 A안) */}
+        <span className={`${styles.caption} ${styles.headline}`}>
+          과목을 넘는 연결{' '}
+          <strong className={styles.headlineCount}>{crossBridgeCount(graph)}</strong>
         </span>
       </header>
       <div className={styles.body}>
@@ -422,25 +420,30 @@ function BridgeContent({
             </div>
           )}
           <section className={styles.legend} aria-label="범례">
+            {/* 선 그림 + 뜻 + 수. 수는 "이해 안 됨만 보기"와 관계없이 전체 수이고, 0이면 흐리게 둔다 */}
             <ul className={styles.legendList}>
-              <li className={styles.legendItem}>
-                <span className={`${styles.line} ${styles.solid}`} aria-hidden />
-                실선 이해함
-              </li>
-              <li className={styles.legendItem}>
-                <span className={`${styles.line} ${styles.dashed}`} aria-hidden />
-                점선 섞임 {BRIDGE_CONFUSED_TEXT}
-              </li>
-              <li className={styles.legendItem}>
-                <span className={`${styles.line} ${styles.thin}`} aria-hidden />
-                가는 실선 {BRIDGE_KNOWN_TEXT}
-              </li>
-              <li className={styles.legendItem}>
-                <span className={`${styles.line} ${styles.thin} ${styles.dotted}`} aria-hidden />
-                가는 점선 확인 전
-              </li>
+              {[
+                { line: styles.solid, label: '이해함', count: graph.summary.understood },
+                { line: styles.dashed, label: BRIDGE_CONFUSED_TEXT, count: graph.summary.confused },
+                { line: styles.thin, label: BRIDGE_KNOWN_TEXT, count: graph.summary.known },
+                {
+                  line: `${styles.thin} ${styles.dotted}`,
+                  label: '확인 전',
+                  count: graph.summary.pending,
+                },
+              ].map((row) => (
+                <li key={row.label} className={styles.legendItem}>
+                  <span className={`${styles.line} ${row.line}`} aria-hidden />
+                  <LegendCount label={row.label} count={row.count} />
+                </li>
+              ))}
             </ul>
             <p className={styles.legendNote}>굵기 = 연결 수</p>
+            {graph.summary.evidenceLost > 0 && (
+              <p className={styles.legendItem}>
+                <LegendCount label={BRIDGE_LOST_TEXT} count={graph.summary.evidenceLost} />
+              </p>
+            )}
           </section>
           <BridgeZoomBar canvas={canvasRef} scale={scale} />
           <BridgeScreenReaderList model={model} names={names} />
@@ -465,6 +468,26 @@ function BridgeContent({
         )}
       </div>
     </div>
+  )
+}
+
+/** 범례 한 줄의 뜻과 수. 화면 낭독기에는 "이해함 2개"로 읽힌다 */
+function LegendCount({ label, count }: { label: string; count: number }) {
+  return (
+    <>
+      <span className={styles.legendLabel} aria-hidden>
+        {label}
+      </span>
+      <span
+        className={`${styles.legendCount} ${count === 0 ? styles.legendCountZero : ''}`}
+        aria-hidden
+      >
+        {count}
+      </span>
+      <span className={styles.srOnly}>
+        {label} {count}개
+      </span>
+    </>
   )
 }
 
