@@ -34,6 +34,11 @@ export interface BridgeNode {
   /** 주제 안 확인 전 연결 수 (노드의 점선 배지). 0이면 그리지 않는다 */
   pendingInternal: number
   /**
+   * 이 주제가 한쪽인 확인할 연결 전체 (주제 안과 다른 주제와의 것). 노드의 점선 수 배지에 쓴다
+   * (주제색·라벨 설계서 11장: 확인 전 점선은 기본에서 그리지 않고 배지로 알린다). 노트면 0
+   */
+  pendingTotal: number
+  /**
    * 다른 주제와 이어진 선(확인 전 포함)이 있거나 펼쳐져 있는지. false면 원 아래 줄에 흐리게 그리고 "아직 연결 없음"으로 묶는다.
    * 주제 안 연결만 있는 주제는 펼치기 전까지 false다
    */
@@ -92,6 +97,13 @@ export interface BridgeLink {
   lastAnsweredAt: string
   /** 이 쌍의 연결 id. 최근 답한 순 */
   bridgeIds: string[]
+  /**
+   * 그리지 않기로 한 확인 전 연결 수 (pendingView). 답한 연결과 함께 있는 쌍은 실선 위에 작은 표시로 남긴다.
+   * 수·말풍선·화면 낭독기는 이 수까지 센다
+   */
+  pendingHidden?: number
+  /** 확인 전 가닥에 "확인할 연결 N" 이름표를 다는지 (pendingView). 없으면 단다 */
+  pendingLabel?: boolean
 }
 
 export interface BridgeModel {
@@ -138,7 +150,8 @@ export function linkSummaryText(link: BridgeLink): string {
   if (link.confusedCount > 0) parts.push(`이해 안 됨 ${link.confusedCount}`)
   if (link.knownCount > 0) parts.push(`알고 있던 내용 ${link.knownCount}`)
   if (link.lostCount > 0) parts.push(`근거 소실 ${link.lostCount}`)
-  if (link.pendingCount > 0) parts.push(`확인할 연결 ${link.pendingCount}`)
+  const pending = link.pendingCount + (link.pendingHidden ?? 0)
+  if (pending > 0) parts.push(`확인할 연결 ${pending}`)
   return parts.join(' · ')
 }
 
@@ -311,7 +324,7 @@ export function buildBridgeModel(
   graph: BridgeGraph,
   colorKeys: ReadonlyMap<string, TopicColorKey>,
   expandedTopics: ReadonlySet<string> = new Set(),
-  options: { confusedOnly?: boolean } = {},
+  options: { confusedOnly?: boolean; withPending?: boolean } = {},
 ): BridgeModel {
   // 노드(연결 여부, 이어진 노트)는 전체 연결로 정하고, 선만 "이해 안 됨만 보기"로 거른다. 그래야 거를 때 배치가 그대로다
   const all = linkRecords(graph, graph.bridges, true)
@@ -319,7 +332,7 @@ export function buildBridgeModel(
     ? linkRecords(
         graph,
         graph.bridges.filter((x) => x.status === 'confused'),
-        false,
+        options.withPending === true,
       )
     : all
   const notesOf = linkedNotesByTopic(all)
@@ -330,9 +343,13 @@ export function buildBridgeModel(
   )
   // 펼칠 수 있는 것은 연결에 걸린 노트가 있는 주제뿐이다. 주제 안 연결만 있는 주제도 펼치면 원 위로 올라온다
   const expanded = new Set([...expandedTopics].filter((id) => (notesOf.get(id)?.size ?? 0) > 0))
-  // 주제마다 걸린 연결 수 (노드 크기). 주제 안 연결은 한 번만 센다
+  // 주제마다 걸린 연결 수 (노드 크기)와 확인할 연결 수 (점선 배지). 주제 안 연결은 한 번만 센다
   const linkCounts = new Map<string, number>()
+  const pendingCounts = new Map<string, number>()
   for (const r of all) {
+    if (r.pending > 0)
+      for (const id of r.a.topicId === r.b.topicId ? [r.a.topicId] : [r.a.topicId, r.b.topicId])
+        pendingCounts.set(id, (pendingCounts.get(id) ?? 0) + r.pending)
     const weight = r.bridge ? 1 : r.pending
     for (const id of r.a.topicId === r.b.topicId ? [r.a.topicId] : [r.a.topicId, r.b.topicId])
       linkCounts.set(id, (linkCounts.get(id) ?? 0) + weight)
@@ -351,6 +368,7 @@ export function buildBridgeModel(
     topicId: t.id,
     noteId: null,
     pendingInternal: 0,
+    pendingTotal: pendingCounts.get(t.id) ?? 0,
     linkCount: linkCounts.get(t.id) ?? 0,
     connected: crossTopics.has(t.id) || expanded.has(t.id),
     expandable: (notesOf.get(t.id)?.size ?? 0) > 0,
@@ -426,6 +444,7 @@ export function buildBridgeModel(
         internalCount: 0,
         confusedCount: 0,
         pendingInternal: 0,
+        pendingTotal: 0,
         connected: true,
         expandable: false,
         expanded: false,
@@ -438,13 +457,60 @@ export function buildBridgeModel(
   return { nodes, links: groupLinks(records, order, expanded) }
 }
 
-/** "이해 안 됨만 보기": 이해 안 됨 연결만으로 다시 묶는다. 확인 전 연결은 뺀다. 펼침 상태는 그대로 둔다 */
+/**
+ * "이해 안 됨만 보기": 이해 안 됨 연결만으로 다시 묶는다. 펼침 상태는 그대로 둔다.
+ * 확인 전 연결은 빼고, withPending("확인할 연결 보기"를 함께 켬)이면 넣는다
+ */
 export function confusedOnlyModel(
   graph: BridgeGraph,
   colorKeys: ReadonlyMap<string, TopicColorKey>,
   expanded: ReadonlySet<string> = new Set(),
+  withPending = false,
 ): BridgeModel {
-  return buildBridgeModel(graph, colorKeys, expanded, { confusedOnly: true })
+  return buildBridgeModel(graph, colorKeys, expanded, { confusedOnly: true, withPending })
+}
+
+/** 확인 전 점선을 어디까지 그릴지 (pendingView) */
+export interface PendingViewOptions {
+  /** "확인할 연결 보기": 모든 확인 전 점선을 그린다 (이름표는 고른 것에만) */
+  showAll: boolean
+  /** 고른 주제나 선. 그 주제(쌍)의 확인 전 점선과 이름표를 그린다 */
+  focus: BridgeSelection
+  /** 답한 연결이 하나도 없다: 확인할 연결을 모두 이름표와 함께 그린다 (빈 그래프가 되지 않게) */
+  everything: boolean
+}
+
+/**
+ * 캔버스에 그릴 모델 (주제색·라벨 설계서 11장 "그래프의 선"). 그래프는 답한 연결의 지도라 기본은 답한 연결만 그린다.
+ * - 고른 주제가 한쪽인 선, 고른 선(주제 쌍이면 그 쌍 전부)은 확인 전 점선과 이름표를 그린다
+ * - showAll이면 확인 전 점선을 모두 그리되 이름표는 고른 것에만 단다
+ * - 그리지 않는 확인 전 수는 pendingHidden에 남긴다. 답한 연결이 없는 쌍은 선이 빠진다
+ * 노드는 그대로 둔다 (배치와 "아직 연결 없음" 묶음이 바뀌지 않게)
+ */
+export function pendingView(model: BridgeModel, options: PendingViewOptions): BridgeModel {
+  if (options.everything) return model
+  const topicOf = new Map(model.nodes.map((n) => [n.id, n.topicId]))
+  const { focus } = options
+  const inFocus = (l: BridgeLink) => {
+    if (!focus) return false
+    if (focus.kind === 'link') return l.id === focus.id || l.topicPairId === focus.id
+    const topic = topicOf.get(focus.id) ?? focus.id
+    return topicOf.get(l.sourceId) === topic || topicOf.get(l.targetId) === topic
+  }
+  const links: BridgeLink[] = []
+  for (const l of model.links) {
+    if (l.pendingCount === 0) {
+      links.push(l)
+      continue
+    }
+    const focused = inFocus(l)
+    if (focused || options.showAll) {
+      links.push({ ...l, pendingLabel: focused })
+    } else if (l.count > 0) {
+      links.push({ ...l, pendingCount: 0, pendingHidden: l.pendingCount })
+    }
+  }
+  return { nodes: model.nodes, links }
 }
 
 /**

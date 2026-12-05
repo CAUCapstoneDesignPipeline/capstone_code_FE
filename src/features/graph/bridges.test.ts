@@ -18,6 +18,7 @@ import {
   linkStrands,
   noteNodeId,
   linkSummaryText,
+  pendingView,
   readBridgeSeenAt,
   selectedBridges,
   writeBridgeSeenAt,
@@ -632,5 +633,96 @@ describe('노트 단계 (펼친 주제)', () => {
     const only = confusedOnlyModel(g, new Map(), new Set(['a']))
     expect(only.nodes.map((n) => n.id)).toEqual(all.nodes.map((n) => n.id))
     expect(only.links.map((l) => l.id)).toEqual([bridgeLinkId(noteNodeId('a1'), 'b')])
+  })
+})
+
+describe('pendingView (그래프의 선, 주제색·라벨 설계서 11장)', () => {
+  const base = buildBridgeModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
+  // 예시 응답에는 답한 연결과 확인 전 연결이 함께 있는 쌍이 없어 첫 답한 쌍에 확인 전 2개를 더한다
+  const firstAnswered = base.links.findIndex((l) => l.count > 0)
+  const model = {
+    nodes: base.nodes,
+    links: base.links.map((l, i) => (i === firstAnswered ? { ...l, pendingCount: 2 } : l)),
+  }
+  const pendingOnly = model.links.filter((l) => l.count === 0 && l.pendingCount > 0)
+  const mixed = model.links.filter((l) => l.count > 0 && l.pendingCount > 0)
+  const off = { showAll: false, focus: null, everything: false }
+
+  it('예시 응답에 확인 전만 있는 쌍과 함께 있는 쌍이 있다', () => {
+    expect(pendingOnly.length).toBeGreaterThan(0)
+    expect(mixed.length).toBeGreaterThan(0)
+  })
+
+  it('기본: 답한 연결만 그린다. 함께 있는 쌍은 실선만 남기고 숨긴 수를 남긴다', () => {
+    const view = pendingView(model, off)
+    expect(view.nodes).toBe(model.nodes)
+    expect(view.links.every((l) => l.pendingCount === 0)).toBe(true)
+    for (const l of pendingOnly) expect(view.links.some((x) => x.id === l.id)).toBe(false)
+    for (const l of mixed) {
+      const shown = view.links.find((x) => x.id === l.id)!
+      expect(shown.count).toBe(l.count)
+      expect(shown.pendingHidden).toBe(l.pendingCount)
+      // 말풍선·화면 낭독기는 숨긴 수까지 센다
+      expect(linkSummaryText(shown)).toBe(linkSummaryText(l))
+    }
+  })
+
+  it('주제를 고르면 그 주제가 한쪽인 확인 전 점선을 이름표와 함께 그린다', () => {
+    const link = pendingOnly[0]
+    const view = pendingView(model, { ...off, focus: { kind: 'topic', id: link.sourceId } })
+    const shown = view.links.find((x) => x.id === link.id)!
+    expect(shown.pendingCount).toBe(link.pendingCount)
+    expect(shown.pendingLabel).toBe(true)
+    const others = view.links.filter(
+      (x) => x.sourceId !== link.sourceId && x.targetId !== link.sourceId,
+    )
+    expect(others.every((x) => x.pendingCount === 0)).toBe(true)
+  })
+
+  it('선을 고르면 그 쌍의 확인 전 점선만 그린다', () => {
+    const link = mixed[0]
+    const view = pendingView(model, { ...off, focus: { kind: 'link', id: link.topicPairId } })
+    expect(view.links.find((x) => x.id === link.id)!.pendingCount).toBe(link.pendingCount)
+    expect(view.links.filter((x) => x.pendingCount > 0)).toHaveLength(1)
+  })
+
+  it('"확인할 연결 보기"는 점선을 모두 그리되 이름표는 고른 것에만 단다', () => {
+    const view = pendingView(model, { ...off, showAll: true })
+    expect(view.links).toHaveLength(model.links.length)
+    expect(
+      view.links.filter((l) => l.pendingCount > 0).every((l) => l.pendingLabel === false),
+    ).toBe(true)
+    const focused = pendingView(model, {
+      ...off,
+      showAll: true,
+      focus: { kind: 'link', id: pendingOnly[0].id },
+    })
+    expect(focused.links.find((l) => l.id === pendingOnly[0].id)!.pendingLabel).toBe(true)
+  })
+
+  it('답한 연결이 하나도 없으면 확인할 연결을 모두 그대로 그린다', () => {
+    expect(pendingView(model, { ...off, everything: true })).toBe(model)
+  })
+
+  it('점선 배지의 수는 그 주제가 한쪽인 확인할 연결 전체다', () => {
+    for (const n of base.nodes) {
+      let total = 0
+      for (const p of BRIDGE_GRAPH_EXAMPLE.pendingNotes ?? [])
+        if (p.a.topic.id === n.id || p.b.topic.id === n.id) total += p.count
+      if (!BRIDGE_GRAPH_EXAMPLE.pendingNotes)
+        for (const p of BRIDGE_GRAPH_EXAMPLE.pending)
+          if (p.a.id === n.id || p.b.id === n.id) total += p.count
+      expect(n.pendingTotal).toBe(total)
+    }
+  })
+
+  it('이해 안 됨만 보기와 함께 켜면 확인 전 연결도 넣는다', () => {
+    const plain = confusedOnlyModel(BRIDGE_GRAPH_EXAMPLE, COLORS)
+    const withPending = confusedOnlyModel(BRIDGE_GRAPH_EXAMPLE, COLORS, new Set(), true)
+    expect(plain.links.every((l) => l.pendingCount === 0)).toBe(true)
+    expect(withPending.links.some((l) => l.pendingCount > 0)).toBe(true)
+    expect(
+      withPending.links.filter((l) => l.count > 0).every((l) => l.count === l.confusedCount),
+    ).toBe(true)
   })
 })
