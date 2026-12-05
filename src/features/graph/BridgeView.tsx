@@ -52,6 +52,7 @@ import {
   type BridgeModel,
   type BridgeSelection,
 } from './bridges'
+import { nextExpansion, type Expansion, type ExpansionAction } from './bridgeExpansion'
 import styles from './BridgeView.module.css'
 import { graphErrorMessage } from './pageGraph'
 import { PendingCards } from './PendingCards'
@@ -253,9 +254,6 @@ function validSelection(model: BridgeModel, selection: BridgeSelection): BridgeS
   return model.nodes.some((n) => n.id === selection.id) ? selection : null
 }
 
-/** 펼침을 바꾼 까닭. 확대로 펼친 주제만 축소하면 접힌다 */
-type ExpandSource = 'click' | 'zoom'
-
 function BridgeContent({
   graph,
   colorKeys,
@@ -277,8 +275,9 @@ function BridgeContent({
   const canvasRef = useRef<BridgeCanvasHandle>(null)
   const { ref: rootRef, compact } = useCompact()
 
-  // 펼친 주제와 그 까닭 (노트 단계). 주제를 누르면 펼치고 다시 누르면 접는다. 주제 사이 선을 누르면 양쪽을 펼친다
-  const [expansion, setExpansion] = useState<ReadonlyMap<string, ExpandSource>>(
+  // 펼친 주제와 그 까닭 (노트 단계). 주제를 누르면 펼치고 다시 누르면 접는다. 주제 사이 선을 누르면 양쪽을 펼친다.
+  // 빈 곳을 누르거나 Esc를 누르면 모두 접는다
+  const [expansion, setExpansion] = useState<Expansion>(
     () => new Map((initialExpanded ?? []).map((id) => [id, 'click'])),
   )
   const expanded = useMemo(() => new Set(expansion.keys()), [expansion])
@@ -302,30 +301,21 @@ function BridgeContent({
   )
   const anyExpanded = model.nodes.some((n) => n.expanded)
   const nodeOf = (id: string) => model.nodes.find((n) => n.id === id)
-  const expand = (ids: readonly string[], source: ExpandSource) =>
-    setExpansion((prev) => {
-      const next = new Map(prev)
-      for (const id of ids) if (nodeOf(id)?.expandable) next.set(id, source)
-      return next
-    })
+  const change = (action: ExpansionAction) =>
+    setExpansion((prev) => nextExpansion(prev, action, (id) => nodeOf(id)?.expandable === true))
   const select = (next: BridgeSelection) => {
-    if (next?.kind === 'topic') {
+    if (next === null) {
+      // 빈 곳 누르기: 선택을 풀고 펼친 주제를 모두 접어 처음 상태로 돌아간다
+      change({ type: 'clear' })
+    } else if (next.kind === 'topic') {
       const node = nodeOf(next.id)
-      if (node?.kind === 'topic' && node.expandable) {
-        // 펼친 주제를 다시 누르면 접는다
-        if (node.expanded)
-          setExpansion((prev) => {
-            const m = new Map(prev)
-            m.delete(node.id)
-            return m
-          })
-        else expand([node.id], 'click')
-      }
-    } else if (next?.kind === 'link') {
+      // 펼친 주제를 다시 누르면 그 주제만 접는다
+      if (node?.kind === 'topic') change({ type: 'toggle', id: node.id })
+    } else {
       // 주제 사이 선: 양쪽 주제를 펼치고 그 쌍을 고른다 (노트 쌍이 드러난다)
       const link = model.links.find((l) => l.id === next.id)
       if (link && link.id === link.topicPairId) {
-        expand([link.sourceId, link.targetId], 'click')
+        change({ type: 'expand', ids: [link.sourceId, link.targetId] })
         setSelection({ kind: 'link', id: link.topicPairId })
         return
       }
@@ -333,15 +323,7 @@ function BridgeContent({
     setSelection(next)
   }
   const onZoomExpand = (action: 'open' | 'close', topicId: string | null) =>
-    setExpansion((prev) => {
-      const next = new Map(prev)
-      // 확대로 펼친 주제는 한 번에 하나다. 눌러서 펼친 주제는 축소해도 그대로 둔다
-      for (const [id, source] of prev) if (source === 'zoom') next.delete(id)
-      if (action === 'open' && topicId && !prev.has(topicId)) next.set(topicId, 'zoom')
-      return next.size === prev.size && [...next].every(([id, v]) => prev.get(id) === v)
-        ? prev
-        : next
-    })
+    change({ type: 'zoom', open: action === 'open' ? topicId : null })
   const noBridges = graph.bridges.length === 0
   const hasPending = graph.pending.length > 0
   // 답한 연결도 확인할 연결도 없으면 빈 상태다
@@ -352,15 +334,18 @@ function BridgeContent({
     ? { kind: 'topic', id: single.id }
     : validSelection(model, selection)
 
-  // Esc로 선택을 푼다 (빈 곳을 누른 것과 같다)
+  // Esc는 빈 곳을 누른 것과 같다: 선택을 풀고 모두 접는다
+  const idle = !selection && !anyExpanded
   useEffect(() => {
-    if (!selection) return
+    if (idle) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelection(null)
+      if (e.key !== 'Escape') return
+      setSelection(null)
+      setExpansion((prev) => nextExpansion(prev, { type: 'clear' }, () => false))
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selection])
+  }, [idle])
 
   return (
     <div ref={rootRef} className={`${styles.view} ${compact ? styles.compact : ''}`}>
@@ -418,7 +403,8 @@ function BridgeContent({
                 <button
                   type="button"
                   className={styles.toggle}
-                  onClick={() => setExpansion(new Map())}
+                  // 선택은 그대로 두고 접는다
+                  onClick={() => change({ type: 'clear' })}
                 >
                   {BRIDGE_COLLAPSE_ALL_TEXT}
                 </button>
