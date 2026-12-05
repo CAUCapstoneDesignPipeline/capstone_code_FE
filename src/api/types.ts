@@ -56,7 +56,7 @@ export type RecommendationOutcome = NonNullable<RecommendationJob['outcome']>
 export type RecommendationEvidence = Schemas['RecommendationEvidence']
 /**
  * 추천 종류 (docs #55, 팀 확인 전 제안). 비슷한 개념 추천이 켜진 계정의 카드에만 오고, 없으면 conclusion으로 본다.
- * 화면은 `Features.analogyEnabled`가 true일 때만 종류를 나눠 그린다.
+ * 화면은 플래그를 따로 읽지 않고 응답에 온 종류대로 그린다. 꺼진 계정은 서버가 비슷한 개념 추천과 kind·analogy를 빼서 준다.
  */
 export type RecommendationKind = NonNullable<Recommendation['kind']>
 /** 비슷한 개념 카드의 내용 (kind=analogy인 추천·연결에만 온다). 공통 발상, 대응 항목 2~3개, 다른 점, 양쪽 제목 경로 */

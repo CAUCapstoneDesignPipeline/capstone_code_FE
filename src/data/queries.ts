@@ -22,7 +22,6 @@ import {
   getRecommendationJob,
   listRecommendations,
   getTopicGraph,
-  isAnalogyEnabled,
   isApiError,
   listDeveloperFeatures,
   searchGraph,
@@ -359,14 +358,6 @@ export function useFeatures() {
     refetchOnWindowFocus: true,
     retry: false,
   })
-}
-
-/**
- * 비슷한 개념 추천이 이 계정에 켜져 있는가 (Features.analogyEnabled). 받는 중이거나 실패하거나 필드가 없으면 false다.
- * 화면을 가리거나 요청을 더 보내는 데 쓰지 않는다: 꺼진 계정은 서버가 응답에서 kind·analogy를 빼서 준다.
- */
-export function useAnalogyEnabled(): boolean {
-  return isAnalogyEnabled(useFeatures().data)
 }
 
 /**
