@@ -11,6 +11,7 @@ import {
 } from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button, IconButton } from '../../components/Button'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { FieldError } from '../../components/FieldError'
 import { Icon, type IconName } from '../../components/Icon'
 import { TopicSelect } from '../../components/TopicSelect'
@@ -33,27 +34,29 @@ import styles from './ImportDialog.module.css'
 import pdfStyles from './PdfImportDialog.module.css'
 import {
   checkPdfNoteInput,
+  closeConfirmation,
   confirmOutcomeUnknown,
   countUnknownMarks,
   createNoteFromConversion,
   groupPages,
   groupUnknownRegions,
+  handwritingExhausted,
   handwritingOffer,
+  isPdfSource,
   isSideBySideReview,
   HANDWRITING_REVIEW_LINE,
   HANDWRITING_REVIEW_TITLE,
   nextUnknownMark,
   pagerKeyTarget,
   pagerLabel,
-  sourceKind,
   sourcePageCount,
   sourcePageUrl,
-  SOURCE_MEDIA_TYPE,
   SOURCE_UNAVAILABLE_LINE,
   stepPage,
   UNKNOWN_MARK,
   unknownRegionsLabel,
-  type SourceKind,
+  pdfViewerMode,
+  type PdfViewerMode,
   type UnknownRegionGroup,
   isHandwritingGone,
   pageLimitHit,
@@ -139,10 +142,72 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
     done,
   })
 
+  /** 필기 변환 작업이 도는 중이거나 확인 단계면 닫기 전에 한 번 묻는다 (글자 층 작업은 묻지 않는다) */
+  const handwrittenJob =
+    conversionId !== null && (job.data ? job.data.handwritten === true : handwritten)
+  const closeAsk = closeConfirmation(phase.kind, handwrittenJob)
+  const [asking, setAskingState] = useState(false)
+  /** 확인 창을 띄울 때마다 올린다 (브라우저가 닫아 버린 확인 창도 새로 열린다) */
+  const [askKey, setAskKey] = useState(0)
+  /** 같은 키 입력 안에서 확인 창이 열려 있었는지·방금 닫혔는지 (다시 렌더하기 전에 읽는다) */
+  const askingNow = useRef(false)
+  /** 확인 창을 방금(같은 키 입력 안에서) 거뒀다. 다음 작업에서 풀린다 */
+  const justDismissed = useRef(false)
+  /** 마지막 Esc가 무엇을 했는지 (브라우저가 그 Esc로 창을 닫아 버렸을 때 이어서 처리한다) */
+  const lastEscape = useRef<{ asked: boolean; at: number } | null>(null)
+  function setAsking(value: boolean) {
+    if (!value && askingNow.current) {
+      justDismissed.current = true
+      setTimeout(() => (justDismissed.current = false))
+    }
+    askingNow.current = value
+    setAskingState(value)
+  }
+
+  /**
+   * 가져오기 창의 Esc. 확인 창이 떠 있으면(Chrome은 확인 창과 이 창을 한 묶음으로 보고 둘 다에 cancel을 보낸다. 확인 창이 먼저 받는다)
+   * 그 Esc는 확인을 거두려던 것이다. 아니면 닫기 절차를 밟는다(필기 작업이면 확인을 띄운다)
+   */
+  function onEscape(now: number) {
+    // 단계가 바뀌어 확인 창이 사라졌으면(closeAsk가 없다) 떠 있지 않은 것으로 본다
+    if ((askingNow.current && closeAsk) || justDismissed.current) {
+      setAsking(false)
+      lastEscape.current = { asked: false, at: now }
+      return
+    }
+    close()
+    lastEscape.current = { asked: askingNow.current, at: now }
+  }
+
+  /**
+   * Chrome은 사용자 활성화 없이 Esc가 거듭되면 cancel을 막아도 모달을 닫는다(close 이벤트는 늦게 올 수 있다).
+   * 사용자가 닫기로 한 것이 아니므로 창을 다시 열고, 그 Esc가 띄운 확인 창은 맨 위로 다시 올린다.
+   * cancel 없이 닫혔으면 Esc 한 번으로 보고 같은 절차를 밟는다
+   */
+  function onForcedClose(now: number) {
+    const dialog = ref.current
+    if (leaving.current || !dialog || dialog.open) return
+    dialog.showModal()
+    const escape = lastEscape.current
+    lastEscape.current = null
+    if (escape && now - escape.at < 1500) {
+      if (escape.asked) setAskKey((k) => k + 1)
+      return
+    }
+    if (askingNow.current && closeAsk) setAsking(false)
+    else close()
+  }
+  /** 부모가 창을 빼는 중이다 (그때의 close 이벤트는 사용자가 닫은 것이 아니다) */
+  const leaving = useRef(false)
+
   useEffect(() => {
     const dialog = ref.current
+    leaving.current = false
     if (dialog && !dialog.open) dialog.showModal()
-    return () => dialog?.close()
+    return () => {
+      leaving.current = true
+      dialog?.close()
+    }
   }, [])
 
   /** 확정하지 않은 변환을 멈추고 올린 원본을 지운다 (실패해도 알리지 않는다. 서버가 7일 뒤 정리한다) */
@@ -150,11 +215,23 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
     if (done || !fileId || maybeCreated) return
     const running = job.data?.status === 'queued' || job.data?.status === 'running'
     const stop = running && conversionId ? cancelConversion(conversionId) : Promise.resolve()
-    void stop.catch(() => {}).then(() => deleteSourceFile(fileId).catch(() => {}))
+    void stop
+      .catch(() => {})
+      .then(() => {
+        // 멈춘 작업이 잡아 둔 쪽 수가 돌아온다: 취소가 끝난 뒤 남은 쪽 수를 다시 받는다
+        if (running && handwrittenJob) void qc.invalidateQueries({ queryKey: keys.conversionUsage })
+        return deleteSourceFile(fileId).catch(() => {})
+      })
   }
 
-  function close() {
+  function close(confirmed = false) {
     if (start.isPending || confirming) return
+    if (closeAsk && !confirmed) {
+      setAskKey((k) => k + 1)
+      setAsking(true)
+      return
+    }
+    setAsking(false)
     release()
     onClose()
   }
@@ -180,7 +257,8 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   }
 
   function begin() {
-    if (!picked || picked.problem || start.isPending) return
+    if (!picked || picked.problem || start.isPending || handwritingExhausted(offer, handwritten))
+      return
     setUploadError(null)
     setLimitHit(null)
     start.mutate(
@@ -213,53 +291,68 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   }
 
   return (
-    <dialog
-      ref={ref}
-      className={isSideBySideReview(phase) ? `${styles.dialog} ${pdfStyles.wide}` : styles.dialog}
-      aria-labelledby="pdf-import-title"
-      onCancel={(e) => {
-        e.preventDefault()
-        close()
-      }}
-    >
-      <PdfImportView
-        phase={phase}
-        picked={picked}
-        fileName={picked?.file.name ?? ''}
-        conversionId={conversionId}
-        fileId={fileId}
-        defaultTopicId={defaultTopicId}
-        handwriting={
-          offer && {
-            offer,
-            handwritten,
-            onChange: (value) => {
-              setHandwrittenAnswer(value)
-              setLimitHit(null)
-              setUploadError(null)
-            },
-            limit: limitHit,
+    <>
+      <dialog
+        ref={ref}
+        className={isSideBySideReview(phase) ? `${styles.dialog} ${pdfStyles.wide}` : styles.dialog}
+        aria-labelledby="pdf-import-title"
+        onCancel={(e) => {
+          e.preventDefault()
+          onEscape(e.timeStamp)
+        }}
+        onClose={(e) => onForcedClose(e.timeStamp)}
+      >
+        <PdfImportView
+          phase={phase}
+          picked={picked}
+          fileName={picked?.file.name ?? ''}
+          conversionId={conversionId}
+          fileId={fileId}
+          defaultTopicId={defaultTopicId}
+          handwriting={
+            offer && {
+              offer,
+              handwritten,
+              onChange: (value) => {
+                setHandwrittenAnswer(value)
+                setLimitHit(null)
+                setUploadError(null)
+              },
+              limit: limitHit,
+            }
           }
-        }
-        onPick={pick}
-        onClearPick={() => {
-          setPicked(null)
-          setUploadError(null)
-          setLimitHit(null)
-        }}
-        onBegin={begin}
-        onClose={close}
-        onRestart={restart}
-        onRetryStatus={() => retryPdfCheck({ job, result })}
-        onCreated={setDone}
-        onConfirmingChange={setConfirming}
-        onMaybeCreated={() => setMaybeCreated(true)}
-        onOpenNote={(noteId) => {
-          onOpenNote(noteId)
-          onClose()
-        }}
-      />
-    </dialog>
+          onPick={pick}
+          onClearPick={() => {
+            setPicked(null)
+            setUploadError(null)
+            setLimitHit(null)
+          }}
+          onBegin={begin}
+          onClose={() => close()}
+          onRestart={restart}
+          onRetryStatus={() => retryPdfCheck({ job, result })}
+          onCreated={setDone}
+          onConfirmingChange={setConfirming}
+          onMaybeCreated={() => setMaybeCreated(true)}
+          onOpenNote={(noteId) => {
+            onOpenNote(noteId)
+            onClose()
+          }}
+        />
+      </dialog>
+      {/* React 트리에서 가져오기 창 밖에 둔다: 확인 창의 Esc가 가져오기 창의 onCancel로 번지지 않게 */}
+      {asking && closeAsk && (
+        <ConfirmDialog
+          key={askKey}
+          title={closeAsk.title}
+          description={closeAsk.description}
+          confirmLabel={closeAsk.confirmLabel}
+          cancelLabel={closeAsk.cancelLabel}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => close(true)}
+        />
+      )}
+    </>
   )
 }
 
@@ -434,7 +527,14 @@ export function PickStep({
         <Button variant="ghost" onClick={onClose}>
           취소
         </Button>
-        <Button disabled={!picked || picked.problem !== null} onClick={onBegin}>
+        <Button
+          disabled={
+            !picked ||
+            picked.problem !== null ||
+            (!!handwriting && handwritingExhausted(handwriting.offer, handwriting.handwritten))
+          }
+          onClick={onBegin}
+        >
           글 뽑기
         </Button>
       </div>
@@ -457,21 +557,36 @@ const HANDWRITING_CHOICES = [
  */
 function HandwritingQuestion({ offer, handwritten, onChange, limit }: HandwritingAsk) {
   const remaining = remainingPagesLine(offer)
+  const radios = useRef<(HTMLButtonElement | null)[]>([])
   return (
-    <section
-      className={`${styles.section} ${pdfStyles.ask}`}
-      aria-labelledby="pdf-handwriting-label"
-    >
+    // 이름은 라디오 묶음에만 붙인다 (상자와 묶음이 같은 이름을 두 번 읽히지 않게)
+    <section className={`${styles.section} ${pdfStyles.ask}`}>
       <h3 id="pdf-handwriting-label" className={pdfStyles.question}>
         손으로 쓴 내용이 있나요?
       </h3>
-      <ul role="radiogroup" aria-labelledby="pdf-handwriting-label" className={pdfStyles.choices}>
-        {HANDWRITING_CHOICES.map((choice) => (
+      <ul
+        role="radiogroup"
+        aria-labelledby="pdf-handwriting-label"
+        className={pdfStyles.choices}
+        // 라디오 묶음의 키보드: 고른 답만 탭 순서에 있고 화살표로 다른 답을 고른다
+        onKeyDown={(e) => {
+          if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
+          e.preventDefault()
+          const next = HANDWRITING_CHOICES.findIndex((c) => c.value !== handwritten)
+          onChange(HANDWRITING_CHOICES[next].value)
+          radios.current[next]?.focus()
+        }}
+      >
+        {HANDWRITING_CHOICES.map((choice, i) => (
           <li key={choice.label} role="none">
             <button
+              ref={(el) => {
+                radios.current[i] = el
+              }}
               type="button"
               role="radio"
               aria-checked={handwritten === choice.value}
+              tabIndex={handwritten === choice.value ? 0 : -1}
               className={pdfStyles.choice}
               onClick={() => onChange(choice.value)}
             >
@@ -693,9 +808,12 @@ export function ReviewStep({
   onCreated,
   onConfirmingChange,
   onMaybeCreated,
+  pdfViewer = pdfViewerMode(globalThis.navigator),
 }: {
   result: ConversionResult
   conversionId: string
+  /** 이 브라우저가 원본 PDF를 보이는 방식. 기본은 지금 브라우저에서 판정한다 (테스트가 정해 넣는다) */
+  pdfViewer?: PdfViewerMode
   /** 올린 원본 파일의 id. 필기 변환 작업이면 이 원본의 쪽을 초안 옆에 보인다 */
   fileId?: string | null
   /** 필기 변환으로 시작한 작업이다 (모델이 옮긴 글이라 원본과 견주어 확인해야 한다) */
@@ -724,10 +842,13 @@ export function ReviewStep({
   // 필기 변환 작업만: 원본 쪽, 쪽 넘기기, 읽지 못한 곳 (글자 층 작업은 원본을 받지 않는다)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const sourceRef = useRef<HTMLElement>(null)
-  const source = useSourceView(handwritten ? fileId : null)
+  // 내장 PDF 보기가 없는 브라우저는 원본을 받지 않는다 (iframe이 내려받기를 일으킬 수 있다). 초안만 보인다
+  const source = useSourceView(handwritten && pdfViewer !== 'none' ? fileId : null)
   const totalPages = sourcePageCount(result.pages)
   const [page, setPage] = useState(1)
-  const unknownGroups = handwritten ? groupUnknownRegions(result.unknownRegions) : []
+  const unknownGroups = handwritten ? groupUnknownRegions(result.unknownRegions, totalPages) : []
+  /** 원본을 쪽 단위로 넘길 수 있다 (원본이 있고 #page를 따르는 브라우저) */
+  const paged = pdfViewer === 'paged' && source.state !== 'unavailable'
 
   async function create() {
     if (problem || confirm.isPending) return
@@ -847,7 +968,11 @@ export function ReviewStep({
         )}
         <PageRuns result={result} handwritten={handwritten} />
         {handwritten && unknownGroups.length > 0 && (
-          <UnknownRegionList groups={unknownGroups} page={page} onShowPage={showPage} />
+          <UnknownRegionList
+            groups={unknownGroups}
+            page={page}
+            onShowPage={paged ? showPage : undefined}
+          />
         )}
 
         {handwritten ? (
@@ -863,6 +988,7 @@ export function ReviewStep({
                 <SourcePane
                   ref={sourceRef}
                   source={source}
+                  paged={paged}
                   page={page}
                   total={totalPages}
                   pages={result.pages}
@@ -926,21 +1052,19 @@ export function ReviewStep({
   )
 }
 
-/** 확인 단계가 그릴 원본. unavailable이면 원본 없이 초안만 보인다 */
+/** 확인 단계가 그릴 원본 PDF. unavailable이면 원본 없이 초안만 보인다 */
 export type SourceView =
-  | { state: 'loading' }
-  | { state: 'unavailable' }
-  | { state: 'ready'; kind: SourceKind; url: string }
+  { state: 'loading' } | { state: 'unavailable' } | { state: 'ready'; url: string }
 
 /**
- * 올린 원본을 받아 브라우저가 그릴 수 있는 blob URL로 만든다. 받은 본문은 application/octet-stream이라 처음 몇 바이트로 형식을 가려
- * PDF·PNG·JPEG의 형식을 붙인 Blob을 만든다(그 밖의 형식은 그리지 않는다). URL은 원본이 바뀌거나 화면이 사라질 때 해제한다.
+ * 올린 원본을 받아 브라우저가 그릴 수 있는 blob URL로 만든다. 받은 본문은 application/octet-stream이라 처음 몇 바이트로 PDF인지 가려
+ * application/pdf 형식을 붙인 Blob을 만든다(PDF가 아니면 그리지 않는다). URL은 원본이 바뀌거나 화면이 사라질 때 해제한다.
  * fileId가 null이면 받지 않고 unavailable이다
  */
 function useSourceView(fileId: string | null): SourceView {
   const file = useSourceFile(fileId)
   const blob = file.data?.blob
-  const [made, setMade] = useState<{ from: Blob; kind: SourceKind | null; url: string | null }>()
+  const [made, setMade] = useState<{ from: Blob; url: string | null }>()
   useEffect(() => {
     if (!blob) return
     let url: string | null = null
@@ -951,11 +1075,12 @@ function useSourceView(fileId: string | null): SourceView {
       .then(
         (head) => {
           if (!live) return
-          const kind = sourceKind(new Uint8Array(head))
-          url = kind && URL.createObjectURL(new Blob([blob], { type: SOURCE_MEDIA_TYPE[kind] }))
-          setMade({ from: blob, kind, url })
+          url = isPdfSource(new Uint8Array(head))
+            ? URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }))
+            : null
+          setMade({ from: blob, url })
         },
-        () => live && setMade({ from: blob, kind: null, url: null }),
+        () => live && setMade({ from: blob, url: null }),
       )
     return () => {
       live = false
@@ -964,15 +1089,17 @@ function useSourceView(fileId: string | null): SourceView {
   }, [blob])
   if (fileId === null || file.isError) return { state: 'unavailable' }
   if (!blob || made?.from !== blob) return { state: 'loading' }
-  return made.kind && made.url
-    ? { state: 'ready', kind: made.kind, url: made.url }
-    : { state: 'unavailable' }
+  return made.url ? { state: 'ready', url: made.url } : { state: 'unavailable' }
 }
 
-/** 원본 쪽: 쪽 넘기기와 그 쪽의 원본, 그 쪽의 변환 상태 한 줄 */
+/**
+ * 원본: PDF와, 쪽을 넘길 수 있는 브라우저(paged)면 쪽 넘기기와 그 쪽의 변환 상태 한 줄.
+ * 쪽을 여는지 확인하지 못한 브라우저(single)는 PDF 한 벌만 띄우고 쪽 표시를 하지 않는다(보이는 쪽과 어긋나지 않게)
+ */
 function SourcePane({
   ref,
   source,
+  paged,
   page,
   total,
   pages,
@@ -980,24 +1107,25 @@ function SourcePane({
 }: {
   ref: Ref<HTMLElement>
   source: Exclude<SourceView, { state: 'unavailable' }>
+  paged: boolean
   page: number
   total: number
   pages: readonly ConversionPage[]
   onPage: (page: number) => void
 }) {
-  const row = pages.find((p) => p.page === page)
+  const row = paged ? pages.find((p) => p.page === page) : undefined
   return (
     <section ref={ref} className={styles.section} aria-labelledby="pdf-source-label">
       <div className={pdfStyles.paneHead}>
         <h3 id="pdf-source-label" className={styles.sectionLabel}>
           원본
         </h3>
-        {total > 1 && <Pager page={page} total={total} onPage={onPage} />}
+        {paged && total > 1 && <Pager page={page} total={total} onPage={onPage} />}
       </div>
       <div className={pdfStyles.frame}>
         {source.state === 'loading' ? (
           <p className={styles.caption}>원본을 불러오는 중…</p>
-        ) : source.kind === 'pdf' ? (
+        ) : paged ? (
           // 쪽마다 새로 연다: 열린 PDF의 #page만 바꾸면 Chrome의 PDF 보기가 쪽을 옮기지 않는다
           <iframe
             key={page}
@@ -1006,7 +1134,7 @@ function SourcePane({
             src={sourcePageUrl(source.url, page)}
           />
         ) : (
-          <img className={pdfStyles.sourceView} src={source.url} alt="원본" />
+          <iframe className={pdfStyles.sourceView} title="원본" src={source.url} />
         )}
       </div>
       {row && (
@@ -1068,7 +1196,8 @@ function Pager({
 }
 
 /**
- * 읽지 못한 곳: 쪽 순서로 쪽, 이유, 자리의 설명을 보이고 누르면 원본을 그 쪽으로 넘긴다.
+ * 읽지 못한 곳: 쪽 순서로 쪽, 이유, 자리의 설명을 보인다. 원본 쪽을 넘길 수 있으면(onShowPage) 누르면 원본을 그 쪽으로 넘기고,
+ * 아니면(원본이 없거나 쪽을 넘길 수 없는 브라우저) 쪽 번호는 글자로만 남는다.
  * 계약은 이 목록과 초안의 [읽지 못함] 표시가 순서·수까지 맞는다고 보장하지 않아 초안의 표시는 고르지 않는다(초안 쪽의 "다음 표시 선택"이 맡는다)
  */
 function UnknownRegionList({
@@ -1079,7 +1208,7 @@ function UnknownRegionList({
   groups: UnknownRegionGroup[]
   /** 원본이 지금 보이는 쪽 */
   page: number
-  onShowPage: (page: number) => void
+  onShowPage?: (page: number) => void
 }) {
   const count = groups.reduce((n, g) => n + g.items.length, 0)
   return (
@@ -1092,14 +1221,9 @@ function UnknownRegionList({
       </h3>
       <ul className={pdfStyles.unknownList}>
         {groups.flatMap((g) =>
-          g.items.map((item, i) => (
-            <li key={`${g.page}-${i}`}>
-              <button
-                type="button"
-                className={pdfStyles.unknownItem}
-                aria-current={g.page === page ? 'page' : undefined}
-                onClick={() => onShowPage(g.page)}
-              >
+          g.items.map((item, i) => {
+            const text = (
+              <>
                 <span className={pdfStyles.pageRange}>
                   {pageRange({ from: g.page, to: g.page })}
                 </span>
@@ -1107,9 +1231,25 @@ function UnknownRegionList({
                   {item.reason}
                   {item.hint && <span className={styles.fileMeta}>{item.hint}</span>}
                 </span>
-              </button>
-            </li>
-          )),
+              </>
+            )
+            return (
+              <li key={`${g.page}-${i}`}>
+                {onShowPage ? (
+                  <button
+                    type="button"
+                    className={pdfStyles.unknownItem}
+                    aria-current={g.page === page ? 'page' : undefined}
+                    onClick={() => onShowPage(g.page)}
+                  >
+                    {text}
+                  </button>
+                ) : (
+                  <div className={pdfStyles.unknownItem}>{text}</div>
+                )}
+              </li>
+            )
+          }),
         )}
       </ul>
     </section>

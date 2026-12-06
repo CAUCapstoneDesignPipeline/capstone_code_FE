@@ -58,7 +58,7 @@ const pick = (handwriting?: HandwritingAsk | null, error: string | null = null) 
     />,
   )
 
-const QUESTION_SECTION = /<section[^>]*aria-labelledby="pdf-handwriting-label">.*?<\/section>/s
+const QUESTION_SECTION = /<section class="[^"]*_ask_\w+">.*?<\/section>/s
 
 describe('올리기: 필기 여부 질문', () => {
   it('꺼진 계정(handwriting 없음·null)은 질문도 안내도 없고 지금과 같은 마크업이다', () => {
@@ -280,6 +280,7 @@ describe('확인: 필기 결과', () => {
           onCreated={noop}
           onConfirmingChange={noop}
           onMaybeCreated={noop}
+          pdfViewer="paged"
           {...props}
         />
       </QueryClientProvider>,
@@ -378,6 +379,12 @@ describe('확인: 필기 결과', () => {
   })
 
   it('PdfImportView는 필기 결과의 확인 단계에 원본 id와 필기 여부를 넘긴다', () => {
+    // 이 브라우저는 Chromium 계열이고 내장 PDF 보기가 있다
+    vi.stubGlobal('navigator', {
+      pdfViewerEnabled: true,
+      userAgent:
+        'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36',
+    })
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     qc.setQueryData(keys.topics, topics)
     const view = (handwritten?: true) =>
@@ -405,5 +412,99 @@ describe('확인: 필기 결과', () => {
       )
     expect(view(true)).toContain('원본 쪽 넘기기')
     expect(view()).not.toContain('원본')
+  })
+})
+
+describe('확인: 브라우저와 모델 출력', () => {
+  const topics = { topics: [], unassignedNoteCount: 0 }
+  const base: ConversionResult = {
+    conversionId: 'c1',
+    resultRevision: 1,
+    markdown: '1쪽 글 [읽지 못함]',
+    markdownSha256: 'a'.repeat(64),
+    pages: [1, 2, 3].map((page) => ({
+      page,
+      status: 'converted' as const,
+      errorCode: null,
+      route: 'handwriting' as const,
+    })),
+    unknownRegions: [{ page: 2, reason: '흐림', hint: '둘째 줄' }],
+  }
+  const review = (props: Partial<Parameters<typeof ReviewStep>[0]> = {}) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    qc.setQueryData(keys.topics, topics)
+    return html(
+      <QueryClientProvider client={qc}>
+        <ReviewStep
+          result={base}
+          conversionId="c1"
+          fileId="f1"
+          handwritten
+          fileName="필기.pdf"
+          defaultTopicId={null}
+          onClose={noop}
+          onCreated={noop}
+          onConfirmingChange={noop}
+          onMaybeCreated={noop}
+          {...props}
+        />
+      </QueryClientProvider>,
+    )
+  }
+
+  it('쪽을 여는지 모르는 브라우저(single)는 쪽 넘기기와 쪽 상태 줄이 없고, 읽지 못한 곳의 쪽은 글자로만 남는다', () => {
+    const out = review({ pdfViewer: 'single' })
+    expect(out).toContain('pdf-source-label')
+    expect(out).not.toContain('원본 쪽 넘기기')
+    expect(out).not.toContain('1쪽: 모델이 옮겼습니다')
+    expect(out).toContain('읽지 못한 곳 1곳')
+    expect(out).toMatch(/<li><div class="[^"]*_unknownItem_\w+"><span[^>]*>2쪽<\/span>/)
+    expect(out).not.toContain('aria-current')
+  })
+
+  it('내장 PDF 보기가 없는 브라우저(none)는 원본 칸 없이 초안만 보이고 읽지 못한 곳은 글자로만 남는다', () => {
+    const out = review({ pdfViewer: 'none' })
+    expect(out).toContain(SOURCE_UNAVAILABLE_LINE)
+    expect(out).not.toContain('pdf-source-label')
+    expect(out).not.toMatch(/<button[^>]*_unknownItem_/)
+  })
+
+  it('모양이 틀린 읽지 못한 곳 항목이 와도 화면이 죽지 않고 그 항목만 버린다', () => {
+    const out = review({
+      pdfViewer: 'paged',
+      result: {
+        ...base,
+        unknownRegions: [
+          null,
+          { page: '2', reason: '흐림' },
+          { page: 2, reason: 3 },
+          { page: 40, reason: '잘림', hint: '아래 여백' },
+        ] as unknown as ConversionResult['unknownRegions'],
+      },
+    })
+    expect(out).toContain('읽지 못한 곳 1곳')
+    expect(out).toMatch(/3쪽<\/span><span[^>]*>잘림/)
+  })
+})
+
+describe('올리기: 키보드와 남은 쪽', () => {
+  it('고른 답만 탭 순서에 있고, 라디오 묶음만 질문 이름을 갖는다', () => {
+    const out = pick(ask())
+    expect(out).toMatch(/role="radio" aria-checked="true" tabindex="0"/)
+    expect(out).toMatch(/role="radio" aria-checked="false" tabindex="-1"/)
+    expect(out.match(/aria-labelledby="pdf-handwriting-label"/g)).toHaveLength(1)
+  })
+
+  it('남은 쪽이 없으면 "있음"일 때 글 뽑기를 막고 다시 채워지는 날을 한 줄로 알린다', () => {
+    const empty = ask({
+      handwritten: true,
+      offer: { provider: 'google', remainingPages: 0, resetAt: '2026-12-31T15:00:00Z' },
+    })
+    const out = pick(empty)
+    expect(out).toContain('이번 달 남은 쪽이 없습니다. 1월 1일에 다시 채워집니다.')
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>글 뽑기<\/button>/)
+    // "없음"이면 막지 않는다
+    expect(pick({ ...empty, handwritten: false })).toMatch(/<button[^>]*>글 뽑기<\/button>/)
+    expect(pick({ ...empty, handwritten: false })).not.toMatch(/disabled=""[^>]*>글 뽑기/)
   })
 })

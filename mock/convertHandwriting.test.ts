@@ -155,7 +155,8 @@ describe('--convert-handwriting', () => {
   })
 
   it('필기 변환은 쪽마다 진행하고 route handwriting 쪽, [읽지 못함], unknownRegions, 실패한 쪽이 섞인다', async () => {
-    await start({ convertHandwriting: true }, 60)
+    // 4쪽 작업은 runMs × 3 동안 돈다. 중간 값을 볼 수 있게 넉넉히 둔다 (느린 CI에서 폴링 한 번이 늦어도 중간을 지나치지 않게)
+    await start({ convertHandwriting: true }, 400)
     const fileId = await fileOf(4)
     const started = (await begin(fileId, 'h1', true)).data
     expect(started).toMatchObject({
@@ -165,10 +166,10 @@ describe('--convert-handwriting', () => {
     })
     const seen = new Set<number>()
     let job = started
-    for (let i = 0; i < 300 && job.status !== 'succeeded'; i++) {
+    for (let i = 0; i < 1000 && job.status !== 'succeeded'; i++) {
       job = (await call('GET', `/conversions/${started.id}`)).data
       seen.add(job.progress.finishedPages)
-      await new Promise((r) => setTimeout(r, 5))
+      await new Promise((r) => setTimeout(r, 10))
     }
     expect(job).toMatchObject({
       status: 'succeeded',

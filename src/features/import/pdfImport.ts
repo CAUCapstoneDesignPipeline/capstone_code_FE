@@ -10,7 +10,6 @@ import {
   type ConversionPage,
   type ConversionProgress,
   type ConversionResult,
-  type ConversionUnknownRegion,
   type ConversionUsage,
 } from '../../api'
 import { conversionPollGaveUp } from '../../data/queries'
@@ -51,12 +50,9 @@ export function pdfTitle(fileName: string): string {
 
 /** 서버가 거절한 이유를 화면 문구로 (올리기·변환 시작). error.code로 가른다. handwritten은 필기 변환으로 시작한 요청인지다 */
 export function pdfUploadErrorMessage(e: unknown, handwritten = false): string {
-  if (isApiError(e, 'CONVERSION_PAGE_LIMIT_EXCEEDED')) {
-    const hit = pageLimitHit(e)
-    return hit
-      ? pageLimitLine(hit)
-      : '이번 달 남은 쪽을 넘는 파일입니다. 다음 달에 다시 시도해 주세요.'
-  }
+  // details가 계약 모양인 거절은 올리기 화면이 pageLimitHit로 먼저 받아 따로 알린다. 여기 오는 것은 details를 읽을 수 없는 경우다
+  if (isApiError(e, 'CONVERSION_PAGE_LIMIT_EXCEEDED'))
+    return '이번 달 남은 쪽을 넘는 파일입니다. 다음 달에 다시 시도해 주세요.'
   if (isHandwritingGone(e)) return '필기 변환을 더는 쓸 수 없습니다.'
   // 413은 값을 박아 말하지 않는다: 옛 서버(10MiB·20쪽)와 만나는 동안에는 서버의 한도가 이 앱의 상수와 다르다
   if (isApiError(e, 'UPLOAD_LIMIT_EXCEEDED'))
@@ -65,7 +61,7 @@ export function pdfUploadErrorMessage(e: unknown, handwritten = false): string {
     return '읽을 수 없는 파일입니다. PDF가 아니거나 파일이 손상되었을 수 있습니다.'
   if (isApiError(e, 'CONVERSION_UNAVAILABLE'))
     return handwritten
-      ? '지금은 필기 변환을 쓸 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
+      ? '지금은 필기 변환을 쓸 수 없습니다. 나중에 다시 시도하거나 "없음"으로 올려 주세요.'
       : '지금은 PDF를 가져올 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
   if (isApiError(e, 'NETWORK_ERROR')) return '서버에 닿지 못했습니다. 연결을 확인해 주세요.'
   return `올리지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
@@ -272,15 +268,27 @@ export interface UnknownRegionGroup {
   items: { reason: string; hint: string | null }[]
 }
 
-/** 읽지 못한 곳(unknownRegions)을 쪽별로 묶는다. 이유가 비었으면 "이유 없음" 대신 빈 글로 두고, 빈 hint는 null이다 */
-export function groupUnknownRegions(
-  regions: readonly ConversionUnknownRegion[] | undefined,
-): UnknownRegionGroup[] {
+/**
+ * 읽지 못한 곳(unknownRegions)을 쪽별로 묶는다. 빈 hint는 null이다.
+ * 모델이 낸 목록이라 모양을 믿지 않는다: page가 숫자가 아니거나 reason이 글이 아니거나 hint가 있는데 글이 아닌 항목,
+ * 이유와 설명이 모두 빈 항목은 버리고, page는 1~total 쪽으로 자른다. 배열이 아니면 빈 목록이다
+ */
+export function groupUnknownRegions(regions: unknown, total: number): UnknownRegionGroup[] {
   const groups = new Map<number, UnknownRegionGroup>()
-  for (const r of regions ?? []) {
-    let group = groups.get(r.page)
-    if (!group) groups.set(r.page, (group = { page: r.page, items: [] }))
-    group.items.push({ reason: r.reason.trim(), hint: r.hint?.trim() || null })
+  const last = Math.max(1, Math.trunc(total) || 1)
+  for (const r of Array.isArray(regions) ? (regions as unknown[]) : []) {
+    if (typeof r !== 'object' || r === null) continue
+    const { page: rawPage, reason: rawReason, hint: rawHint } = r as Record<string, unknown>
+    if (typeof rawPage !== 'number' || !Number.isFinite(rawPage)) continue
+    if (typeof rawReason !== 'string') continue
+    if (rawHint !== undefined && rawHint !== null && typeof rawHint !== 'string') continue
+    const reason = rawReason.trim()
+    const hint = (typeof rawHint === 'string' && rawHint.trim()) || null
+    if (!reason && !hint) continue
+    const page = Math.min(Math.max(1, Math.trunc(rawPage)), last)
+    let group = groups.get(page)
+    if (!group) groups.set(page, (group = { page, items: [] }))
+    group.items.push({ reason, hint })
   }
   return [...groups.values()].sort((a, b) => a.page - b.page)
 }
@@ -305,21 +313,35 @@ export function nextUnknownMark(text: string, from: number): { start: number; en
   return start < 0 ? null : { start, end: start + UNKNOWN_MARK.length }
 }
 
-/** 원본 파일의 형식 (받은 본문은 application/octet-stream이라 처음 몇 바이트로 가른다). 모르는 형식은 null이고 그리지 않는다 */
-export type SourceKind = 'pdf' | 'png' | 'jpeg'
-
-export const SOURCE_MEDIA_TYPE: Record<SourceKind, string> = {
-  pdf: 'application/pdf',
-  png: 'image/png',
-  jpeg: 'image/jpeg',
+/** 원본이 PDF인가 (받은 본문은 application/octet-stream이라 처음 몇 바이트 %PDF-로 가른다). 이 창은 PDF만 올리므로 그 밖의 형식은 그리지 않는다 */
+export function isPdfSource(head: Uint8Array): boolean {
+  return [0x25, 0x50, 0x44, 0x46, 0x2d].every((b, i) => head[i] === b)
 }
 
-export function sourceKind(head: Uint8Array): SourceKind | null {
-  const starts = (bytes: number[]) => bytes.every((b, i) => head[i] === b)
-  if (starts([0x25, 0x50, 0x44, 0x46, 0x2d])) return 'pdf' // %PDF-
-  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png'
-  if (starts([0xff, 0xd8, 0xff])) return 'jpeg'
-  return null
+/**
+ * 이 브라우저가 원본 PDF를 어떻게 보일 수 있나.
+ * - none: 내장 PDF 보기가 없다(pdfViewerEnabled가 false). iframe이 내려받기를 일으킬 수 있어 원본을 그리지 않고 초안만 보인다
+ * - single: PDF는 그리지만 #page로 쪽을 여는지 확인하지 못한 브라우저(Chromium 계열이 아님). 쪽 넘기기 없이 PDF 한 벌만 띄운다
+ * - paged: Chromium 계열. #page=N으로 쪽을 넘긴다
+ */
+export type PdfViewerMode = 'none' | 'single' | 'paged'
+
+export function pdfViewerMode(
+  nav:
+    | {
+        pdfViewerEnabled?: boolean
+        userAgent?: string
+        userAgentData?: { brands?: readonly { brand: string }[] }
+      }
+    | undefined,
+): PdfViewerMode {
+  if (!nav || nav.pdfViewerEnabled === false) return 'none'
+  const brands = nav.userAgentData?.brands
+  const chromium = brands
+    ? brands.some((b) => b.brand === 'Chromium')
+    : /\b(?:Chrome|Chromium)\/\d/.test(nav.userAgent ?? '')
+  if (nav.pdfViewerEnabled !== true) return chromium ? 'paged' : 'none'
+  return chromium ? 'paged' : 'single'
 }
 
 /**
@@ -366,11 +388,24 @@ export function pdfUnsupportedLine(handwritingAsked: boolean): string {
   return handwritingAsked ? PDF_UNSUPPORTED_LINE_HANDWRITING : PDF_UNSUPPORTED_LINE
 }
 
-/** "이번 달 남은 쪽은 50쪽입니다." 한도가 없으면 null */
-export function remainingPagesLine(offer: Pick<HandwritingOffer, 'remainingPages'>): string | null {
-  return offer.remainingPages === null
-    ? null
-    : `이번 달 남은 쪽은 ${offer.remainingPages.toLocaleString('ko-KR')}쪽입니다.`
+/** "이번 달 남은 쪽은 50쪽입니다." 한도가 없으면 null. 남은 쪽이 없으면 "이번 달 남은 쪽이 없습니다. 1월 1일에 다시 채워집니다." */
+export function remainingPagesLine(
+  offer: Pick<HandwritingOffer, 'remainingPages'> & Partial<Pick<HandwritingOffer, 'resetAt'>>,
+): string | null {
+  if (offer.remainingPages === null) return null
+  if (offer.remainingPages <= 0) {
+    const reset = offer.resetAt ? pageResetLine({ resetAt: offer.resetAt }) : null
+    return ['이번 달 남은 쪽이 없습니다.', reset].filter(Boolean).join(' ')
+  }
+  return `이번 달 남은 쪽은 ${offer.remainingPages.toLocaleString('ko-KR')}쪽입니다.`
+}
+
+/** "있음"으로 올릴 수 없는가: 한도가 있고 이번 달 남은 쪽이 없다 (서버도 409로 거절한다. 올리기 전에 막는다) */
+export function handwritingExhausted(
+  offer: Pick<HandwritingOffer, 'remainingPages'> | null,
+  handwritten: boolean,
+): boolean {
+  return handwritten && offer !== null && offer.remainingPages !== null && offer.remainingPages <= 0
 }
 
 /** 쪽 수가 다시 채워지는 날: "1월 1일" (Asia/Seoul 기준). 읽을 수 없으면 null */
@@ -409,11 +444,6 @@ export function pageLimitSummary(hit: PageLimitHit): string {
 export function pageResetLine(hit: Pick<PageLimitHit, 'resetAt'>): string | null {
   const day = resetDayLabel(hit.resetAt)
   return day ? `${day}에 다시 채워집니다.` : null
-}
-
-/** "남은 쪽은 30쪽인데 이 파일은 45쪽입니다. 1월 1일에 다시 채워집니다." */
-export function pageLimitLine(hit: PageLimitHit): string {
-  return [pageLimitSummary(hit), pageResetLine(hit)].filter(Boolean).join(' ')
 }
 
 /** 필기 변환 플래그가 그 사이 꺼졌다: handwritten: true가 400 VALIDATION_FAILED(field handwritten)다 */
@@ -561,6 +591,41 @@ export async function createNoteFromConversion(
       throw e
     }
   }
+}
+
+/** 닫기 전에 한 번 묻는 확인 창의 내용 */
+export interface CloseConfirmation {
+  title: string
+  description: string
+  confirmLabel: string
+  cancelLabel: string
+}
+
+/**
+ * 창을 닫기 전에 물을지. 필기 변환 작업이 도는 중이거나 확인 단계일 때만 묻는다:
+ * 닫으면 작업이 멈추고 올린 원본과 고친 초안이 사라져, 다시 하려면 쪽 수를 또 쓴다. 글자 층 작업과 다른 단계는 묻지 않는다(null)
+ */
+export function closeConfirmation(
+  phase: PdfPhase['kind'],
+  handwrittenJob: boolean,
+): CloseConfirmation | null {
+  if (!handwrittenJob) return null
+  if (phase === 'converting' || phase === 'loadingResult')
+    return {
+      title: '필기 변환을 멈출까요?',
+      description: '창을 닫으면 변환을 멈추고 올린 원본을 지웁니다.',
+      confirmLabel: '멈추고 닫기',
+      cancelLabel: '계속 기다리기',
+    }
+  if (phase === 'review')
+    return {
+      title: '노트를 만들지 않고 닫을까요?',
+      description:
+        '옮긴 글과 고친 내용이 사라지고 올린 원본을 지웁니다. 다시 올리면 이번 달 쪽 수를 다시 씁니다.',
+      confirmLabel: '버리고 닫기',
+      cancelLabel: '계속 확인',
+    }
+  return null
 }
 
 /** 노트를 만든 결과 */

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMockServer } from './server.mjs'
 
 // --conversion (가져오기 변환, PDF 텍스트: docs #63 제안). 올리기 → 변환 → 결과 → 확정.
@@ -95,6 +95,8 @@ describe('--conversion', () => {
     expect(receipt.status).toBe(201)
     expect(receipt.data).toMatchObject({ mediaType: 'application/pdf', pageCount: 2 })
 
+    // 결과가 끝나기 전의 409를 볼 때까지 가짜 서버의 시계를 멈춘다 (작업 상태는 조회 시각으로 정해져, 느린 CI에서 runMs가 먼저 지나면 200이 된다)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
     const started = await call('POST', '/conversions', {
       fileId: receipt.data.fileId,
       idempotencyKey: 'k1',
@@ -121,6 +123,7 @@ describe('--conversion', () => {
     expect(code(await call('GET', `/conversions/${started.data.id}/result`))).toBe(
       'CONVERSION_CONFLICT',
     )
+    clock.mockRestore()
     const job = await settle(started.data.id)
     expect(job).toMatchObject({ status: 'succeeded', resultRevision: 1, errorCode: null })
 

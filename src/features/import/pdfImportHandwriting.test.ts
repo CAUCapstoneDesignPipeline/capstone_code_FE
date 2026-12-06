@@ -16,14 +16,18 @@ import {
   pagerKeyTarget,
   pagerLabel,
   pageRunLabel,
-  sourceKind,
+  isPdfSource,
+  pdfViewerMode,
+  closeConfirmation,
+  handwritingExhausted,
   sourcePageCount,
   sourcePageUrl,
   stepPage,
   unknownRegionsLabel,
   isHandwritingGone,
   pageLimitHit,
-  pageLimitLine,
+  pageLimitSummary,
+  pageResetLine,
   pdfFailure,
   pdfPhase,
   pdfProgressLine,
@@ -62,7 +66,20 @@ describe('남은 쪽 수', () => {
     expect(remainingPages(usage({ limitPages: 0 }))).toBeNull()
     expect(remainingPagesLine({ remainingPages: null })).toBeNull()
     expect(remainingPagesLine({ remainingPages: 30 })).toBe('이번 달 남은 쪽은 30쪽입니다.')
-    expect(remainingPagesLine({ remainingPages: 0 })).toBe('이번 달 남은 쪽은 0쪽입니다.')
+    // 남은 쪽이 없으면 다시 채워지는 날과 함께 알린다 (날을 모르면 앞 문장만)
+    expect(remainingPagesLine({ remainingPages: 0, resetAt: '2026-12-31T15:00:00Z' })).toBe(
+      '이번 달 남은 쪽이 없습니다. 1월 1일에 다시 채워집니다.',
+    )
+    expect(remainingPagesLine({ remainingPages: 0 })).toBe('이번 달 남은 쪽이 없습니다.')
+  })
+
+  it('남은 쪽이 없으면 "있음"으로 올리지 못한다. 한도가 없거나 "없음"이면 막지 않는다', () => {
+    const offer = (remainingPages: number | null) => ({ remainingPages })
+    expect(handwritingExhausted(offer(0), true)).toBe(true)
+    expect(handwritingExhausted(offer(0), false)).toBe(false)
+    expect(handwritingExhausted(offer(1), true)).toBe(false)
+    expect(handwritingExhausted(offer(null), true)).toBe(false)
+    expect(handwritingExhausted(null, true)).toBe(false)
   })
 })
 
@@ -114,12 +131,8 @@ describe('쪽 수 한도 오류', () => {
   it('details에서 남은 쪽 수와 이 파일의 쪽 수를 읽어 한 줄로 알린다', () => {
     const hit = pageLimitHit(err('CONVERSION_PAGE_LIMIT_EXCEEDED', 409, details))
     expect(hit).toEqual({ requestedPages: 45, remainingPages: 30, resetAt: details.resetAt })
-    expect(pageLimitLine(hit!)).toBe(
-      '남은 쪽은 30쪽인데 이 파일은 45쪽입니다. 1월 1일에 다시 채워집니다.',
-    )
-    expect(pdfUploadErrorMessage(err('CONVERSION_PAGE_LIMIT_EXCEEDED', 409, details), true)).toBe(
-      pageLimitLine(hit!),
-    )
+    expect(pageLimitSummary(hit!)).toBe('남은 쪽은 30쪽인데 이 파일은 45쪽입니다.')
+    expect(pageResetLine(hit!)).toBe('1월 1일에 다시 채워집니다.')
   })
 
   it('details가 계약 모양이 아니면 숫자 없이 알린다', () => {
@@ -149,7 +162,10 @@ describe('쪽 수 한도 오류', () => {
 
   it('503은 필기로 시작했을 때만 필기 변환을 쓸 수 없다고 말하고, 아니면 지금 문구 그대로다', () => {
     const unavailable = err('CONVERSION_UNAVAILABLE', 503)
-    expect(pdfUploadErrorMessage(unavailable, true)).toContain('지금은 필기 변환을 쓸 수 없습니다')
+    // 원인(서버 상태·달 예산 소진)을 짐작하지 않는 문장이다
+    expect(pdfUploadErrorMessage(unavailable, true)).toBe(
+      '지금은 필기 변환을 쓸 수 없습니다. 나중에 다시 시도하거나 "없음"으로 올려 주세요.',
+    )
     expect(pdfUploadErrorMessage(unavailable)).toBe(
       '지금은 PDF를 가져올 수 없습니다. 잠시 뒤 다시 시도해 주세요.',
     )
@@ -390,12 +406,15 @@ describe('확인: 쪽 넘기기', () => {
 
 describe('확인: 읽지 못한 곳', () => {
   it('쪽 순서로 묶고 쪽 안에서는 온 순서를 지킨다. 빈 hint는 없는 것으로 본다', () => {
-    const groups = groupUnknownRegions([
-      { page: 4, reason: '흐림', hint: '' },
-      { page: 1, reason: '흘려 씀', hint: ' 오른쪽 여백 ' },
-      { page: 4, reason: '잘림' },
-      { page: 1, reason: '겹쳐 씀', hint: '둘째 줄' },
-    ])
+    const groups = groupUnknownRegions(
+      [
+        { page: 4, reason: '흐림', hint: '' },
+        { page: 1, reason: '흘려 씀', hint: ' 오른쪽 여백 ' },
+        { page: 4, reason: '잘림' },
+        { page: 1, reason: '겹쳐 씀', hint: '둘째 줄' },
+      ],
+      6,
+    )
     expect(groups).toEqual([
       {
         page: 1,
@@ -412,8 +431,42 @@ describe('확인: 읽지 못한 곳', () => {
         ],
       },
     ])
-    expect(groupUnknownRegions(undefined)).toEqual([])
+    expect(groupUnknownRegions(undefined, 6)).toEqual([])
     expect(unknownRegionsLabel(3)).toBe('읽지 못한 곳 3곳')
+  })
+
+  it('모델이 낸 목록이라 모양이 틀린 항목은 버리고 쪽 번호는 1~총 쪽 수로 자른다', () => {
+    const groups = groupUnknownRegions(
+      [
+        null,
+        '흐림',
+        { reason: '쪽 없음' },
+        { page: '2', reason: '쪽이 글' },
+        { page: Number.NaN, reason: '쪽이 NaN' },
+        { page: 2 },
+        { page: 2, reason: 3 },
+        { page: 2, reason: '설명이 숫자', hint: 7 },
+        { page: 2, reason: '  ', hint: '' },
+        { page: 2, reason: '설명이 null', hint: null },
+        { page: 0, reason: '앞으로 넘침' },
+        { page: 99, reason: '뒤로 넘침' },
+        { page: 2.7, reason: '소수' },
+      ],
+      4,
+    )
+    expect(groups).toEqual([
+      { page: 1, items: [{ reason: '앞으로 넘침', hint: null }] },
+      {
+        page: 2,
+        items: [
+          { reason: '설명이 null', hint: null },
+          { reason: '소수', hint: null },
+        ],
+      },
+      { page: 4, items: [{ reason: '뒤로 넘침', hint: null }] },
+    ])
+    expect(groupUnknownRegions({ page: 1, reason: '배열 아님' }, 4)).toEqual([])
+    expect(groupUnknownRegions('목록', 4)).toEqual([])
   })
 
   it('초안의 [읽지 못함] 표시를 세고, 커서 뒤의 다음 표시를 찾되 끝에 닿으면 처음으로 돌아간다', () => {
@@ -430,13 +483,64 @@ describe('확인: 읽지 못한 곳', () => {
   })
 })
 
-describe('확인: 원본 형식', () => {
+describe('확인: 원본 형식과 브라우저', () => {
   const bytes = (...b: number[]) => new Uint8Array(b)
-  it('처음 몇 바이트로 PDF·PNG·JPEG를 가르고 그 밖의 형식은 그리지 않는다', () => {
-    expect(sourceKind(new TextEncoder().encode('%PDF-1.7\n'))).toBe('pdf')
-    expect(sourceKind(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe('png')
-    expect(sourceKind(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('jpeg')
-    expect(sourceKind(new TextEncoder().encode('<html>'))).toBeNull()
-    expect(sourceKind(bytes())).toBeNull()
+  it('처음 몇 바이트로 PDF만 통과시키고 그 밖의 형식은 그리지 않는다', () => {
+    expect(isPdfSource(new TextEncoder().encode('%PDF-1.7\n'))).toBe(true)
+    expect(isPdfSource(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe(false)
+    expect(isPdfSource(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe(false)
+    expect(isPdfSource(new TextEncoder().encode('<html>'))).toBe(false)
+    expect(isPdfSource(bytes())).toBe(false)
+  })
+
+  const CHROME =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
+  const SAFARI =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+  const FIREFOX =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.0; rv:140.0) Gecko/20100101 Firefox/140.0'
+  const CHROME_IOS =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0 Mobile/15E148 Safari/604.1'
+
+  it('내장 PDF 보기가 없으면 원본을 그리지 않는다', () => {
+    expect(pdfViewerMode({ pdfViewerEnabled: false, userAgent: CHROME })).toBe('none')
+    expect(pdfViewerMode(undefined)).toBe('none')
+    // 속성이 없는 옛 브라우저: Chromium 계열이 아니면 그리지 않는다
+    expect(pdfViewerMode({ userAgent: SAFARI })).toBe('none')
+  })
+
+  it('Chromium 계열만 쪽을 넘기고, 그 밖의 브라우저는 PDF 한 벌만 띄운다', () => {
+    expect(pdfViewerMode({ pdfViewerEnabled: true, userAgent: CHROME })).toBe('paged')
+    expect(
+      pdfViewerMode({
+        pdfViewerEnabled: true,
+        userAgent: SAFARI,
+        userAgentData: { brands: [{ brand: 'Chromium' }, { brand: 'Google Chrome' }] },
+      }),
+    ).toBe('paged')
+    expect(
+      pdfViewerMode({ pdfViewerEnabled: true, userAgent: CHROME, userAgentData: { brands: [] } }),
+    ).toBe('single')
+    expect(pdfViewerMode({ pdfViewerEnabled: true, userAgent: SAFARI })).toBe('single')
+    expect(pdfViewerMode({ pdfViewerEnabled: true, userAgent: FIREFOX })).toBe('single')
+    expect(pdfViewerMode({ pdfViewerEnabled: true, userAgent: CHROME_IOS })).toBe('single')
+  })
+})
+
+describe('닫기 전 확인', () => {
+  it('필기 작업이 도는 중이거나 확인 단계면 묻고, 글자 층 작업과 다른 단계는 묻지 않는다', () => {
+    expect(closeConfirmation('converting', true)?.confirmLabel).toBe('멈추고 닫기')
+    expect(closeConfirmation('loadingResult', true)?.confirmLabel).toBe('멈추고 닫기')
+    expect(closeConfirmation('review', true)).toEqual({
+      title: '노트를 만들지 않고 닫을까요?',
+      description:
+        '옮긴 글과 고친 내용이 사라지고 올린 원본을 지웁니다. 다시 올리면 이번 달 쪽 수를 다시 씁니다.',
+      confirmLabel: '버리고 닫기',
+      cancelLabel: '계속 확인',
+    })
+    for (const kind of ['converting', 'review', 'loadingResult'] as const)
+      expect(closeConfirmation(kind, false)).toBeNull()
+    for (const kind of ['pick', 'uploading', 'failed', 'pollError', 'done'] as const)
+      expect(closeConfirmation(kind, true)).toBeNull()
   })
 })
