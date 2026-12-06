@@ -1148,6 +1148,8 @@ export function afterNoteMoved(qc: QueryClient, moved: Note) {
   // 추천의 근거 노트 주제가 바뀐다 ("발견"의 묶음, 그래프의 주제 쌍)
   void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   void qc.invalidateQueries({ queryKey: keys.bridges })
+  // 옮긴 노트는 새 최상위 주제의 수강 학기를 따른다 (알림의 문구와 표시가 달라진다)
+  void qc.invalidateQueries({ queryKey: keys.reminders })
   void refreshGalaxy(qc, 'noteMoved')
 }
 

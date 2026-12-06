@@ -1,7 +1,8 @@
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, updateTopic, type Topic, type TopicList } from '../api'
+import { ApiError, updateTopic, type Note, type Topic, type TopicList } from '../api'
 import {
+  afterNoteMoved,
   afterTopicDeleted,
   afterTopicMoved,
   keys,
@@ -102,6 +103,11 @@ describe('주제를 옮기거나 지운 뒤의 알림', () => {
 
   it('지우면 알림을 다시 받는다 (하위 주제가 학기 없는 최상위로 올라온다)', () => {
     afterTopicDeleted(qc, { id: 'os', parentId: null })
+    expect(stale(keys.noteReminders('n1'))).toBe(true)
+  })
+
+  it('노트를 다른 주제로 옮기면 알림을 다시 받는다 (새 최상위 주제의 학기를 따른다)', () => {
+    afterNoteMoved(qc, { id: 'n1', topicId: 'os' } as Note)
     expect(stale(keys.noteReminders('n1'))).toBe(true)
   })
 })
