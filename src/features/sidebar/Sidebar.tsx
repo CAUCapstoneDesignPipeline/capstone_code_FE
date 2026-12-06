@@ -32,6 +32,7 @@ import { normalizeName } from '../../lib/names'
 import { childrenOf, topicChildren, topicPath, topicPathName } from '../../lib/topicTree'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { slotOf } from '../../lib/topicColors'
+import { canEditTopicTerm } from '../../lib/topicTerm'
 import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { AccountMenu } from './AccountMenu'
 import { DeleteTopicDialog } from './DeleteTopicDialog'
@@ -101,7 +102,8 @@ export function Sidebar(props: Props) {
   } = props
   const graphOpen = graphMode !== null
   // 받는 중이거나 받지 못했으면 꺼진 것으로 본다 (전체 그래프 v2 설계서 5.1)
-  const graphV2Enabled = useFeatures().data?.graphV2Enabled === true
+  const features = useFeatures().data
+  const graphV2Enabled = features?.graphV2Enabled === true
   const topics = useTopics()
   // 그래프와 같은 주제 색 (최상위 주제마다 한 칸, 하위 주제는 최상위 색)
   const colorKeys = useTopicColorKeys(topics.data?.topics)
@@ -282,6 +284,7 @@ export function Sidebar(props: Props) {
               }
             : undefined
         }
+        termEditable={topic !== null && canEditTopicTerm(topic, features)}
         count={topic?.noteCount ?? topics.data?.unassignedNoteCount ?? 0}
         depth={depth}
         fullName={topic && topics.data ? topicPathName(topics.data.topics, topic.id) : undefined}

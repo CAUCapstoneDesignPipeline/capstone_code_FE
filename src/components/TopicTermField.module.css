@@ -1,0 +1,70 @@
+/* 수강 학기 입력: 이름과 비우기 한 줄, 그 아래 연도와 학기. 학기 칸이 들어가지 않으면 연도 아래로 내려간다 */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.label {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label);
+}
+
+.clear {
+  padding-block: 2px;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+/* 연도: 대화 상자의 다른 입력과 같은 테두리·모서리 */
+.year {
+  height: var(--layout-row-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+}
+
+.terms {
+  display: flex;
+  gap: var(--space-4);
+}
+
+/* 학기 칸: 고른 칸은 색 고르기의 지금 색처럼 ink 테두리 */
+.term {
+  height: var(--layout-row-height);
+  padding: 0 var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  white-space: nowrap;
+}
+
+.term:hover {
+  background: var(--color-surface-selected);
+}
+
+.term[aria-pressed='true'] {
+  border-color: var(--color-ink);
+}
+
+.year:focus-visible,
+.term:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 1px;
+}

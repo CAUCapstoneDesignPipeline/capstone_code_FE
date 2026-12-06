@@ -64,6 +64,7 @@ import { analysisDebugLog } from '../lib/debug'
 import { createRecommendTrigger, type RecommendTrigger } from './recommendTrigger'
 import type { RecommendationAnswer } from '../lib/recommendations'
 import { nextUntitledTitle } from '../lib/names'
+import { withTerm, type TermUpdate } from '../lib/topicTerm'
 import { childrenOf, swappedSiblingIds, topicChildren } from '../lib/topicTree'
 
 /**
@@ -937,6 +938,51 @@ export function useSetTopicColor() {
     },
     onSuccess: (topic) => replaceTopic(qc, topic),
   })
+}
+
+export interface SetTopicTermInput {
+  topicId: string
+  update: TermUpdate
+}
+
+/**
+ * 최상위 주제의 수강 학기를 적거나 비운다 (PATCH termYear·term, docs #61). 색 칸처럼 먼저 목록 캐시를 바꾸고 실패하면 되돌린다.
+ * 성공하면 주제 목록과 알림 조회를 다시 받는다. 학기가 바뀌면 이 과목의 노트뿐 아니라 이 과목의 노트를 가리키던
+ * 다른 과목 노트의 표시와 문구도 달라지므로 알림은 노트를 가리지 않고 모두 무효화한다 (보고 있는 노트만 다시 받는다)
+ */
+export function setTopicTermOptions(
+  qc: QueryClient,
+): MutationOptions<Topic, Error, SetTopicTermInput, { previous: TopicList | undefined }> {
+  return {
+    mutationFn: ({ topicId, update }) => updateTopic(topicId, update),
+    retry: false,
+    onMutate: async ({ topicId, update }) => {
+      await qc.cancelQueries({ queryKey: keys.topics })
+      const previous = qc.getQueryData<TopicList>(keys.topics)
+      qc.setQueryData<TopicList>(keys.topics, (data) =>
+        data
+          ? {
+              ...data,
+              topics: data.topics.map((t) => (t.id === topicId ? withTerm(t, update) : t)),
+            }
+          : data,
+      )
+      return { previous }
+    },
+    onError: (_e, _input, context) => {
+      if (context?.previous) qc.setQueryData(keys.topics, context.previous)
+    },
+    onSuccess: (topic) => {
+      replaceTopic(qc, topic)
+      void qc.invalidateQueries({ queryKey: keys.topics })
+      void qc.invalidateQueries({ queryKey: keys.reminders })
+    },
+  }
+}
+
+export function useSetTopicTerm() {
+  const qc = useQueryClient()
+  return useMutation(setTopicTermOptions(qc))
 }
 
 /** 이번 탭에서 이미 올려 보낸 주제. 사이드바·그래프가 같은 훅을 함께 써도 한 번만 보낸다 */
