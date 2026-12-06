@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Recommendation } from '../api'
 import {
+  INITIAL_ANALOGY_WAIT,
   mergeToast,
+  nextAnalogyWait,
   REFRESHED_TOAST,
   viewingIndex,
   cardAfterAnswer,
@@ -567,5 +569,54 @@ describe('비슷한 개념 추천 (docs api/rules.md "카드 상한과 기존 �
     // 같은 종류의 보이는 카드가 없으면 보이는 카드의 마지막
     const lone = splitRecommendations([card('a', 'p', 'a')], {})
     expect(viewingIndex(lone.visible, [card('an-z', 'p', 'z', 'analogy')], 'an-z')).toBe(0)
+  })
+})
+
+describe('nextAnalogyWait: 대기가 끝난 직후에 "추천 없음"이 잠깐 보이지 않게', () => {
+  const waiting = nextAnalogyWait(INITIAL_ANALOGY_WAIT, 'n1', true, false)
+
+  it('대기 중에는 대기 표시이고 목록을 받는지와 상관없다', () => {
+    expect(waiting).toEqual({ noteId: 'n1', pending: true, holding: false })
+    expect(nextAnalogyWait(waiting, 'n1', true, true).holding).toBe(false)
+  })
+
+  it('대기가 끝나면 목록을 받는 동안 유지하고, 다 받으면 푼다', () => {
+    const ended = nextAnalogyWait(waiting, 'n1', false, true)
+    expect(ended).toEqual({ noteId: 'n1', pending: false, holding: true })
+    // 받는 동안 몇 번을 다시 그려도 유지
+    expect(nextAnalogyWait(ended, 'n1', false, true).holding).toBe(true)
+    const done = nextAnalogyWait(ended, 'n1', false, false)
+    expect(done.holding).toBe(false)
+    // 푼 뒤 60초 주기 갱신이 와도 다시 잡지 않는다
+    expect(nextAnalogyWait(done, 'n1', false, true).holding).toBe(false)
+  })
+
+  it('대기한 적 없으면 목록을 받아도 아무것도 하지 않는다 (필드 없는 계정의 화면은 그대로)', () => {
+    let state = INITIAL_ANALOGY_WAIT
+    for (const fetching of [false, true, true, false, true]) {
+      state = nextAnalogyWait(state, 'n1', false, fetching)
+      expect(state.holding).toBe(false)
+    }
+  })
+
+  it('대기가 끝날 때 이미 다 받았다면 유지하지 않는다', () => {
+    expect(nextAnalogyWait(waiting, 'n1', false, false).holding).toBe(false)
+  })
+
+  it('다른 노트로 바뀌면 이전 노트의 대기를 이어받지 않는다', () => {
+    expect(nextAnalogyWait(waiting, 'n2', false, true)).toEqual({
+      noteId: 'n2',
+      pending: false,
+      holding: false,
+    })
+  })
+
+  it('끝난 직후 다시 대기가 시작되면 유지를 풀고 대기 표시다', () => {
+    const ended = nextAnalogyWait(waiting, 'n1', false, true)
+    expect(nextAnalogyWait(ended, 'n1', true, true)).toEqual({
+      noteId: 'n1',
+      pending: true,
+      holding: false,
+    })
   })
 })

@@ -134,7 +134,7 @@ describe('추천 작업 조회: 비슷한 개념 추천 대기 (analogyStatus)',
     vi.useFakeTimers()
     // 서버 환경(node)에서는 react-query가 조회 간격 타이머를 만들지 않는다. 브라우저처럼 돌린다
     environmentManager.setIsServer(() => false)
-    qc = new QueryClient()
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     analysis.mockReset().mockResolvedValue(analysisJob)
     recommendation.mockReset()
     seed()
@@ -252,15 +252,72 @@ describe('추천 작업 조회: 비슷한 개념 추천 대기 (analogyStatus)',
     expect(polled()).toBeGreaterThan(before)
   })
 
-  it('요청 사이에 일시적으로 실패해도 pending이던 작업은 조회를 이어 간다', async () => {
+  it('요청 하나가 실패해도 남은 data로 pending을 알아 다음 간격에 조회를 이어 간다', async () => {
     recommendation
       .mockResolvedValueOnce(pendingAnalogy)
       .mockRejectedValueOnce(new ApiError('INTERNAL', 'x', 500))
       .mockResolvedValue({ ...completed, analogyStatus: 'completed' })
-    observe()
+    const observer = observe()
     await tick(0)
     await tick()
-    await tick(RECOMMEND_POLL_MS * 4)
+    // 재시도 없이 실패로 끝났지만 이전 응답이 남아 있다
+    expect(polled()).toBe(2)
+    expect(observer.getCurrentResult().isError).toBe(true)
+    expect(observer.getCurrentResult().data).toMatchObject({ analogyStatus: 'pending' })
+    expect(stale(keys.openRecommendations)).toBe(false)
+    await tick()
+    expect(polled()).toBe(3)
     expect(stale(keys.openRecommendations)).toBe(true)
+    await tick(RECOMMEND_POLL_MS * 4)
+    expect(polled()).toBe(3)
+  })
+
+  it('조회하는 사이 새 작업이 캐시에 들어오면 늦게 온 옛 작업의 응답으로 덮지 않는다', async () => {
+    const fresh: RecommendationJob = {
+      ...completed,
+      id: 'job-new',
+      status: 'pending',
+      outcome: null,
+      completedAt: null,
+    }
+    qc.setQueryData(keys.recommendationJob('n1'), pendingAnalogy)
+    let answer!: (job: RecommendationJob) => void
+    recommendation.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const loading = loadRecommendationJob(qc, 'n1')
+    // 사용자가 입력해 새 작업이 요청된 상황 (useRecommendTrigger)
+    qc.setQueryData(keys.recommendationJob('n1'), fresh)
+    answer({ ...completed, analogyStatus: 'completed' })
+    await expect(loading).resolves.toEqual(fresh)
+    expect(qc.getQueryData(keys.recommendationJob('n1'))).toEqual(fresh)
+    // 옛 작업이 끝난 것으로 보고 다시 받지도 않는다
+    expect(stale(keys.openRecommendations)).toBe(false)
+    expect(stale(keys.bridges)).toBe(false)
+  })
+
+  it('완료 + pending이던 노트가 다시 분석되어 새 작업이 pending이면 새 작업을 이어 조회하고, 끝나면 멈춘다', async () => {
+    const fresh: RecommendationJob = {
+      ...completed,
+      id: 'job-new',
+      status: 'pending',
+      outcome: null,
+      completedAt: null,
+    }
+    recommendation.mockImplementation(async (id) =>
+      id === 'job-old' ? pendingAnalogy : polled() < 5 ? fresh : { ...completed, id },
+    )
+    observe()
+    await tick(0)
+    expect(recommendation).toHaveBeenLastCalledWith('job-old', expect.anything())
+    qc.setQueryData(keys.recommendationJob('n1'), fresh)
+    await tick()
+    expect(recommendation).toHaveBeenLastCalledWith('job-new', expect.anything())
+    // 새 작업이 진행 중인 동안 이어 가다가, 필드 없이 완료되면 멈춘다
+    await tick(RECOMMEND_POLL_MS * 2)
+    expect(polled()).toBe(4)
+    await tick()
+    expect(polled()).toBe(5)
+    expect(stale(keys.openRecommendations)).toBe(true)
+    await tick(RECOMMEND_POLL_MS * 5)
+    expect(polled()).toBe(5)
   })
 })

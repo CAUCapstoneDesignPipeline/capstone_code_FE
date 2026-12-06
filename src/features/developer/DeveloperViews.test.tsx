@@ -101,12 +101,13 @@ const run: DeveloperAnalogyRun = {
   outputTokens: 9800,
   feedback: { understood: 1, known: 0, confused: 2 },
 }
-it('비슷한 개념 추천 실행 기록: 끝난 모양, 이유 코드, 수를 보인다', () => {
+it('비슷한 개념 추천 실행 기록: 상태, 이유 코드, 수를 보인다', () => {
   const html = renderToStaticMarkup(
     <DeveloperJobView job={{ ...job, analogy: run }} error={null} loading={false} />,
   )
   expect(html).toContain('비슷한 개념 추천')
-  expect(html).toContain('도중에 멈춤')
+  expect(html).toMatch(/<dt>상태<\/dt><dd[^>]*>도중에 멈춤</)
+  expect(html).not.toContain('끝난 모양')
   expect(html).toContain('TIMEOUT')
   for (const text of ['18개', '2140개', '2번', '1장', '300.0초']) expect(html).toContain(text)
   expect(html).toContain('입력 212000 · 출력 9800')
@@ -114,7 +115,7 @@ it('비슷한 개념 추천 실행 기록: 끝난 모양, 이유 코드, 수를 
   // 작업의 상태와 실패 코드는 이 흐름과 따로 보인다
   expect(html).toContain('FACTS 단계에서 3번 시도한 뒤 TIMEOUT으로 실패')
 })
-it('비슷한 개념 추천: 끝난 모양마다 글이 다르고, 건너뜀은 이유와 소요 0을 지어내지 않는다', () => {
+it('비슷한 개념 추천: 상태마다 글이 다르고, 건너뜀은 이유와 소요 0을 지어내지 않는다', () => {
   const view = (analogy: DeveloperAnalogyRun) =>
     renderToStaticMarkup(
       <DeveloperJobView job={{ ...job, analogy }} error={null} loading={false} />,
@@ -206,5 +207,5 @@ it('비슷한 개념 추천: 모르는 상태값이 와도 깨지지 않고 받�
 it('analogy가 없는 작업은 비슷한 개념 추천 구역을 그리지 않는다', () => {
   const html = renderToStaticMarkup(<DeveloperJobView job={job} error={null} loading={false} />)
   expect(html).not.toContain('비슷한 개념')
-  expect(html).not.toContain('끝난 모양')
+  expect(html).not.toContain('비슷한 개념 추천 실행 기록')
 })

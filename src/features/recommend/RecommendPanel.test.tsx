@@ -292,6 +292,8 @@ describe('추천 패널: 비슷한 개념 추천을 기다리는 중 (analogySta
     const html = render([], undefined, { job: jobOf('pending') })
     expect(waiting(html)).toBe(true)
     expect(html).toMatch(/_skeleton_/)
+    // 분석 중 화면(Analyzing)처럼 aria-busy라 등장 애니메이션(.body:not([aria-busy]))이 자리 표시에 걸리지 않는다
+    expect(html).toMatch(/<div class="_body_[^"]*" aria-busy="true">/)
     for (const confirmed of [EMPTY_TITLE, '추천을 모두 확인했습니다', '분석하지 못했습니다']) {
       expect(text(html)).not.toContain(confirmed)
     }
