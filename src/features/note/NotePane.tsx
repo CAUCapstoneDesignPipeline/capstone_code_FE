@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
-import { isApiError, type RecommendationEvidence } from '../../api'
+import { isApiError, type RecommendationEvidence, type ReminderSource } from '../../api'
 import { Button } from '../../components/Button'
 import { useToast } from '../../components/toastContext'
 import { keys, useCapabilities, useNote, useNoteAnalysis } from '../../data/queries'
@@ -31,6 +31,8 @@ interface Props {
   onNoteGone: () => void
   /** 본문의 노트 링크(`capsnote:note/<id>`)를 ⌘/Ctrl+클릭했을 때 그 노트를 연다 */
   onOpenNote?: (noteId: string) => void
+  /** 전에 배운 내용 창의 "노트 열기": 예전 노트를 열고 그 문장을 강조한다 */
+  onOpenReminderSource?: (source: ReminderSource) => void
 }
 
 export function NotePane({ noteId, ...props }: Props) {
@@ -65,6 +67,7 @@ function LoadedNote({
   registerLeaveGuard,
   onNoteGone,
   onOpenNote,
+  onOpenReminderSource,
 }: { noteId: string } & Omit<Props, 'noteId'>) {
   const note = useNote(noteId)
   // 편집기 상단 막대가 분석 상태를 보여 준다. 분석이 꺼져 있으면 부르지 않고 결과도 넘기지 않는다 (AI-off).
@@ -110,6 +113,7 @@ function LoadedNote({
         registerLeaveGuard={registerLeaveGuard}
         onDeleted={onNoteGone}
         onOpenNote={onOpenNote}
+        onOpenReminderSource={onOpenReminderSource}
         analysis={analysisEnabled ? analysis.data : undefined}
       />
     )
