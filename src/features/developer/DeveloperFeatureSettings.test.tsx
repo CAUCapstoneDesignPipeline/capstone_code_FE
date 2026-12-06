@@ -530,6 +530,52 @@ const folderAll: DeveloperFeature = {
   audience: 'all',
 }
 
+const tutorialOff: DeveloperFeature = { ...analogyOff, key: 'login_tutorial' }
+
+describe('로그인 튜토리얼 세 단계 (FE #168)', () => {
+  function tutorialView(features: DeveloperFeature[], withControls = true) {
+    return renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff, analogyOff, reminderOff, ...features]}
+        loading={false}
+        loadError={null}
+        states={initialFeatureSwitches}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        analogy={noop}
+        reminder={noop}
+        {...(withControls && { loginTutorial: noop })}
+      />,
+    )
+  }
+
+  it('서버가 행을 주면 세 단계 줄 맨 아래에 로그인 튜토리얼 줄을 그린다', () => {
+    const html = tutorialView([tutorialOff])
+    expect(html).toContain('id="developer-feature-login-tutorial"')
+    expect(html.indexOf('전에 배운 내용 알림')).toBeLessThan(html.indexOf('로그인 튜토리얼'))
+  })
+
+  it('행이 없거나 컨트롤이 없으면 그리지 않아 화면이 지금과 같다', () => {
+    const before = tutorialView([], false)
+    expect(tutorialView([])).toBe(before)
+    expect(tutorialView([tutorialOff], false)).toBe(before)
+    expect(before).not.toContain('로그인 튜토리얼')
+  })
+
+  it('흐름은 다른 줄과 따로 돌고 확인 문구가 단계마다 다르다', () => {
+    const asked = audienceLevelsReducer(initialAudienceLevelStates, {
+      key: 'login_tutorial',
+      action: { type: 'request', level: 'all' },
+    })
+    expect(asked.login_tutorial.confirming).toBe('all')
+    expect(asked.reminder).toBe(initialAudienceLevelStates.reminder)
+    expect(audienceConfirmText('login_tutorial', 'off')).toContain('끌까요?')
+    expect(audienceConfirmText('login_tutorial', 'developers')).toContain('개발자 계정에만')
+    expect(audienceConfirmText('login_tutorial', 'all')).toContain('전체로 켤까요?')
+  })
+})
+
 describe('찾은 연결 첫 화면·폴더 연결 세 단계 (docs #63)', () => {
   function connectionsView(features: DeveloperFeature[], withControls = true) {
     return renderToStaticMarkup(

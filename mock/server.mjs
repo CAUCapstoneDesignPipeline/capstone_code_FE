@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --note-card-limit 1 --conversion]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --note-card-limit 1 --conversion]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -40,6 +40,8 @@
 //   /developer/features/reminder, audience). 플래그를 PUT으로 끄면 reminderEnabled가 없고 조회는 빈 목록, 나머지 둘은 404다. 없으면 이 옵션이 생기기 전과 응답이 같다
 //   (새 경로 셋은 404). 데모 주제 일부에 수강 학기(termYear·term, docs #61)가 들어 있고 알림의 timing은 그 학기로 가린다(앞이면 earlier, 같거나 한쪽이 없으면 unknown, 뒤면 뺀다).
 //   주제의 학기를 PATCH로 고치면 다음 조회에 바로 반영된다. 자세한 내용은 fakeReminder.mjs 맨 위 주석.
+//   --login-tutorial: 로그인 튜토리얼(FE #168, 팀 확인 전 제안)을 켠다. GET /features에 loginTutorialEnabled: true, 기능 플래그 login_tutorial(GET·PUT
+//   /developer/features/login_tutorial, audience)을 준다. 플래그를 PUT으로 끄면 loginTutorialEnabled가 없다. 없으면 이 옵션이 생기기 전과 응답이 같다.
 //   --connections-home · --folder-link · --note-card-limit <1~5> · --conversion: 연결한 노트(docs #63, 팀 확인 전 제안). 기능 플래그 connections_home(찾은 연결: 예시 노트,
 //   분석 진행 현황·일괄 접수, 추천의 noteCardLimit·checkRank)과 folder_link(폴더 연결과 동기화)를 따로 켠다(PUT /developer/features/{key}로 끄고 켠다).
 //   --conversion은 GET /features의 conversionEnabled와 가져오기 변환(PDF 텍스트)을 준다. 연결 목록·끊기, 예시 노트 지우기, 내보내기, 탈퇴는 플래그와 무관하게 늘 있고,
@@ -967,6 +969,7 @@ function consentRoute(auth, req, parts, body) {
  * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy] --analogy일 때만 있다
  * @param {{ flag: ReturnType<typeof createReminderFlag>, demo: ReturnType<typeof seedReminderDemo> } | null} [reminder] --reminder일 때만 있다
  * @param {ReturnType<typeof createConversions> | null} [conversions] --conversion일 때만 있다
+ * @param {ReturnType<typeof createAnalogyFlag> | null} [loginTutorial] --login-tutorial일 때만 있다
  * @returns {Reply}
  */
 function route(
@@ -983,6 +986,7 @@ function route(
   analogy = null,
   reminder = null,
   conversions = null,
+  loginTutorial = null,
 ) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
@@ -1028,6 +1032,7 @@ function route(
         ...features,
         ...(analogy?.on() && { analogyEnabled: true }),
         ...(reminder?.flag.on() && { reminderEnabled: true }),
+        ...(loginTutorial?.on() && { loginTutorialEnabled: true }),
         // 연결한 노트(docs #63): 켜져 있을 때만 온다 (conversionEnabled는 계정이 아니라 서버를 따른다)
         ...(connections.home?.on() && { connectionsHomeEnabled: true }),
         ...(connections.folder?.on() && { folderLinkEnabled: true }),
@@ -1040,11 +1045,11 @@ function route(
   // 그때는 --developer-demo 없이도 개발 사용자를 개발자로 본다 (플래그를 켜 보려고 다른 옵션을 함께 줄 필요가 없게)
   // --analogy만 줘도 있다: 이때 목록은 analogy 행뿐이다 (다른 플래그의 상태는 --graph-v2-demo가 가진다)
   // --reminder만 줘도 있다 (analogy와 같다). 세 단계 플래그의 행은 analogy, reminder, 나머지 순서다
-  // --connections-home·--folder-link도 같다. 세 단계 플래그의 행은 analogy, reminder, connections_home, folder_link, 나머지 순서다
+  // --connections-home·--folder-link도 같다. 세 단계 플래그의 행은 analogy, reminder, connections_home, folder_link, login_tutorial, 나머지 순서다 (--login-tutorial도 같다)
   if (
     resource === 'developer' &&
     id === 'features' &&
-    (bridges || analogy || reminder || connections.home || connections.folder)
+    (bridges || analogy || reminder || connections.home || connections.folder || loginTutorial)
   ) {
     if (!sub && method === 'GET') {
       const rows = [
@@ -1052,6 +1057,7 @@ function route(
         reminder?.flag.row(),
         connections.home?.row(),
         connections.folder?.row(),
+        loginTutorial?.row(),
       ].filter((r) => r !== undefined)
       return {
         status: 200,
@@ -1069,7 +1075,9 @@ function route(
             ? connections.home
             : sub === 'folder_link' && connections.folder
               ? connections.folder
-              : null
+              : sub === 'login_tutorial' && loginTutorial
+                ? loginTutorial
+                : null
     if (audienceFlag && method === 'PUT') {
       const result = audienceFlag.update(body, user)
       if (result.row) return { status: 200, body: result.row }
@@ -1080,14 +1088,14 @@ function route(
       )
     }
     if (sub && method === 'PUT') {
-      // audience는 analogy·reminder·connections_home·folder_link에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
+      // audience는 analogy·reminder·connections_home·folder_link·login_tutorial에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
       const hasAudience =
         typeof body === 'object' &&
         body !== null &&
         'audience' in body &&
         body.audience !== undefined
       if (
-        (analogy || reminder || connections.home || connections.folder) &&
+        (analogy || reminder || connections.home || connections.folder || loginTutorial) &&
         hasAudience &&
         bridges?.developerFeatures().features.some((f) => f.key === sub)
       )
@@ -1328,7 +1336,7 @@ async function readBody(req, multipart = false) {
  * connectionsHome·folderLink·noteCardLimit·conversion·syncLimits: 연결한 노트 (docs #63, fakeConnections.mjs·fakeConversion.mjs). 없으면 만드는 경로가 404라 이 기능이 생기기 전과 응답이 같다.
  *   syncLimits는 동기화 한도(NoteLinkSyncLimits)를 줄여 쓸 때다 (테스트). accountLinkedNotes는 계정의 연결된 노트 수 한도,
  *   batchMaxWaiting은 계정의 일괄 분석 대기 상한이다 (docs #65)
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, loginTutorial?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1341,6 +1349,7 @@ export function createMockServer({
   reminder: reminderOn = false,
   connectionsHome = false,
   folderLink = false,
+  loginTutorial: loginTutorialOn = false,
   noteCardLimit = 1,
   conversion: conversionOn = false,
   syncLimits,
@@ -1350,6 +1359,7 @@ export function createMockServer({
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
   const analogy = analogyOn ? createAnalogyFlag(now) : null
+  const loginTutorial = loginTutorialOn ? createAnalogyFlag(now, 'login_tutorial') : null
   const connections = {
     ...emptyConnectionsConfig(),
     ...createConnectionFlags(now, { home: connectionsHome, folder: folderLink }),
@@ -1430,6 +1440,7 @@ export function createMockServer({
         analogy,
         reminder,
         conversions,
+        loginTutorial,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -1551,6 +1562,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     reminder: argv.includes('--reminder'),
     connectionsHome: argv.includes('--connections-home'),
     folderLink: argv.includes('--folder-link'),
+    loginTutorial: argv.includes('--login-tutorial'),
     noteCardLimit: cardLimit,
     conversion: argv.includes('--conversion'),
     batchMaxWaiting: numberArg(argv, 'batch-max-waiting', DEFAULT_BATCH_MAX_WAITING),
@@ -1558,12 +1570,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       ? 'empty'
       : argv.includes('--developer-demo')
         ? 'demo'
-        : // --graph-v2-demo·--analogy·--reminder·--connections-home·--folder-link만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
+        : // --graph-v2-demo·--analogy·--reminder·--connections-home·--folder-link·--login-tutorial만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
           graphV2 ||
             argv.includes('--analogy') ||
             argv.includes('--reminder') ||
             argv.includes('--connections-home') ||
-            argv.includes('--folder-link')
+            argv.includes('--folder-link') ||
+            argv.includes('--login-tutorial')
           ? 'empty'
           : undefined,
   }).listen(port, '127.0.0.1', () => {
@@ -1585,6 +1598,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (argv.includes('--connections-home') || argv.includes('--folder-link'))
       console.log(
         '연결한 노트 데모. 켜진 플래그는 PUT /developer/features/{connections_home|folder_link} {"enabled":false}로 끈다.',
+      )
+    if (argv.includes('--login-tutorial'))
+      console.log(
+        '로그인 튜토리얼 데모. 플래그 login_tutorial은 켜져 있다: PUT /developer/features/login_tutorial {"enabled":false}로 끈다.',
       )
     if (argv.includes('--conversion')) console.log('가져오기 변환(PDF 텍스트) 데모 (--conversion).')
     console.log('데이터는 메모리에만 있다. 끄면 사라진다.')

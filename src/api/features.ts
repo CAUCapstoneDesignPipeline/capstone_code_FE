@@ -28,6 +28,12 @@ export interface Features {
    */
   folderLinkEnabled?: boolean
   /**
+   * 로그인 튜토리얼(기능 플래그 login_tutorial, FE #168, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 켜져 있으면 로그인 직후 예시 작업 공간을 열고
+   * 계정 메뉴에 "튜토리얼 다시 보기"가 생긴다
+   */
+  loginTutorialEnabled?: boolean
+  /**
    * 파일 변환(PDF 텍스트 가져오기, 서버 설정 capstone.conversion.enabled, docs #63, 팀 확인 전 제안)을 시작할 수 있는 서버다.
    * 계정이 아니라 서버를 따르고, 켜진 서버에서만 true로 온다. 없으면 PDF 가져오기 입구를 숨긴다
    */
@@ -57,8 +63,12 @@ export type ReminderFeatureKey = 'reminder'
  */
 export type ConnectionsFeatureKey = 'connections_home' | 'folder_link'
 
+/** 로그인 튜토리얼 플래그 (FE #168, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다 */
+export type LoginTutorialFeatureKey = 'login_tutorial'
+
 /** 개발자 화면의 세 단계 줄이 다루는 플래그. 나머지 key에 audience를 보내면 400이다 */
-export type AudienceFeatureKey = AnalogyFeatureKey | ReminderFeatureKey | ConnectionsFeatureKey
+export type AudienceFeatureKey =
+  AnalogyFeatureKey | ReminderFeatureKey | ConnectionsFeatureKey | LoginTutorialFeatureKey
 
 /** PUT /developer/features/{key}에 보낼 수 있는 이름 */
 export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey
@@ -72,7 +82,7 @@ export type FeatureAudience = 'all' | 'developers'
 export interface DeveloperFeature {
   key: string
   enabled: boolean
-  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
+  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link·login_tutorial)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
   audience?: FeatureAudience
   /** 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
   updatedBy: { id: string; email: string | null } | null
@@ -99,6 +109,11 @@ export function isFolderLinkEnabled(features: Features | undefined): boolean {
   return features?.folderLinkEnabled === true
 }
 
+/** 로그인 튜토리얼이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
+export function isLoginTutorialEnabled(features: Features | undefined): boolean {
+  return features?.loginTutorialEnabled === true
+}
+
 /**
  * 분석 진행 현황·일괄 접수를 쓸 수 있다: 두 플래그 가운데 하나라도 켜져 있다
  * (둘 다 꺼진 계정은 두 요청이 404 NOT_FOUND다)
@@ -123,7 +138,7 @@ export function listDeveloperFeatures(signal?: AbortSignal) {
 
 /**
  * 기본은 모든 사용자에게 한꺼번에 적용된다. 바뀐 플래그를 돌려준다. 없는 key는 404 NOT_FOUND, 개발자 계정이 아니면 403 FORBIDDEN.
- * audience는 analogy·reminder·connections_home·folder_link에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
+ * audience는 analogy·reminder·connections_home·folder_link·login_tutorial에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
  * 끌 때(enabled=false)는 무엇을 보내도 서버가 developers로 되돌린다. 그래서 전체로 넓힐 때마다 audience: 'all'을 함께 보낸다
  */
 export function setDeveloperFeature(

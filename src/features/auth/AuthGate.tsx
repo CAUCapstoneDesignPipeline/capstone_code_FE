@@ -19,7 +19,7 @@ import {
 import { useToast } from '../../components/toastContext'
 import { afterAccountDeleted } from '../../data/queries'
 import { shouldShowLanding } from '../landing/landingRoute'
-import { AuthContext, type AuthContextValue } from './authContext'
+import { AuthContext, isLoginAction, type AuthContextValue } from './authContext'
 import {
   ACCOUNT_DELETED_MESSAGE,
   LOGIN_DONE_MESSAGE,
@@ -54,6 +54,15 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
     route.kind === 'loginError' ? { kind: 'signedOut', error: route.message } : { kind: 'loading' },
   )
   const loggingOut = useRef(false)
+  // 로그인 동작 직후 신호 (튜토리얼이 한 번 쓰고 지운다). 상태의 종류가 바뀔 때만 다시 정한다.
+  // 토큰 갱신·팝업 재로그인은 signedIn 그대로라 여기에 걸리지 않는다
+  const [seenKind, setSeenKind] = useState(state.kind)
+  const [loginAction, setLoginAction] = useState(false)
+  if (seenKind !== state.kind) {
+    setSeenKind(state.kind)
+    setLoginAction(isLoginAction(seenKind, state.kind, route.kind))
+  }
+  const consumeLoginAction = useCallback(() => setLoginAction(false), [])
 
   useEffect(() => {
     let cancelled = false
@@ -139,8 +148,8 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
 
   const user = state.kind === 'signedIn' ? state.user : null
   const value = useMemo<AuthContextValue | null>(
-    () => (user ? { user, logout, accountDeleted } : null),
-    [user, logout, accountDeleted],
+    () => (user ? { user, logout, accountDeleted, loginAction, consumeLoginAction } : null),
+    [user, logout, accountDeleted, loginAction, consumeLoginAction],
   )
 
   if (state.kind === 'loading') return null

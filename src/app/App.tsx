@@ -15,10 +15,12 @@ import { ErrorBoundary } from '../components/ErrorBoundary'
 import { useToast } from '../components/toastContext'
 import {
   isConnectionsHomeEnabled,
+  isLoginTutorialEnabled,
   type OpenRecommendation,
   type RecommendationEvidence,
 } from '../api'
 import {
+  useAllNotes,
   useCapabilities,
   useCreateUntitledNote,
   keys,
@@ -27,6 +29,7 @@ import {
   useRecommendationAnswers,
   useRecommendationDeck,
 } from '../data/queries'
+import { useAuth } from '../features/auth/authContext'
 import type { LeaveGuard } from '../features/editor/NoteEditor'
 import { NotePane, type EvidenceRequest } from '../features/note/NotePane'
 import { InsertBridge, InsertBridgeContext } from '../features/recommend/insertBridge'
@@ -35,6 +38,14 @@ import { ConnectionsHome } from '../features/connections/ConnectionsHome'
 import { DiscoverView } from '../features/discover/DiscoverView'
 import { TopicView } from '../features/topic/TopicView'
 import { Sidebar } from '../features/sidebar/Sidebar'
+import { StartPaths, StartPathsImport } from '../features/tutorial/StartPaths'
+import {
+  decideLoginTutorial,
+  readNeverAgain,
+  TutorialReplayContext,
+  writeNeverAgain,
+} from '../features/tutorial/tutorialGate'
+import type { TutorialCloseReason } from '../features/tutorial/types'
 import { CONNECTIONS_OPEN_ALL_TEXT } from '../lib/connectionsHome'
 import { cardsForNote, panelCardLimit } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
@@ -60,6 +71,17 @@ const GraphView = lazy(() =>
 const BridgeView = lazy(() =>
   import('../features/graph/BridgeView').then((m) => ({ default: m.BridgeView })),
 )
+
+// 로그인 튜토리얼(login_tutorial, FE #168)은 플래그가 켜진 계정이 열 때만 받는다.
+// 받지 못하면 lazy가 실패를 기억하므로, 다음에 열 때 다시 받게 새로 만든다 (retryLoginTutorial)
+const lazyLoginTutorial = () =>
+  lazy(() =>
+    import('../features/tutorial/LoginTutorial').then((m) => ({ default: m.LoginTutorial })),
+  )
+let LoginTutorial = lazyLoginTutorial()
+function retryLoginTutorial() {
+  LoginTutorial = lazyLoginTutorial()
+}
 
 /** 가운데 화면: 노트 편집기 또는 전체 그래프 (v1, v2) */
 /** viaEvidence: 추천 카드의 근거를 눌러 가는 이동 (패널은 원래 추천을 그대로 보인다, W3-12) */
@@ -146,9 +168,11 @@ export function App() {
   useEffect(() => {
     toggleSideRef.current = toggleSide
   })
+  /** 로그인 튜토리얼이 덮고 있다. 전역 단축키가 아래 앱에 닿지 않게 한다 */
+  const tutorialOpenRef = useRef(false)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.repeat) return
+      if (e.defaultPrevented || e.repeat || tutorialOpenRef.current) return
       const side = shortcutSide(e, isMacPlatform())
       if (!side) return
       e.preventDefault()
@@ -201,6 +225,65 @@ export function App() {
   useEffect(() => {
     if (featuresLost) leaveGraphV2()
   }, [featuresLost, leaveGraphV2])
+
+  // 로그인 튜토리얼 (제안서 4.4): 첫 화면은 위에서 고른 그대로 두고 그 위를 덮는다. 닫으면 그때의 첫 화면이 보인다
+  const { user, loginAction, consumeLoginAction } = useAuth()
+  const tutorialEnabled = isLoginTutorialEnabled(features.data)
+  /** 연 튜토리얼. login은 로그인 직후 자동으로, replay는 계정 메뉴에서 연 것 */
+  const [tutorial, setTutorial] = useState<'login' | 'replay' | null>(null)
+  /** 이번 로그인 동안 튜토리얼을 끝냈거나 건너뛰었다 (노트가 없으면 빈 화면 대신 "내 노트로 시작하기") */
+  const [tutorialDone, setTutorialDone] = useState(false)
+  const [startImportOpen, setStartImportOpen] = useState(false)
+  // 로그인 직후 신호를 한 번 쓴다. 기능 플래그를 받기 전이면 신호를 남겨 두고 기다린다.
+  // 판정은 렌더 중에 하고(이번 신호를 맡았다고 적어 둔다), 신호를 지우는 것만 effect에서 AuthGate에 알린다
+  const [loginHandled, setLoginHandled] = useState(false)
+  if (!loginAction && loginHandled) setLoginHandled(false)
+  if (loginAction && !loginHandled) {
+    const decision = decideLoginTutorial({
+      loginAction,
+      features: features.data,
+      featuresFailed: features.isError,
+      neverAgain: readNeverAgain(user.id),
+    })
+    if (!decision.keepSignal) {
+      setLoginHandled(true)
+      if (decision.open) setTutorial('login')
+    }
+  }
+  useEffect(() => {
+    if (loginAction && loginHandled) consumeLoginAction?.()
+  }, [loginAction, loginHandled, consumeLoginAction])
+  useEffect(() => {
+    tutorialOpenRef.current = tutorial !== null
+  }, [tutorial])
+  /** 다시 보기를 열 때 초점이 있던 요소. 닫은 뒤 그리로 돌린다 */
+  const tutorialOpener = useRef<HTMLElement | null>(null)
+  const replayTutorial = useCallback(() => {
+    tutorialOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setTutorial('replay')
+  }, [])
+  // 닫히면(층이 걷히고 아래 앱의 inert가 풀린 뒤) 연 자리로 초점을 돌린다. 그 요소가 사라졌으면(메뉴 항목) 계정 버튼으로
+  useEffect(() => {
+    const opener = tutorialOpener.current
+    if (tutorial !== null || !opener) return
+    tutorialOpener.current = null
+    const account = document.querySelector<HTMLElement>('button[aria-label^="계정"]')
+    ;(opener.isConnected && opener !== document.body ? opener : account)?.focus()
+  }, [tutorial])
+  // 튜토리얼 파일을 못 받았다: 층을 걷고, 다음에 열 때 다시 받는다 (알맞은 기존 문구가 없어 알리지 않는다)
+  const dropTutorial = useCallback(() => {
+    retryLoginTutorial()
+    setTutorial(null)
+  }, [])
+  function closeTutorial(reason: TutorialCloseReason) {
+    if (reason === 'never') writeNeverAgain(user.id)
+    setTutorial(null)
+    setTutorialDone(true)
+  }
+  // 노트가 하나도 없는지는 튜토리얼을 닫은 뒤에만 묻는다 (꺼진 계정은 요청이 지금과 같다)
+  const allNotes = useAllNotes(tutorialEnabled && tutorialDone)
+  const showStartPaths = tutorialEnabled && tutorialDone && allNotes.data?.length === 0
   // 추천 카드를 노트에 끌어다 놓기: 패널과 열린 편집기를 잇는다 (Issue #43)
   const [insertBridge] = useState(() => new InsertBridge())
   const leaveGuard = useRef<LeaveGuard | null>(null)
@@ -327,6 +410,8 @@ export function App() {
   return (
     <InsertBridgeContext.Provider value={insertBridge}>
       <div
+        // 튜토리얼이 덮은 동안 아래 앱에 초점이 가지 않게 한다
+        inert={tutorial !== null || undefined}
         className={[
           styles.app,
           sidebar.placement !== 'docked' && styles.sidebarCollapsed,
@@ -351,25 +436,28 @@ export function App() {
           hidden={sidebar.placement === 'hidden'}
           onKeyDown={(e) => closeOnEscape(e, 'sidebar')}
         >
-          <Sidebar
-            selectedNoteId={selectedNoteId}
-            graphMode={graphMode}
-            onOpenGraph={() => go({ kind: 'graph', mode: 'v1' })}
-            onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
-            discoverOpen={discoverOpen}
-            onOpenDiscover={() => go({ kind: 'discover' })}
-            connectionsOpen={connectionsOpen}
-            onOpenConnections={() => go({ kind: 'connections' })}
-            openTopicId={openTopicId}
-            onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
-            onSelectNote={selectNote}
-            addingTopic={addingTopic}
-            onAddingTopicChange={setAddingTopic}
-            onCreateNote={createNoteIn}
-            creatingNote={createNote.isPending}
-            onCollapse={() => sidebar.setOpen(false)}
-            collapseRef={collapseSidebarRef}
-          />
+          {/* 계정 메뉴의 "튜토리얼 다시 보기"는 플래그가 켜진 계정에만 있다 */}
+          <TutorialReplayContext.Provider value={tutorialEnabled ? replayTutorial : null}>
+            <Sidebar
+              selectedNoteId={selectedNoteId}
+              graphMode={graphMode}
+              onOpenGraph={() => go({ kind: 'graph', mode: 'v1' })}
+              onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
+              discoverOpen={discoverOpen}
+              onOpenDiscover={() => go({ kind: 'discover' })}
+              connectionsOpen={connectionsOpen}
+              onOpenConnections={() => go({ kind: 'connections' })}
+              openTopicId={openTopicId}
+              onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
+              onSelectNote={selectNote}
+              addingTopic={addingTopic}
+              onAddingTopicChange={setAddingTopic}
+              onCreateNote={createNoteIn}
+              creatingNote={createNote.isPending}
+              onCollapse={() => sidebar.setOpen(false)}
+              collapseRef={collapseSidebarRef}
+            />
+          </TutorialReplayContext.Provider>
         </aside>
         <main className={styles.main}>
           {sidebar.placement === 'hidden' && (
@@ -454,6 +542,15 @@ export function App() {
               onNoteGone={clearSelection}
               onOpenNote={selectNote}
               onOpenReminderSource={openGraphEvidence}
+              emptyContent={
+                showStartPaths ? (
+                  <StartPaths
+                    onImport={() => setStartImportOpen(true)}
+                    onCreateNote={() => createNoteIn(null)}
+                    creatingNote={createNote.isPending}
+                  />
+                ) : undefined
+              }
             />
           )}
         </main>
@@ -520,6 +617,31 @@ export function App() {
           />
         )}
       </div>
+      {tutorialEnabled && (
+        <StartPathsImport
+          open={startImportOpen}
+          onOpenChange={setStartImportOpen}
+          onOpenNote={selectNote}
+        />
+      )}
+      {tutorial && (
+        <div className={styles.tutorialLayer}>
+          {/* 튜토리얼 파일을 못 받으면 열지 않은 것으로 하고 아래 앱을 그대로 쓰게 한다 */}
+          <ErrorBoundary fallback={<RunOnMount action={dropTutorial} />}>
+            <Suspense fallback={null}>
+              <LoginTutorial opened={tutorial} onClose={closeTutorial} />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      )}
     </InsertBridgeContext.Provider>
   )
+}
+
+/** 그려지면 한 번 action을 부른다 (튜토리얼 파일을 못 받았을 때 층을 걷는다) */
+function RunOnMount({ action }: { action: () => void }) {
+  useEffect(() => {
+    action()
+  }, [action])
+  return null
 }
