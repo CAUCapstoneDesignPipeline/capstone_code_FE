@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { cancelConversion, deleteSourceFile, type ConversionResult } from '../../api'
+import { cancelConversion, deleteSourceFile, isApiError, type ConversionResult } from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button, IconButton } from '../../components/Button'
 import { FieldError } from '../../components/FieldError'
@@ -22,6 +22,7 @@ import styles from './ImportDialog.module.css'
 import pdfStyles from './PdfImportDialog.module.css'
 import {
   checkPdfNoteInput,
+  confirmOutcomeUnknown,
   createNoteFromConversion,
   groupPages,
   pageProblemNotice,
@@ -33,12 +34,14 @@ import {
   pdfPhase,
   pdfTitle,
   pdfUploadErrorMessage,
+  retryPdfCheck,
   PDF_ACCEPT,
   PDF_LIMIT_LINE,
   PDF_SEND_NOTICE,
   PDF_TEXT_MAX,
   PDF_UNSUPPORTED_LINE,
   textLength,
+  type ConfirmSent,
   type PdfDone,
   type PdfFailure,
   type PdfPhase,
@@ -63,7 +66,7 @@ interface Picked {
 /**
  * PDF 가져오기 (docs #63, Features.conversionEnabled가 켜진 서버에서만 입구가 있다).
  * PDF 고르기 → 원본 올리기 → 변환 진행 → 뽑은 글 확인(쪽 상태, 고치기) → 노트 만들기.
- * 렌더링되면 열리고 부모가 빼면 닫힌다. 올리는 중에는 닫지 않고, 확정하지 않고 닫으면 변환을 멈추고 올린 원본을 지운다
+ * 렌더링되면 열리고 부모가 빼면 닫힌다. 올리는 중과 노트를 만드는 중에는 닫지 않고, 확정하지 않고 닫으면 변환을 멈추고 올린 원본을 지운다
  */
 export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -74,13 +77,17 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   const [conversionId, setConversionId] = useState<string | null>(null)
   const [fileId, setFileId] = useState<string | null>(null)
   const [done, setDone] = useState<PdfDone | null>(null)
+  /** 노트를 만드는 요청이 가는 중 */
+  const [confirming, setConfirming] = useState(false)
+  /** 노트가 이미 만들어졌을 수 있다(확정이 충돌로 거절되었다). 원본을 지우지 않는다 */
+  const [maybeCreated, setMaybeCreated] = useState(false)
   const job = useConversion(conversionId)
   const result = useConversionResult(conversionId, job.data)
   const phase = pdfPhase({
     uploading: start.isPending,
     uploadError,
     conversionId,
-    job: { data: job.data, error: job.error },
+    job: { data: job.data, error: job.error, failures: job.failureCount },
     result: { data: result.data, error: result.error },
     done,
   })
@@ -93,14 +100,14 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
 
   /** 확정하지 않은 변환을 멈추고 올린 원본을 지운다 (실패해도 알리지 않는다. 서버가 7일 뒤 정리한다) */
   function release() {
-    if (done || !fileId) return
+    if (done || !fileId || maybeCreated) return
     const running = job.data?.status === 'queued' || job.data?.status === 'running'
     const stop = running && conversionId ? cancelConversion(conversionId) : Promise.resolve()
     void stop.catch(() => {}).then(() => deleteSourceFile(fileId).catch(() => {}))
   }
 
   function close() {
-    if (start.isPending) return
+    if (start.isPending || confirming) return
     release()
     onClose()
   }
@@ -112,6 +119,7 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
     setUploadError(null)
     setConversionId(null)
     setFileId(null)
+    setMaybeCreated(false)
   }
 
   function pick(list: FileList | File[]) {
@@ -161,8 +169,10 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
         onBegin={begin}
         onClose={close}
         onRestart={restart}
-        onRetryStatus={() => void job.refetch()}
+        onRetryStatus={() => retryPdfCheck({ job, result })}
         onCreated={setDone}
+        onConfirmingChange={setConfirming}
+        onMaybeCreated={() => setMaybeCreated(true)}
         onOpenNote={(noteId) => {
           onOpenNote(noteId)
           onClose()
@@ -185,6 +195,10 @@ interface ViewProps {
   onRestart: () => void
   onRetryStatus: () => void
   onCreated: (done: PdfDone) => void
+  /** 노트를 만드는 요청이 가는 중인지 (가는 동안 창을 닫지 않는다) */
+  onConfirmingChange: (confirming: boolean) => void
+  /** 노트가 이미 만들어졌을 수 있다는 것을 알린다 */
+  onMaybeCreated: () => void
   onOpenNote: (noteId: string) => void
 }
 
@@ -222,6 +236,8 @@ export function PdfImportView(props: ViewProps) {
           defaultTopicId={props.defaultTopicId}
           onClose={props.onClose}
           onCreated={props.onCreated}
+          onConfirmingChange={props.onConfirmingChange}
+          onMaybeCreated={props.onMaybeCreated}
         />
       )
     case 'done':
@@ -462,6 +478,8 @@ export function ReviewStep({
   defaultTopicId,
   onClose,
   onCreated,
+  onConfirmingChange,
+  onMaybeCreated,
 }: {
   result: ConversionResult
   conversionId: string
@@ -469,7 +487,10 @@ export function ReviewStep({
   defaultTopicId: string | null
   onClose: () => void
   onCreated: (done: PdfDone) => void
+  onConfirmingChange: (confirming: boolean) => void
+  onMaybeCreated: () => void
 }) {
+  const qc = useQueryClient()
   const topics = useTopics()
   const confirm = useConfirmConversion()
   const fetchTitles = useFetchTitlesIn()
@@ -478,6 +499,8 @@ export function ReviewStep({
   const [markdown, setMarkdown] = useState(result.markdown)
   const [topicId, setTopicId] = useState<string | null>(defaultTopicId)
   const [error, setError] = useState<{ field: 'title' | null; message: string } | null>(null)
+  /** 마지막으로 보낸 확정 요청. 응답을 못 받았으면 같은 내용으로 다시 누를 때 같은 키로 보낸다 */
+  const lastSent = useRef<{ signature: string; sent: ConfirmSent } | null>(null)
   const length = textLength(markdown)
   const problem = checkPdfNoteInput(title, markdown)
   const topicName = topicId === null ? '미분류' : topicPathName(topics.data?.topics ?? [], topicId)
@@ -485,14 +508,28 @@ export function ReviewStep({
   async function create() {
     if (problem || confirm.isPending) return
     setError(null)
+    // 같은 내용으로 다시 누르면(응답을 못 받았을 수 있다) 같은 제목과 키로 보내, 이미 만들어졌으면 그 노트를 받는다
+    const signature = JSON.stringify([
+      conversionId,
+      result.resultRevision,
+      title,
+      topicId,
+      markdown,
+    ])
+    const previous = lastSent.current?.signature === signature ? lastSent.current.sent : undefined
+    onConfirmingChange(true)
     try {
       const created = await createNoteFromConversion(
         {
           fetchTitles,
           confirm: (id, input) => confirm.mutateAsync({ conversionId: id, input }),
           newKey: () => crypto.randomUUID(),
+          onSend: (sent) => {
+            lastSent.current = { signature, sent }
+          },
         },
         { conversionId, resultRevision: result.resultRevision, title, topicId, markdown },
+        previous,
       )
       // 가져오기는 추천 트리거다. 여러 파일 가져오기와 같이 만들자마자 요청한다
       void recommendTrigger.requestNow(created.confirmed.noteId, created.confirmed.noteVersion)
@@ -503,7 +540,16 @@ export function ReviewStep({
         topicName,
       })
     } catch (e) {
+      if (!confirmOutcomeUnknown(e)) lastSent.current = null
+      if (isApiError(e, 'CONVERSION_CONFLICT')) {
+        // 앞서 보낸 요청이 서버에서 처리되었을 수 있다. 원본을 지우지 않고 목록을 다시 받아 만들어진 노트가 보이게 한다
+        onMaybeCreated()
+        void qc.invalidateQueries({ queryKey: keys.topics })
+        void qc.invalidateQueries({ queryKey: keys.noteLists })
+      }
       setError(pdfConfirmError(e))
+    } finally {
+      onConfirmingChange(false)
     }
   }
 

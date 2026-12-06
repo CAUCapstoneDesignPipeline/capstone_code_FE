@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
@@ -15,9 +16,18 @@ import {
   type ConversionPage,
   type ConversionResult,
 } from '../../api'
+import {
+  conversionPollGaveUp,
+  conversionQuery,
+  conversionRefetchInterval,
+  conversionResultQuery,
+  CONVERSION_POLL_FAILURES,
+  CONVERSION_POLL_MS,
+} from '../../data/queries'
 import { startMock, type MockApi } from '../../test/mockSeed'
 import {
   checkPdfNoteInput,
+  confirmOutcomeUnknown,
   createNoteFromConversion,
   groupPages,
   markdownSha256,
@@ -31,6 +41,7 @@ import {
   pdfPhase,
   pdfTitle,
   pdfUploadErrorMessage,
+  retryPdfCheck,
   PDF_MAX_BYTES,
   type ConfirmDeps,
   type PdfFlowState,
@@ -251,6 +262,25 @@ describe('단계 정하기', () => {
     ).toBe('pollError')
   })
 
+  it('진행 중에 상태 조회가 계속 실패하거나 작업이 없으면 오류 단계로 알린다', () => {
+    const s = { conversionId: 'c1' }
+    const running = job('running')
+    const failing = (failures: number, error: unknown = err('INTERNAL')) =>
+      at({ ...s, job: { data: running, error, failures } })
+    expect(failing(1).kind).toBe('converting')
+    expect(failing(CONVERSION_POLL_FAILURES - 1).kind).toBe('converting')
+    expect(failing(CONVERSION_POLL_FAILURES)).toMatchObject({ kind: 'pollError' })
+    expect(failing(1, err('NOT_FOUND'))).toMatchObject({
+      kind: 'pollError',
+      message: expect.stringContaining('변환 작업을 찾을 수 없습니다'),
+    })
+    // 끝난 작업은 그 뒤의 조회 실패로 바뀌지 않는다
+    expect(
+      at({ ...s, job: { data: job('failed', 'NO_TEXT'), error: err('INTERNAL'), failures: 5 } })
+        .kind,
+    ).toBe('failed')
+  })
+
   it('노트를 만들었으면 그 결과가 가장 앞선다', () => {
     const done = { noteId: 'n1', title: '강의', renamed: false, topicName: '미분류' }
     expect(at({ conversionId: 'c1', done })).toEqual({ kind: 'done', ...done })
@@ -341,6 +371,99 @@ describe('createNoteFromConversion', () => {
   })
 })
 
+describe('확정 응답을 못 받았을 때 다시 보내기', () => {
+  const confirmed: ConversionConfirmed = {
+    noteId: 'n1',
+    sourceFileId: 'f1',
+    conversionJobId: 'c1',
+    resultRevision: 1,
+    noteVersion: 0,
+    mappingStatus: 'verified',
+  }
+  const input = {
+    conversionId: 'c1',
+    resultRevision: 1,
+    title: '강의',
+    topicId: null,
+    markdown: '본문',
+  }
+
+  it('보낸 요청을 알리고, previous가 있으면 제목을 다시 정하지 않고 같은 제목과 키로 보낸다', async () => {
+    const sent: { title: string; idempotencyKey: string }[] = []
+    const confirm = vi.fn(async (_id: string, _body: unknown) => confirmed)
+    const fetchTitles = vi.fn(async () => new Set(['강의']))
+    let n = 0
+    const deps = {
+      fetchTitles,
+      confirm,
+      newKey: () => `key-${++n}`,
+      onSend: (s: { title: string; idempotencyKey: string }) => sent.push(s),
+    }
+    // 첫 요청은 번호를 붙여 보낸다
+    await createNoteFromConversion(deps, input)
+    expect(sent).toEqual([{ title: '강의 (1)', idempotencyKey: 'key-1' }])
+
+    // 응답을 못 받아 다시 누르면 같은 제목과 키로 보내고, 제목 목록은 다시 받지 않는다
+    fetchTitles.mockClear()
+    const retried = await createNoteFromConversion(deps, input, sent[0])
+    expect(retried).toMatchObject({ title: '강의 (1)', renamed: true })
+    expect(confirm.mock.calls[1]?.[1]).toMatchObject({
+      title: '강의 (1)',
+      idempotencyKey: 'key-1',
+    })
+    expect(fetchTitles).not.toHaveBeenCalled()
+  })
+
+  it('다시 보낸 요청이 제목 겹침이면 그때 제목을 다시 받아 다음 번호와 새 키로 보낸다', async () => {
+    const confirm = vi.fn(async (_id: string, body: { title: string; idempotencyKey: string }) => {
+      if (body.title === '강의 (1)') throw err('NOTE_TITLE_TAKEN')
+      return confirmed
+    })
+    const out = await createNoteFromConversion(
+      {
+        fetchTitles: async () => new Set(['강의', '강의 (1)']),
+        confirm,
+        newKey: () => 'new-key',
+      },
+      input,
+      { title: '강의 (1)', idempotencyKey: 'old-key' },
+    )
+    expect(out).toMatchObject({ title: '강의 (2)', renamed: true })
+    expect(
+      confirm.mock.calls.map((c) => (c[1] as { idempotencyKey: string }).idempotencyKey),
+    ).toEqual(['old-key', 'new-key'])
+  })
+
+  it('서버가 이유를 밝히며 거절한 것이 아니면 결과를 모르는 것으로 본다', () => {
+    expect(confirmOutcomeUnknown(new ApiError('NETWORK_ERROR', '끊김', 0))).toBe(true)
+    expect(confirmOutcomeUnknown(new ApiError('INTERNAL' as never, '서버 오류', 500))).toBe(true)
+    expect(confirmOutcomeUnknown(new TypeError('failed'))).toBe(true)
+    expect(confirmOutcomeUnknown(err('NOTE_TITLE_TAKEN'))).toBe(false)
+    expect(confirmOutcomeUnknown(err('CONVERSION_CONFLICT'))).toBe(false)
+  })
+
+  it('이미 처리된 변환을 충돌로 알릴 때 노트가 만들어졌을 수 있다고 안내한다', () => {
+    expect(pdfConfirmError(err('CONVERSION_CONFLICT')).message).toContain(
+      '이미 노트가 만들어졌을 수 있습니다',
+    )
+  })
+})
+
+describe('상태 조회 간격', () => {
+  const running = { id: 'c1', status: 'running' } as ConversionJob
+  const at = (data: ConversionJob | undefined, error: unknown, fetchFailureCount: number) =>
+    conversionRefetchInterval({ state: { data, error, fetchFailureCount } })
+
+  it('진행 중이면 계속 받고, 한 번의 실패는 넘기지만 연달아 실패하거나 작업이 없으면 멈춘다', () => {
+    expect(at(running, null, 0)).toBe(CONVERSION_POLL_MS)
+    expect(at(running, err('INTERNAL'), 1)).toBe(CONVERSION_POLL_MS)
+    expect(at(running, err('INTERNAL'), CONVERSION_POLL_FAILURES)).toBe(false)
+    expect(at(running, err('NOT_FOUND'), 1)).toBe(false)
+    expect(at({ ...running, status: 'succeeded' }, null, 0)).toBe(false)
+    expect(conversionPollGaveUp(null, 9)).toBe(false)
+  })
+})
+
 // 실제 API 모듈을 --conversion 모의 서버에 붙여 올리기 → 변환 → 결과 → 노트 만들기를 끝까지 돌린다 (지어낸 PDF)
 describe('모의 서버와 이어서 돌린 PDF 가져오기', () => {
   let mock: MockApi
@@ -401,8 +524,13 @@ describe('모의 서버와 이어서 돌린 PDF 가져오기', () => {
     expect(first).toMatchObject({ title: '강의', renamed: false })
     expect(first.confirmed.mappingStatus).toBe('unverified')
 
+    // 확정한 변환은 다시 확정할 수 없어 같은 글을 다시 올린 다른 변환으로 만든다
+    const again = await convert(
+      pdf([`첫 쪽 ${LONG}`, '', `셋째 쪽 ${LONG.repeat(2)}`]),
+      '강의 다시.pdf',
+    )
     const second = await createNoteFromConversion(deps, {
-      conversionId: job.id,
+      conversionId: again.job.id,
       resultRevision: result.resultRevision,
       title: '강의',
       topicId: null,
@@ -450,5 +578,101 @@ describe('모의 서버와 이어서 돌린 PDF 가져오기', () => {
     await deleteSourceFile(receipt.fileId)
     expect((await getConversion(started.id)).status).toBe('cancelled')
     await expect(deleteSourceFile(receipt.fileId)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+  it('결과 조회가 한 번 실패해도 다시 확인하면 결과를 받아 확인 단계로 간다', async () => {
+    const { job } = await convert(pdf([LONG]), '강의.pdf')
+    expect(job.status).toBe('succeeded')
+    const qc = new QueryClient()
+    try {
+      const jobObserver = new QueryObserver(qc, conversionQuery(job.id))
+      const jobUnsub = jobObserver.subscribe(() => {})
+      await vi.waitFor(() => expect(jobObserver.getCurrentResult().data?.status).toBe('succeeded'))
+      const jobData = jobObserver.getCurrentResult().data
+
+      // 결과 요청 한 번만 서버에 닿지 못하게 한다
+      const realFetch = globalThis.fetch
+      let failed = false
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!failed && String(input).includes('/result')) {
+          failed = true
+          return Promise.reject(new TypeError('Failed to fetch'))
+        }
+        return realFetch(input, init)
+      })
+
+      const resultObserver = new QueryObserver(qc, conversionResultQuery(job.id, jobData))
+      const resultUnsub = resultObserver.subscribe(() => {})
+      await vi.waitFor(() => expect(resultObserver.getCurrentResult().error).not.toBeNull())
+
+      const flow = (): PdfFlowState => ({
+        uploading: false,
+        uploadError: null,
+        conversionId: job.id,
+        job: { data: jobObserver.getCurrentResult().data, error: null },
+        result: {
+          data: resultObserver.getCurrentResult().data,
+          error: resultObserver.getCurrentResult().error,
+        },
+        done: null,
+      })
+      expect(pdfPhase(flow()).kind).toBe('pollError')
+
+      // 작업 상태만 다시 받으면 succeeded 그대로라 결과는 다시 요청되지 않는다 (고치기 전의 동작)
+      await jobObserver.refetch()
+      expect(resultObserver.getCurrentResult().data).toBeUndefined()
+
+      retryPdfCheck({
+        job: { data: jobData, refetch: () => jobObserver.refetch() },
+        result: {
+          error: resultObserver.getCurrentResult().error,
+          refetch: () => resultObserver.refetch(),
+        },
+      })
+      await vi.waitFor(() => expect(pdfPhase(flow()).kind).toBe('review'))
+      jobUnsub()
+      resultUnsub()
+    } finally {
+      qc.clear()
+    }
+  })
+
+  it('응답을 못 받은 확정은 같은 키로 다시 보내면 같은 노트이고, 새 키로 보내면 충돌이다', async () => {
+    const { job } = await convert(pdf([LONG]), '강의.pdf')
+    const result = await getConversionResult(job.id)
+    const deps: ConfirmDeps = {
+      fetchTitles: async (topicId) => new Set((await listNotes({ topicId })).map((n) => n.title)),
+      // 서버는 처리했지만 응답이 오지 않은 것처럼 만든다
+      confirm: async (id, body) => {
+        await confirmConversion(id, body)
+        throw new ApiError('NETWORK_ERROR', '끊김', 0)
+      },
+      newKey: () => crypto.randomUUID(),
+    }
+    const note = {
+      conversionId: job.id,
+      resultRevision: result.resultRevision,
+      title: '강의',
+      topicId: null,
+      markdown: result.markdown,
+    }
+    let sent: { title: string; idempotencyKey: string } | undefined
+    await expect(
+      createNoteFromConversion({ ...deps, onSend: (s) => (sent = s) }, note),
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    expect(await listNotes({ topicId: null })).toHaveLength(1)
+
+    // 새 키였다면 서버는 이미 확정된 변환이라 거절한다 (원본을 지우면 안 되는 경우)
+    await expect(
+      createNoteFromConversion({ ...deps, confirm: confirmConversion }, note),
+    ).rejects.toMatchObject({ code: 'CONVERSION_CONFLICT' })
+
+    // 같은 제목과 키로 다시 보내면 노트가 하나 더 생기지 않고 처음 노트를 받는다
+    const again = await createNoteFromConversion(
+      { ...deps, confirm: confirmConversion },
+      note,
+      sent,
+    )
+    expect(again).toMatchObject({ title: '강의', renamed: false })
+    expect(await listNotes({ topicId: null })).toHaveLength(1)
   })
 })

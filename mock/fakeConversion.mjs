@@ -108,7 +108,7 @@ export function createConversions(deps) {
    * @type {Map<string, { id: string, fileId: string, key: string, startedAt: number, cancelled: boolean, outcome: Outcome }>}
    */
   const jobs = new Map()
-  /** 확정 응답: 멱등 키 → { 요청, 응답 } @type {Map<string, { request: string, response: unknown }>} */
+  /** 확정 응답: 멱등 키 → { 요청, 응답, 변환 id } @type {Map<string, { request: string, response: unknown, jobId: string }>} */
   const confirmed = new Map()
 
   /** @param {string} id */
@@ -320,6 +320,10 @@ export function createConversions(deps) {
           throw new HttpError(409, 'CONVERSION_CONFLICT', '같은 키로 다른 요청을 보냈습니다.')
         return replay.response
       }
+      // 이미 확정된 변환은 다른 키로 다시 확정할 수 없다 (실제 서버도 409)
+      for (const prior of confirmed.values())
+        if (prior.jobId === id)
+          throw new HttpError(409, 'CONVERSION_CONFLICT', '이미 확정된 변환입니다.')
       if (jobView(job).status !== 'succeeded' || 'errorCode' in job.outcome)
         throw new HttpError(409, 'CONVERSION_CONFLICT', '변환 결과가 아직 없습니다.')
       if (input.expectedResultRevision !== 1)
@@ -334,7 +338,7 @@ export function createConversions(deps) {
         noteVersion: note.version,
         mappingStatus: markdown === job.outcome.markdown ? 'verified' : 'unverified',
       }
-      confirmed.set(input.idempotencyKey, { request, response })
+      confirmed.set(input.idempotencyKey, { request, response, jobId: id })
       return response
     },
 

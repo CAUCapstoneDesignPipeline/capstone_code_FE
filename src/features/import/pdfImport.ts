@@ -8,6 +8,7 @@ import {
   type ConversionPage,
   type ConversionResult,
 } from '../../api'
+import { conversionPollGaveUp } from '../../data/queries'
 import { checkName, NOTE_TITLE_MAX, normalizeName, UNTITLED } from '../../lib/names'
 import { Sha256 } from '../folderLink/sha256'
 import { numberedTitle } from './markdownImport'
@@ -201,7 +202,8 @@ export function pdfConfirmError(e: unknown): { field: 'title' | null; message: s
   if (isApiError(e, 'CONVERSION_CONFLICT'))
     return {
       field: null,
-      message: '변환 결과가 바뀌었거나 이미 처리되었습니다. 처음부터 다시 시도해 주세요.',
+      message:
+        '변환 결과가 바뀌었거나 이미 노트가 만들어졌을 수 있습니다. 노트 목록을 확인한 뒤 필요하면 처음부터 다시 시도해 주세요.',
     }
   if (isApiError(e, 'NOT_FOUND'))
     return {
@@ -227,6 +229,14 @@ export interface ConfirmDeps {
   confirm: (conversionId: string, input: ConversionConfirmation) => Promise<ConversionConfirmed>
   /** 요청마다 새 멱등 키 */
   newKey: () => string
+  /** 확정 요청을 보내기 직전에 부른다. 응답을 못 받았을 때 같은 요청을 다시 보내려고 기억해 둔다 */
+  onSend?: (sent: ConfirmSent) => void
+}
+
+/** 보낸 확정 요청: 같은 내용으로 다시 보낼 때 같은 제목과 멱등 키를 쓴다 */
+export interface ConfirmSent {
+  title: string
+  idempotencyKey: string
 }
 
 export interface PdfNoteInput {
@@ -238,22 +248,43 @@ export interface PdfNoteInput {
 }
 
 /**
+ * 확정 요청이 서버에서 어떻게 되었는지 모르는가: 응답을 받지 못했거나 서버 오류다.
+ * 서버가 이유를 밝히며 거절한 오류(제목 겹침, 결과 바뀜, 검증 실패, 없음)는 아니다
+ */
+export function confirmOutcomeUnknown(e: unknown): boolean {
+  if (!isApiError(e)) return true
+  return e.code === 'NETWORK_ERROR' || e.status >= 500
+}
+
+/**
  * 변환 결과로 노트를 만든다. 같은 주제에 같은 제목이 있으면 " (1)", " (2)"를 붙이고(여러 파일 가져오기와 같다),
- * 그 사이 겹치면 다음 번호로 다시 보낸다. 번호를 붙였으면 renamed가 true다. 다른 오류는 그대로 던진다
+ * 그 사이 겹치면 다음 번호로 다시 보낸다. 번호를 붙였으면 renamed가 true다. 다른 오류는 그대로 던진다.
+ * previous가 있으면(같은 내용으로 보냈는데 응답을 못 받았다) 번호를 다시 정하지 않고 그 제목과 키로 먼저 다시 보낸다.
+ * 서버는 같은 키와 같은 내용이면 이미 만든 노트를 그대로 돌려준다
  */
 export async function createNoteFromConversion(
   deps: ConfirmDeps,
   input: PdfNoteInput,
+  previous?: ConfirmSent,
 ): Promise<{ confirmed: ConversionConfirmed; title: string; renamed: boolean }> {
   const base = normalizeName(input.title)
   const markdown = input.markdown.normalize('NFC')
-  const taken = new Set(await deps.fetchTitles(input.topicId))
+  let taken: Set<string> | null = null
   for (let attempt = 0; ; attempt++) {
-    const title = numberedTitle(base, taken)
+    let title: string
+    let idempotencyKey: string
+    if (previous && attempt === 0) {
+      ;({ title, idempotencyKey } = previous)
+    } else {
+      taken ??= new Set(await deps.fetchTitles(input.topicId))
+      title = numberedTitle(base, taken)
+      idempotencyKey = deps.newKey()
+    }
+    deps.onSend?.({ title, idempotencyKey })
     try {
       const confirmed = await deps.confirm(input.conversionId, {
         expectedResultRevision: input.resultRevision,
-        idempotencyKey: deps.newKey(),
+        idempotencyKey,
         title,
         topicId: input.topicId,
         markdown,
@@ -262,6 +293,7 @@ export async function createNoteFromConversion(
       return { confirmed, title, renamed: title !== base }
     } catch (e) {
       if (isApiError(e, 'NOTE_TITLE_TAKEN') && attempt < TITLE_RETRIES) {
+        taken ??= new Set(await deps.fetchTitles(input.topicId))
         taken.add(title)
         continue
       }
@@ -296,7 +328,8 @@ export interface PdfFlowState {
   /** 올리기·시작의 실패 문구 */
   uploadError: string | null
   conversionId: string | null
-  job: { data: ConversionJob | undefined; error: unknown }
+  /** failures: 상태 조회가 연달아 실패한 횟수 (한 번의 실패는 넘기고, 되풀이되면 알린다) */
+  job: { data: ConversionJob | undefined; error: unknown; failures?: number }
   result: { data: ConversionResult | undefined; error: unknown }
   done: PdfDone | null
 }
@@ -305,9 +338,13 @@ export function pdfPhase(s: PdfFlowState): PdfPhase {
   if (s.done) return { kind: 'done', ...s.done }
   if (s.uploading) return { kind: 'uploading' }
   if (s.conversionId === null) return { kind: 'pick', error: s.uploadError }
-  if (s.job.error && !s.job.data)
-    return { kind: 'pollError', message: pdfPollErrorMessage(s.job.error) }
   const job = s.job.data
+  const inProgress = job?.status === 'queued' || job?.status === 'running'
+  if (
+    s.job.error &&
+    (!job || (inProgress && conversionPollGaveUp(s.job.error, s.job.failures ?? 0)))
+  )
+    return { kind: 'pollError', message: pdfPollErrorMessage(s.job.error) }
   if (!job || job.status === 'queued') return { kind: 'converting', status: 'queued' }
   if (job.status === 'running') return { kind: 'converting', status: 'running' }
   if (job.status === 'failed' || job.status === 'cancelled')
@@ -315,4 +352,16 @@ export function pdfPhase(s: PdfFlowState): PdfPhase {
   if (s.result.data) return { kind: 'review', result: s.result.data }
   if (s.result.error) return { kind: 'pollError', message: pdfResultErrorMessage(s.result.error) }
   return { kind: 'loadingResult' }
+}
+
+/**
+ * 오류 화면의 "다시 확인". 변환은 끝났는데 결과를 받지 못했으면 결과를, 아니면 작업 상태를 다시 요청한다
+ * (작업 상태가 succeeded 그대로면 상태만 다시 받아서는 결과 요청이 다시 가지 않는다)
+ */
+export function retryPdfCheck(s: {
+  job: { data: ConversionJob | undefined; refetch: () => unknown }
+  result: { error: unknown; refetch: () => unknown }
+}): void {
+  if (s.job.data?.status === 'succeeded' && s.result.error) void s.result.refetch()
+  else void s.job.refetch()
 }

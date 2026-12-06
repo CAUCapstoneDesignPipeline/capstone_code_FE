@@ -277,10 +277,27 @@ describe('--conversion', () => {
     expect((await call('POST', `/conversions/${job.id}/confirm`, input)).data).toEqual(done.data)
     expect((await call('GET', '/notes')).data.notes).toHaveLength(1)
 
+    // 확정한 변환은 다른 키로 다시 확정할 수 없다
+    expect(
+      code(
+        await call('POST', `/conversions/${job.id}/confirm`, {
+          ...input,
+          idempotencyKey: 'confirm-2',
+          title: '고친 정리',
+        }),
+      ),
+    ).toBe('CONVERSION_CONFLICT')
+    expect((await call('GET', '/notes')).data.notes).toHaveLength(1)
+
+    const other = await upload(pdf([LONG, LONG]), '다른 강의.pdf')
+    const otherJob = await settle(
+      (await call('POST', '/conversions', { fileId: other.data.fileId, idempotencyKey: 'c2' })).data
+        .id,
+    )
     const edited = `${markdown}\n\n덧붙임`
-    const second = await call('POST', `/conversions/${job.id}/confirm`, {
+    const second = await call('POST', `/conversions/${otherJob.id}/confirm`, {
       ...input,
-      idempotencyKey: 'confirm-2',
+      idempotencyKey: 'confirm-3',
       title: '고친 정리',
       markdown: edited,
       expectedMarkdownSha256: sha(edited),

@@ -186,6 +186,8 @@ describe('실패 안내', () => {
       onRestart: noop,
       onRetryStatus: noop,
       onCreated: noop,
+      onConfirmingChange: noop,
+      onMaybeCreated: noop,
       onOpenNote: noop,
     }
     const at = (phase: Parameters<typeof PdfImportView>[0]['phase']) =>
@@ -217,6 +219,8 @@ describe('뽑은 글 확인', () => {
         defaultTopicId="os"
         onClose={noop}
         onCreated={noop}
+        onConfirmingChange={noop}
+        onMaybeCreated={noop}
       />,
     )
     expect(fetchSpy).not.toHaveBeenCalled()
