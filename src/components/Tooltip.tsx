@@ -11,7 +11,7 @@ const EDGE = 8
  * Figma Tooltip: 숫자 배지의 뜻 (주제색·라벨 설계서 4장). ink 바탕 + canvas 글자, 그림자 없음.
  * 브라우저 title과 달리 올리면 바로 뜨고, 배지를 감싼 버튼에 키보드 포커스가 오면 함께 뜬다.
  * 화면 낭독기는 배지 안의 글을 읽으므로 툴팁은 읽히지 않게 둔다.
- * 사이드바·패널의 스크롤 상자에 잘리지 않게 body에 그린다.
+ * 사이드바·패널의 스크롤 상자에 잘리지 않게 body에 그린다. 열린 dialog(showModal) 안이면 그 위층에 보이게 그 dialog에 그린다.
  */
 export function Tooltip({
   text,
@@ -28,17 +28,19 @@ export function Tooltip({
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null)
   const tipRef = useRef<HTMLSpanElement>(null)
-  const [shown, setShown] = useState(false)
+  /** 툴팁을 그릴 곳. 숨겼으면 null */
+  const [host, setHost] = useState<Element | null>(null)
+  const shown = host !== null
 
   useEffect(() => {
     const anchor = anchorRef.current
     if (!anchor) return
     // 배지는 버튼 안에 있다. 포커스는 그 버튼이 받는다
     const focusTarget = anchor.closest<HTMLElement>('button, a, [tabindex]')
-    const show = () => setShown(true)
-    const hide = () => setShown(false)
+    const show = () => setHost(anchor.closest('dialog[open]') ?? document.body)
+    const hide = () => setHost(null)
     const onFocus = () => {
-      if (focusTarget?.matches(':focus-visible')) setShown(true)
+      if (focusTarget?.matches(':focus-visible')) show()
     }
     anchor.addEventListener('pointerenter', show)
     anchor.addEventListener('pointerleave', hide)
@@ -72,13 +74,13 @@ export function Tooltip({
   return (
     <span ref={anchorRef} className={className ? `${styles.anchor} ${className}` : styles.anchor}>
       {children}
-      {shown &&
+      {host &&
         !disabled &&
         createPortal(
           <span ref={tipRef} aria-hidden className={styles.tip} style={{ visibility: 'hidden' }}>
             {text}
           </span>,
-          document.body,
+          host,
         )}
     </span>
   )

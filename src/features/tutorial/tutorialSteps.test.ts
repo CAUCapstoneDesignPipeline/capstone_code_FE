@@ -108,9 +108,10 @@ describe('tutorialReducer: 차례대로', () => {
     expect(s).toMatchObject({ phase: 'closed', closeReason: 'finished' })
   })
 
-  it('넣기는 어느 카드든 인정한다', () => {
+  it('넣기는 어느 카드든 인정한다 (둘째 카드를 넣으면 그 카드로 할 3단계도 지나간다)', () => {
     const s = run({ type: 'start' }, ev(evidence), ev({ kind: 'card-inserted', card: 'row-major' }))
-    expect(s.step).toBe(2)
+    // 하고 난 뒤 한 줄은 실제로 한 2단계의 것이다
+    expect(s).toMatchObject({ phase: 'step', step: 3, lastDone: 1 })
   })
 
   it('1단계는 buffer-cache 카드의 근거만 인정한다', () => {
@@ -134,17 +135,18 @@ describe('tutorialReducer: 지금 단계와 무관한 동작', () => {
     expect(tutorialReducer(s, ev(evidence))).toBe(s)
   })
 
-  it('2단계 전에 카드를 넣었으면 2단계에 오자마자 지나간다', () => {
-    let s = run({ type: 'start' }, ev(inserted))
+  it('2단계 전에 둘째 카드를 넣었으면 2단계에 오자마자 지나간다', () => {
+    let s = run({ type: 'start' }, ev({ kind: 'card-inserted', card: 'row-major' }))
     expect(s).toMatchObject({ phase: 'step', step: 0 })
     s = tutorialReducer(s, ev(evidence))
-    expect(s).toMatchObject({ phase: 'step', step: 2, lastDone: 1 })
-    expect(afterLine(s)).toBe(TUTORIAL_STEPS[1].after)
+    // 둘째 카드가 빠져 3단계도 할 수 없다
+    expect(s).toMatchObject({ phase: 'step', step: 3, lastDone: 1 })
   })
 
-  it('2·3단계를 먼저 해 두면 1단계 뒤 바로 4단계', () => {
-    const s = run({ type: 'start' }, ev(confused), ev(inserted), ev(evidence))
+  it('3단계를 먼저 해 두면 2단계 뒤 바로 4단계', () => {
+    const s = run({ type: 'start' }, ev(confused), ev(evidence), ev(inserted))
     expect(s).toMatchObject({ phase: 'step', step: 3, lastDone: 2 })
+    expect(afterLine(s)).toBe(TUTORIAL_STEPS[2].after)
   })
 
   it('그래프는 미리 열어도 인정하지 않는다 (답한 카드가 들어간 뒤에 봐야 한다)', () => {
@@ -155,8 +157,8 @@ describe('tutorialReducer: 지금 단계와 무관한 동작', () => {
   })
 
   it('같은 동작을 두 번 기억해도 상태가 그대로다', () => {
-    const s = run({ type: 'start' }, ev(inserted))
-    expect(tutorialReducer(s, ev(inserted))).toBe(s)
+    const s = run({ type: 'start' }, ev(confused))
+    expect(tutorialReducer(s, ev(confused))).toBe(s)
   })
 
   it('review·마지막 화면에서는 동작을 무시한다', () => {
@@ -173,6 +175,48 @@ describe('tutorialReducer: 지금 단계와 무관한 동작', () => {
     expect(tutorialReducer(s, { type: 'close' })).toBe(s)
     expect(tutorialReducer(s, { type: 'never' })).toBe(s)
     expect(tutorialReducer(initialTutorialState, { type: 'finish' })).toBe(initialTutorialState)
+  })
+})
+
+describe('tutorialReducer: 답 버튼을 먼저 누름 (카드가 패널에서 빠짐)', () => {
+  const answered = (card: 'buffer-cache' | 'row-major'): TutorialEvent => ({
+    kind: 'card-answered',
+    card,
+  })
+
+  it('1단계에서 첫 카드에 답하면 1단계를 한 것으로 치고 2단계(둘째 카드 넣기)로', () => {
+    const s = run({ type: 'start' }, ev(answered('buffer-cache')))
+    // 근거를 누르지 않았으므로 1단계의 한 줄은 보이지 않는다
+    expect(s).toMatchObject({ phase: 'step', step: 1, lastDone: null })
+    // 둘째 카드를 넣으면 3단계도 할 수 없어 4단계로
+    const t = tutorialReducer(s, ev({ kind: 'card-inserted', card: 'row-major' }))
+    expect(t).toMatchObject({ phase: 'step', step: 3, lastDone: 1 })
+  })
+
+  it('2단계에서 첫 카드에 답해도 둘째 카드가 남아 있으면 2단계에 머문다. 둘 다 빠지면 4단계로', () => {
+    let s = run({ type: 'start' }, ev(evidence), ev(answered('buffer-cache')))
+    expect(s).toMatchObject({ phase: 'step', step: 1 })
+    s = tutorialReducer(s, ev(answered('row-major')))
+    expect(s).toMatchObject({ phase: 'step', step: 3, lastDone: 0 })
+  })
+
+  it('3단계 전에 둘째 카드를 최종 답으로 닫으면 3단계에 오자마자 지나간다', () => {
+    let s = run({ type: 'start' }, ev(answered('row-major')))
+    expect(s).toMatchObject({ phase: 'step', step: 0 })
+    s = tutorialReducer(s, ev(evidence))
+    expect(s).toMatchObject({ phase: 'step', step: 1 })
+    s = tutorialReducer(s, ev(inserted))
+    expect(s).toMatchObject({ phase: 'step', step: 3, lastDone: 1 })
+  })
+
+  it('3단계에서 둘째 카드에 "이해함"을 누르면 4단계로', () => {
+    const s = run({ type: 'start' }, ev(evidence), ev(inserted), ev(answered('row-major')))
+    expect(s).toMatchObject({ phase: 'step', step: 3, lastDone: 1 })
+  })
+
+  it('"이해가 안 됨"은 카드가 남으므로 단계를 넘기지 않는다', () => {
+    const s = run({ type: 'start' }, ev(confused))
+    expect(s).toMatchObject({ phase: 'step', step: 0 })
   })
 })
 
@@ -217,13 +261,13 @@ describe('tutorialReducer: 건너뛰기·다시 보지 않기', () => {
 })
 
 describe('progressLabel', () => {
-  it('시작 전에는 없고, 단계 중에는 n / 4, 4단계를 마친 뒤에는 4 / 4', () => {
+  it('시작 전과 마지막 화면에는 없고, 단계 중에는 n / 4, 4단계를 마치고 그래프를 볼 때는 4 / 4', () => {
     expect(progressLabel(initialTutorialState)).toBeNull()
     expect(progressLabel(started())).toBe('1 / 4')
     expect(progressLabel(run({ type: 'start' }, ev(evidence)))).toBe('2 / 4')
     const review = run({ type: 'start' }, ev(evidence), ev(inserted), ev(confused), ev(graph))
     expect(progressLabel(review)).toBe('4 / 4')
-    expect(progressLabel(tutorialReducer(review, { type: 'finish' }))).toBe('4 / 4')
+    expect(progressLabel(tutorialReducer(review, { type: 'finish' }))).toBeNull()
   })
 })
 

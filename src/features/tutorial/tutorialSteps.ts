@@ -1,5 +1,5 @@
 // 로그인 튜토리얼의 네 단계와 진행 상태. 화면 없이 문구·순서·넘어가는 조건만 둔다.
-import type { TutorialCloseReason, TutorialEvent, TutorialTarget } from './types'
+import type { TutorialCardId, TutorialCloseReason, TutorialEvent, TutorialTarget } from './types'
 
 export interface TutorialStep {
   /** 지금 할 일 한 문장 */
@@ -14,6 +14,10 @@ export interface TutorialStep {
    * 단계에 오기 전에 한 동작도 인정하는가. 그래프는 앞 단계에서 답한 카드가 들어간 뒤에 봐야 하므로 인정하지 않는다
    */
   acceptsEarly: boolean
+  /**
+   * 이 카드들이 최종 답(넣기·"이해함"·"알고 있던 내용")으로 패널에서 빠져 이 단계를 할 수 없다. 그러면 한 것으로 치고 넘어간다
+   */
+  blockedBy: (answered: readonly TutorialCardId[]) => boolean
 }
 
 export const TUTORIAL_STEPS: readonly TutorialStep[] = [
@@ -23,6 +27,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     completes: (e) => e.kind === 'evidence-opened' && e.card === 'buffer-cache',
     after: '근거는 내 노트에 있는 문장 그대로입니다. 누르면 그 노트의 그 문장으로 갑니다.',
     acceptsEarly: true,
+    blockedBy: (answered) => answered.includes('buffer-cache'),
   },
   {
     instruction:
@@ -31,6 +36,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     completes: (e) => e.kind === 'card-inserted',
     after: '결론이 노트에 들어갔습니다. 이렇게 넣으면 "이해함"으로 답한 것이 됩니다.',
     acceptsEarly: true,
+    // 어느 카드든 넣으면 되므로 두 카드가 모두 빠졌을 때만
+    blockedBy: (answered) => answered.includes('buffer-cache') && answered.includes('row-major'),
   },
   {
     instruction: '다음 카드에서 "이해가 안 됨"을 눌러 보세요.',
@@ -38,6 +45,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     completes: (e) => e.kind === 'confused-chat-opened',
     after: '모르는 연결은 이 자리에서 챗봇에게 물어볼 수 있습니다.',
     acceptsEarly: true,
+    blockedBy: (answered) => answered.includes('row-major'),
   },
   {
     instruction: '왼쪽에서 전체 그래프를 열어 보세요.',
@@ -45,6 +53,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     completes: (e) => e.kind === 'graph-opened',
     after: '방금 답한 두 추천이 그래프에 남아 있습니다.',
     acceptsEarly: false,
+    blockedBy: () => false,
   },
 ]
 
@@ -83,6 +92,8 @@ export interface TutorialState {
   doneEarly: readonly boolean[]
   /** 방금 끝낸 단계. 그 단계의 "하고 난 뒤 한 줄"을 보인다 */
   lastDone: number | null
+  /** 최종 답으로 패널에서 빠진 카드 */
+  answered: readonly TutorialCardId[]
   closeReason: TutorialCloseReason | null
 }
 
@@ -103,30 +114,57 @@ export const initialTutorialState: TutorialState = {
   step: 0,
   doneEarly: TUTORIAL_STEPS.map(() => false),
   lastDone: null,
+  answered: [],
   closeReason: null,
 }
 
-/** step부터 시작해 이미 해 둔 단계는 바로 지나간다. 모두 지나가면 review */
+const doneBefore = (state: TutorialState, i: number) =>
+  state.doneEarly[i] && TUTORIAL_STEPS[i].acceptsEarly
+
+/**
+ * step부터 시작해 이미 해 두었거나 할 수 없는(필요한 카드가 답으로 빠진) 단계는 바로 지나간다. 모두 지나가면 review.
+ * "하고 난 뒤 한 줄"은 실제로 한 단계의 것만 남긴다
+ */
 function arrive(state: TutorialState, step: number, lastDone: number | null): TutorialState {
   let i = step
   let last = lastDone
-  while (i < TUTORIAL_STEP_COUNT && state.doneEarly[i] && TUTORIAL_STEPS[i].acceptsEarly) {
-    last = i
+  while (
+    i < TUTORIAL_STEP_COUNT &&
+    (doneBefore(state, i) || TUTORIAL_STEPS[i].blockedBy(state.answered))
+  ) {
+    if (doneBefore(state, i)) last = i
     i += 1
   }
   if (i >= TUTORIAL_STEP_COUNT) return { ...state, phase: 'review', step: i - 1, lastDone: last }
   return { ...state, phase: 'step', step: i, lastDone: last }
 }
 
-function onEvent(state: TutorialState, event: TutorialEvent): TutorialState {
-  if (state.phase !== 'step') return state
-  if (TUTORIAL_STEPS[state.step].completes(event)) return arrive(state, state.step + 1, state.step)
-  // 지금 단계의 동작이 아니면 뒤 단계의 동작인지 기억만 해 둔다
+/** 최종 답으로 빠진 카드를 적는다 (넣기도 '이해함'이다) */
+function noteAnswered(state: TutorialState, event: TutorialEvent): TutorialState {
+  if (event.kind !== 'card-inserted' && event.kind !== 'card-answered') return state
+  if (state.answered.includes(event.card)) return state
+  return { ...state, answered: [...state.answered, event.card] }
+}
+
+/** 지금 단계의 동작이 아니면 뒤 단계의 동작인지 기억해 둔다 */
+function rememberEarly(state: TutorialState, event: TutorialEvent): TutorialState {
   const later = TUTORIAL_STEPS.findIndex(
     (s, i) => i > state.step && s.acceptsEarly && s.completes(event),
   )
   if (later < 0 || state.doneEarly[later]) return state
   return { ...state, doneEarly: state.doneEarly.map((d, i) => d || i === later) }
+}
+
+function onEvent(prev: TutorialState, event: TutorialEvent): TutorialState {
+  if (prev.phase !== 'step') return prev
+  const answered = noteAnswered(prev, event)
+  if (TUTORIAL_STEPS[answered.step].completes(event))
+    return arrive(answered, answered.step + 1, answered.step)
+  const state = rememberEarly(answered, event)
+  // 이 단계에 필요한 카드가 답으로 빠졌다: 한 것으로 치고 넘어간다 (1단계에서 첫 카드를 넣었으면 2단계도 한 것이다)
+  if (TUTORIAL_STEPS[state.step].blockedBy(state.answered))
+    return arrive(state, state.step + 1, state.lastDone)
+  return state
 }
 
 export function tutorialReducer(state: TutorialState, action: TutorialAction): TutorialState {
@@ -237,9 +275,9 @@ export function placeCoachCorner(
   }
 }
 
-/** 진행 표시 "2 / 4". 시작 화면에서는 아직 시작하지 않았으므로 null */
+/** 진행 표시 "2 / 4". 시작 화면(아직 시작 전)과 마지막 화면(다 끝남)에서는 null */
 export function progressLabel(state: TutorialState): string | null {
-  if (state.phase === 'intro' || state.phase === 'closed') return null
+  if (state.phase === 'intro' || state.phase === 'done' || state.phase === 'closed') return null
   const n = state.phase === 'step' ? state.step + 1 : TUTORIAL_STEP_COUNT
   return `${n} / ${TUTORIAL_STEP_COUNT}`
 }

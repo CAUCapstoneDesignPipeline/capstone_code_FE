@@ -6,13 +6,14 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type SyntheticEvent,
 } from 'react'
 import type { RecommendationEvidence } from '../../api'
 import { ToastProvider } from '../../components/Toast'
-import { useBridgeGraph, useTopics } from '../../data/queries'
+import { disposeRecommendTrigger, useBridgeGraph, useTopics } from '../../data/queries'
 import { PANEL_WIDTHS } from '../../app/panelLayout'
 import { assignTopicSlots, topicColorKeys } from '../../lib/topicColors'
 import { inheritFromRoot, rootTopics } from '../../lib/topicTree'
@@ -27,7 +28,7 @@ import {
   TUTORIAL_ID_PREFIX,
   TUTORIAL_START_NOTE_ID,
   tutorialCardOfEvidence,
-  tutorialNoteForTarget,
+  tutorialViewForTarget,
   type TutorialState,
 } from './tutorialData'
 import { isTutorialBlockedControl } from './findTarget'
@@ -69,6 +70,8 @@ export function ExampleWorkspace({ onEvent, activeTarget }: ExampleWorkspaceProp
     }
   })
   useLayoutEffect(() => session.emit.listen(onEvent), [session, onEvent])
+  // 닫으면 이 작업 공간의 추천 트리거(타이머·로그인 구독)를 버린다. 남은 예시 요청은 가로채기가 404로 답한다
+  useEffect(() => () => disposeRecommendTrigger(session.queryClient), [session])
   // 계정 메뉴는 지금 계정을 보이되, 로그아웃·탈퇴는 이 안에서 아무 일도 하지 않는다
   const outer = useContext(AuthContext)
   const auth = useMemo<AuthContextValue>(
@@ -122,15 +125,15 @@ function blockNoteDrag(e: SyntheticEvent) {
 
 type Emitter = ReturnType<typeof createEmitter>
 
-/** 가장 최근의 onEvent로 알린다 (효과가 바꿔 둔다) */
+/** 듣는 쪽(단계 안내의 onEvent, 작업 공간 자신)에게 알린다 */
 function createEmitter() {
-  let listener: ((event: TutorialEvent) => void) | null = null
+  const listeners = new Set<(event: TutorialEvent) => void>()
   return {
-    emit: (event: TutorialEvent) => listener?.(event),
+    emit: (event: TutorialEvent) => listeners.forEach((l) => l(event)),
     listen(next: (event: TutorialEvent) => void) {
-      listener = next
+      listeners.add(next)
       return () => {
-        if (listener === next) listener = null
+        listeners.delete(next)
       }
     },
   }
@@ -164,17 +167,38 @@ function Workspace({
     if (!viaEvidence) setPanelNoteId(noteId)
   }
 
-  // 단계가 처음 시작될 때 한 번만, 그 단계의 동작을 할 수 있게 패널(필요하면 편집기도)이 볼 노트를 맞춘다 (렌더 중 조정).
+  /** 그 단계의 동작을 할 수 있게 패널(넣기면 편집기도)이 볼 노트를 맞춘다 (tutorialViewForTarget) */
+  function adjustFor(target: TutorialTarget) {
+    const view = tutorialViewForTarget(state, target, graphOpen ? null : selectedNoteId)
+    if (!view) return
+    if (view.editorNoteId) showNote(view.editorNoteId)
+    else setPanelNoteId(view.panelNoteId)
+  }
+
+  // 단계가 처음 시작될 때 한 번만 맞춘다 (렌더 중 조정).
   // 같은 단계로 다시 그려지거나 activeTarget이 잠깐 바뀌었다 돌아와도 다시 옮기지 않는다
   const [startedTargets, setStartedTargets] = useState<ReadonlySet<TutorialTarget>>(
     () => new Set(activeTarget ? [activeTarget] : []),
   )
   if (activeTarget && !startedTargets.has(activeTarget)) {
     setStartedTargets(new Set([...startedTargets, activeTarget]))
-    const noteId = tutorialNoteForTarget(state, activeTarget, graphOpen ? null : selectedNoteId)
-    if (noteId && noteId !== selectedNoteId) showNote(noteId)
-    else if (noteId) setPanelNoteId(noteId)
+    adjustFor(activeTarget)
   }
+
+  // 단계 중에 카드를 버튼으로 답해 패널에서 빠지면, 남은 카드로 그 단계를 할 수 있게 다시 맞춘다
+  // (2단계에서 첫 카드에 "알고 있던 내용"을 누르면 둘째 카드의 노트로 간다)
+  const adjustRef = useRef({ adjustFor, activeTarget })
+  useLayoutEffect(() => {
+    adjustRef.current = { adjustFor, activeTarget }
+  })
+  useEffect(
+    () =>
+      emit.listen((event) => {
+        const { adjustFor: adjust, activeTarget: target } = adjustRef.current
+        if (event.kind === 'card-answered' && target) adjust(target)
+      }),
+    [emit],
+  )
 
   /** 추천 카드의 근거: 그 노트를 열고 문장을 강조한다. 패널은 원래 노트의 추천을 그대로 보인다 */
   function openEvidence(evidence: RecommendationEvidence) {
@@ -240,7 +264,6 @@ function Workspace({
           creatingNote={false}
           onCollapse={noop}
         />
-        <KeepTopicSlots />
       </aside>
       <main className={styles.main}>
         {graphOpen ? (
@@ -271,39 +294,6 @@ function Workspace({
       </div>
     </div>
   )
-}
-
-/** 사이드바의 주제 색(useTopicColorKeys)이 이 브라우저에 기억해 두는 칸. 그 파일의 STORAGE_KEY와 같다 */
-const TOPIC_SLOTS_KEY = 'capstone.graph.topicSlots'
-
-function readSlots(): string | null {
-  try {
-    return localStorage.getItem(TOPIC_SLOTS_KEY)
-  } catch {
-    return null
-  }
-}
-
-function writeSlots(value: string | null) {
-  try {
-    if (value === null) localStorage.removeItem(TOPIC_SLOTS_KEY)
-    else if (localStorage.getItem(TOPIC_SLOTS_KEY) !== value)
-      localStorage.setItem(TOPIC_SLOTS_KEY, value)
-  } catch {
-    // 저장소를 쓸 수 없으면 덮어쓰인 것도 없다
-  }
-}
-
-/**
- * 사이드바가 예시 주제의 색 칸을 저장소에 적어도 실제 사용자의 값으로 되돌린다.
- * 사이드바 뒤에 두어 같은 차례에서 사이드바의 효과 다음에 돌고, 주제가 바뀔 때(사이드바가 다시 적을 때)마다 다시 그려진다
- */
-function KeepTopicSlots() {
-  const [saved] = useState(readSlots)
-  useTopics()
-  useEffect(() => writeSlots(saved))
-  useEffect(() => () => writeSlots(saved), [saved])
-  return null
 }
 
 /** 전체 그래프: 주제 넷과 이 안에서 답한 카드의 연결. 본 시각·주제 색 칸은 저장소에 남기지 않는다 */

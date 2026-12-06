@@ -102,6 +102,8 @@ export interface InterceptedRequest {
   path: string
   query?: RequestOptions['query']
   body?: unknown
+  /** 호출한 쪽의 취소. 처리기가 만든 스트림도 이것으로 끊는다 */
+  signal?: AbortSignal
 }
 
 /** 맡을 요청이면 fetch 대신 쓸 응답을, 아니면 null을 돌려준다 */
@@ -109,7 +111,10 @@ export type RequestInterceptor = (request: InterceptedRequest) => Promise<Respon
 
 let interceptor: RequestInterceptor | null = null
 
-/** 가로채기 처리기를 등록하고, 푸는 함수를 돌려준다. 하나만 둔다. 등록된 것이 없으면 모든 요청이 fetch로 나간다 */
+/**
+ * 가로채기 처리기를 등록하고, 푸는 함수를 돌려준다. 하나만 둔다. 등록된 것이 없으면 모든 요청이 fetch로 나간다.
+ * 튜토리얼 처리기는 한 번 등록하면 풀지 않는다 (닫힌 뒤 남은 예시 요청도 서버로 보내지 않게)
+ */
 export function registerRequestInterceptor(next: RequestInterceptor): () => void {
   interceptor = next
   return () => {
@@ -186,7 +191,7 @@ async function send<T>(
   let res: Response
   let data: unknown
   try {
-    res = await (interceptor?.({ method, path, query, body }) ??
+    res = await (interceptor?.({ method, path, query, body, signal }) ??
       fetch(buildUrl(path, query), {
         method,
         headers,
@@ -273,7 +278,7 @@ async function sendStream(
   if (token) headers.Authorization = `Bearer ${token}`
   let res: Response
   try {
-    res = await (interceptor?.({ method, path, body }) ??
+    res = await (interceptor?.({ method, path, body, signal }) ??
       fetch(buildUrl(path), {
         method,
         headers,

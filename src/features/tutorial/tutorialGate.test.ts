@@ -29,7 +29,12 @@ function signals(route: RouteKind, kinds: AuthKind[]): number {
 
 /** 신호가 있으면 튜토리얼을 여는지 (플래그가 켜져 있고 "다시 보지 않기"가 아닌 계정) */
 const opens = (signalCount: number) =>
-  decideLoginTutorial({ loginAction: signalCount > 0, features: on, neverAgain: false }).open
+  decideLoginTutorial({
+    loginAction: signalCount > 0,
+    features: on,
+    neverAgain: false,
+    featuresFailed: false,
+  }).open
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -74,7 +79,14 @@ describe('언제 여는가 (제안서 4.4 표)', () => {
 
 describe('여는 판정', () => {
   it('플래그가 꺼졌거나 필드가 없으면 열지 않고 신호를 쓴다', () => {
-    expect(decideLoginTutorial({ loginAction: true, features: base, neverAgain: false })).toEqual({
+    expect(
+      decideLoginTutorial({
+        loginAction: true,
+        features: base,
+        neverAgain: false,
+        featuresFailed: false,
+      }),
+    ).toEqual({
       open: false,
       keepSignal: false,
     })
@@ -82,6 +94,7 @@ describe('여는 판정', () => {
       decideLoginTutorial({
         loginAction: true,
         features: { ...base, loginTutorialEnabled: false },
+        featuresFailed: false,
         neverAgain: false,
       }).open,
     ).toBe(false)
@@ -89,21 +102,70 @@ describe('여는 판정', () => {
 
   it('기능 플래그를 받기 전에는 판정을 미루고 신호를 남긴다', () => {
     expect(
-      decideLoginTutorial({ loginAction: true, features: undefined, neverAgain: false }),
+      decideLoginTutorial({
+        loginAction: true,
+        features: undefined,
+        neverAgain: false,
+        featuresFailed: false,
+      }),
     ).toEqual({ open: false, keepSignal: true })
+  })
+
+  it('첫 조회가 실패로 끝나면 열지 않고 신호를 쓴다: 나중에 다시 받아 켜진 값이 와도 쓰던 노트 위에 열리지 않는다', () => {
+    let loginAction = signals('callback', ['loading', 'signedIn']) > 0
+    // 받는 중(다시 시도 포함)에는 기다린다
+    expect(
+      decideLoginTutorial({
+        loginAction,
+        features: undefined,
+        featuresFailed: false,
+        neverAgain: false,
+      }).keepSignal,
+    ).toBe(true)
+    // 실패로 끝났다
+    const d = decideLoginTutorial({
+      loginAction,
+      features: undefined,
+      featuresFailed: true,
+      neverAgain: false,
+    })
+    expect(d).toEqual({ open: false, keepSignal: false })
+    loginAction = d.keepSignal
+    // 몇 분 뒤 창에 돌아와 다시 받기가 성공해도 열리지 않는다
+    expect(
+      decideLoginTutorial({ loginAction, features: on, featuresFailed: false, neverAgain: false })
+        .open,
+    ).toBe(false)
+    // 받은 값이 있으면 그 뒤의 실패(다시 받기 실패)는 보지 않는다
+    expect(
+      decideLoginTutorial({
+        loginAction: true,
+        features: on,
+        featuresFailed: true,
+        neverAgain: false,
+      }),
+    ).toEqual({ open: true, keepSignal: false })
   })
 
   it('신호는 한 번만 쓰인다: 쓰고 나면 같은 로그인에서 다시 열리지 않는다', () => {
     let loginAction = signals('callback', ['loading', 'signedIn']) > 0
     // 플래그를 받기 전: 기다린다
-    let d = decideLoginTutorial({ loginAction, features: undefined, neverAgain: false })
+    let d = decideLoginTutorial({
+      loginAction,
+      features: undefined,
+      neverAgain: false,
+      featuresFailed: false,
+    })
     expect(d.keepSignal).toBe(true)
     // 플래그가 오면 열고 신호를 쓴다
-    d = decideLoginTutorial({ loginAction, features: on, neverAgain: false })
+    d = decideLoginTutorial({ loginAction, features: on, neverAgain: false, featuresFailed: false })
     expect(d).toEqual({ open: true, keepSignal: false })
     loginAction = d.keepSignal
     // 플래그를 다시 받거나 토큰이 갱신돼도 열리지 않는다
-    expect(decideLoginTutorial({ loginAction, features: on, neverAgain: false }).open).toBe(false)
+    expect(
+      decideLoginTutorial({ loginAction, features: on, neverAgain: false, featuresFailed: false })
+        .open,
+    ).toBe(false)
     expect(signals('callback', ['signedIn', 'signedIn'])).toBe(0)
   })
 
@@ -115,11 +177,21 @@ describe('여는 판정', () => {
     const loginAction = signals('app', ['signedIn', 'signedOut', 'signedIn']) > 0
     expect(loginAction).toBe(true)
     expect(
-      decideLoginTutorial({ loginAction, features: on, neverAgain: readNeverAgain('u1') }).open,
+      decideLoginTutorial({
+        loginAction,
+        features: on,
+        neverAgain: readNeverAgain('u1'),
+        featuresFailed: false,
+      }).open,
     ).toBe(false)
     // 다른 사용자는 그대로 열린다
     expect(
-      decideLoginTutorial({ loginAction, features: on, neverAgain: readNeverAgain('u2') }).open,
+      decideLoginTutorial({
+        loginAction,
+        features: on,
+        neverAgain: readNeverAgain('u2'),
+        featuresFailed: false,
+      }).open,
     ).toBe(true)
   })
 

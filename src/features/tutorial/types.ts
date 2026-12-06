@@ -9,6 +9,8 @@ export type TutorialEvent =
   | { kind: 'evidence-opened'; card: TutorialCardId; noteId: string }
   /** 카드의 결론이 노트에 들어갔다(끌어다 놓기 또는 키보드). */
   | { kind: 'card-inserted'; card: TutorialCardId }
+  /** 넣기가 아닌 최종 답("이해함"·"알고 있던 내용" 버튼)으로 카드가 패널에서 빠졌다. */
+  | { kind: 'card-answered'; card: TutorialCardId }
   /** "이해가 안 됨"을 눌러 챗봇이 열렸다. */
   | { kind: 'confused-chat-opened'; card: TutorialCardId }
   /** 전체 그래프가 열렸다. */

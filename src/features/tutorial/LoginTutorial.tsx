@@ -22,7 +22,7 @@ function isCovered(state: TutorialState): boolean {
 /**
  * 로그인 튜토리얼: 화면 전체를 덮는 대화 상자. 시작 화면 → 예시 작업 공간에서 네 단계 → 마지막 화면.
  * 다른 대화 상자(ConfirmDialog)처럼 <dialog>의 showModal로 열어 바깥을 막고 초점을 가두며, 닫으면 브라우저가 연 자리로 초점을 돌린다.
- * 위쪽 띠의 "예시 작업 공간"과 건너뛰기는 늘 보인다.
+ * 위쪽 띠의 "예시 작업 공간"은 늘 보이고, 건너뛰기는 마지막 화면에서만 숨긴다.
  */
 export function LoginTutorial({ opened, onClose }: LoginTutorialProps) {
   const [state, dispatch] = useReducer(tutorialReducer, initialTutorialState)
@@ -95,9 +95,12 @@ export function LoginTutorial({ opened, onClose }: LoginTutorialProps) {
         </span>
         <TutorialProgress state={state} />
         <div className={styles.bandEnd}>
-          <Button variant="ghost" onClick={skip}>
-            {BAND_COPY.skip}
-          </Button>
+          {/* 마지막 화면에서는 건너뛸 것이 없다 */}
+          {state.phase !== 'done' && (
+            <Button variant="ghost" onClick={skip}>
+              {BAND_COPY.skip}
+            </Button>
+          )}
         </div>
       </header>
 

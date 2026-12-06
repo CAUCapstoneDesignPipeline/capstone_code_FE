@@ -133,7 +133,7 @@ describe('튜토리얼 가로채기', () => {
     // 결론 없이 저장한 뒤의 '이해함'은 넣기가 아니다
     await updateNote(note.id, { title: note.title, body: note.body, version: note.version })
     await sendRecommendationFeedback(TUTORIAL_RECOMMENDATION_IDS['buffer-cache'], 'understood')
-    expect(events).toHaveLength(1)
+    expect(events.at(-1)).toEqual({ kind: 'card-answered', card: 'buffer-cache' })
     await updateNote(note.id, {
       title: note.title,
       // 실제 넣기처럼 카드 블록으로 넣는다 (결론의 O_DIRECT가 O\\_DIRECT로 이스케이프된다)
@@ -144,23 +144,70 @@ describe('튜토리얼 가로채기', () => {
     expect(events.at(-1)).toEqual({ kind: 'card-inserted', card: 'buffer-cache' })
   })
 
-  it('저장 없이 누른 이해함 버튼은 카드 넣기로 보지 않는다', async () => {
+  it('저장 없이 누른 이해함·알고 있던 내용 버튼은 카드 넣기가 아니라 답으로 알린다', async () => {
+    await sendRecommendationFeedback(TUTORIAL_RECOMMENDATION_IDS['row-major'], 'known')
     await sendRecommendationFeedback(TUTORIAL_RECOMMENDATION_IDS['buffer-cache'], 'understood')
-    expect(events).toEqual([])
+    expect(events).toEqual([
+      { kind: 'card-answered', card: 'row-major' },
+      { kind: 'card-answered', card: 'buffer-cache' },
+    ])
     expect(state.answers.get(TUTORIAL_RECOMMENDATION_IDS['buffer-cache'])?.action).toBe(
       'understood',
     )
   })
 
-  it('튜토리얼 id가 없는 요청은 그대로 서버로 보내고, 등록을 풀면 튜토리얼 요청도 fetch로 간다', async () => {
+  it('튜토리얼 id가 없는 요청은 그대로 서버로 보낸다', async () => {
     await sendRecommendationFeedback('8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70', 'known')
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(String(fetchMock.mock.calls[0]![0])).toBe(
       'http://api.test/api/recommendations/8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70/feedback',
     )
     unregister()
-    await sendRecommendationFeedback(TUTORIAL_RECOMMENDATION_IDS['buffer-cache'], 'known')
+    await sendRecommendationFeedback('8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70', 'known')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('닫은 뒤 남은 예시 요청(닫을 때의 저장, 추천 트리거)은 서버로 나가지 않고 404로 끝난다', async () => {
+    unregister()
+    const note = state.notes.get(TUTORIAL_NOTE_IDS.bufferPool)!
+    await expect(
+      updateNote(note.id, { title: note.title, body: `${note.body}가`, version: note.version }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(requestRecommendationJob(note.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(
+      sendRecommendationFeedback(TUTORIAL_RECOMMENDATION_IDS['buffer-cache'], 'known'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    // 닫힌 작업 공간의 상태는 바뀌지 않는다
+    expect(state.notes.get(note.id)).toBe(note)
+    expect(events).toEqual([])
+    // 다시 열면 새 작업 공간이 맡는다
+    const reopened = createTutorialState()
+    const again = createTutorialTransport(reopened, () => {}).register()
+    await updateNote(note.id, { title: note.title, body: `${note.body}가`, version: note.version })
+    expect(reopened.notes.get(note.id)!.version).toBe(note.version + 1)
+    again()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('챗봇 답은 중지(signal)하면 남은 조각을 보내지 않고 끊는다', async () => {
+    const controller = new AbortController()
+    const out: RecommendationChatEvent[] = []
+    const r = TUTORIAL_RECOMMENDATION_IDS['row-major']
+    const reading = (async () => {
+      for await (const e of streamRecommendationChat(
+        r,
+        { messages: [{ role: 'user', content: '?' }] },
+        controller.signal,
+      )) {
+        out.push(e)
+        if (e.type === 'delta') controller.abort()
+      }
+    })()
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+    const deltas = out.filter((e) => e.type === 'delta')
+    expect(deltas).toHaveLength(1)
+    expect(out.some((e) => e.type === 'done')).toBe(false)
   })
 })
 

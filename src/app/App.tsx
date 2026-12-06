@@ -73,9 +73,15 @@ const BridgeView = lazy(() =>
 )
 
 // 로그인 튜토리얼(login_tutorial, FE #168)은 플래그가 켜진 계정이 열 때만 받는다.
-const LoginTutorial = lazy(() =>
-  import('../features/tutorial/LoginTutorial').then((m) => ({ default: m.LoginTutorial })),
-)
+// 받지 못하면 lazy가 실패를 기억하므로, 다음에 열 때 다시 받게 새로 만든다 (retryLoginTutorial)
+const lazyLoginTutorial = () =>
+  lazy(() =>
+    import('../features/tutorial/LoginTutorial').then((m) => ({ default: m.LoginTutorial })),
+  )
+let LoginTutorial = lazyLoginTutorial()
+function retryLoginTutorial() {
+  LoginTutorial = lazyLoginTutorial()
+}
 
 /** 가운데 화면: 노트 편집기 또는 전체 그래프 (v1, v2) */
 /** viaEvidence: 추천 카드의 근거를 눌러 가는 이동 (패널은 원래 추천을 그대로 보인다, W3-12) */
@@ -162,9 +168,11 @@ export function App() {
   useEffect(() => {
     toggleSideRef.current = toggleSide
   })
+  /** 로그인 튜토리얼이 덮고 있다. 전역 단축키가 아래 앱에 닿지 않게 한다 */
+  const tutorialOpenRef = useRef(false)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.repeat) return
+      if (e.defaultPrevented || e.repeat || tutorialOpenRef.current) return
       const side = shortcutSide(e, isMacPlatform())
       if (!side) return
       e.preventDefault()
@@ -234,6 +242,7 @@ export function App() {
     const decision = decideLoginTutorial({
       loginAction,
       features: features.data,
+      featuresFailed: features.isError,
       neverAgain: readNeverAgain(user.id),
     })
     if (!decision.keepSignal) {
@@ -244,8 +253,29 @@ export function App() {
   useEffect(() => {
     if (loginAction && loginHandled) consumeLoginAction?.()
   }, [loginAction, loginHandled, consumeLoginAction])
-  const replayTutorial = useCallback(() => setTutorial('replay'), [])
-  const dropTutorial = useCallback(() => setTutorial(null), [])
+  useEffect(() => {
+    tutorialOpenRef.current = tutorial !== null
+  }, [tutorial])
+  /** 다시 보기를 열 때 초점이 있던 요소. 닫은 뒤 그리로 돌린다 */
+  const tutorialOpener = useRef<HTMLElement | null>(null)
+  const replayTutorial = useCallback(() => {
+    tutorialOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setTutorial('replay')
+  }, [])
+  // 닫히면(층이 걷히고 아래 앱의 inert가 풀린 뒤) 연 자리로 초점을 돌린다. 그 요소가 사라졌으면(메뉴 항목) 계정 버튼으로
+  useEffect(() => {
+    const opener = tutorialOpener.current
+    if (tutorial !== null || !opener) return
+    tutorialOpener.current = null
+    const account = document.querySelector<HTMLElement>('button[aria-label^="계정"]')
+    ;(opener.isConnected && opener !== document.body ? opener : account)?.focus()
+  }, [tutorial])
+  // 튜토리얼 파일을 못 받았다: 층을 걷고, 다음에 열 때 다시 받는다 (알맞은 기존 문구가 없어 알리지 않는다)
+  const dropTutorial = useCallback(() => {
+    retryLoginTutorial()
+    setTutorial(null)
+  }, [])
   function closeTutorial(reason: TutorialCloseReason) {
     if (reason === 'never') writeNeverAgain(user.id)
     setTutorial(null)

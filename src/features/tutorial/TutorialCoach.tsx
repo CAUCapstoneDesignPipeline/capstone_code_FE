@@ -95,7 +95,13 @@ export function TutorialCoach({ state, root, onFinish }: Props) {
   const progress = progressLabel(state)
   const showBox = state.phase === 'step' || state.phase === 'review'
   const boxRef = useRef<HTMLDivElement>(null)
+  const finishRef = useRef<HTMLButtonElement>(null)
   const [layout, setLayout] = useState<Layout>(EMPTY)
+
+  // 4단계를 마치고 그래프를 보는 동안에는 할 일이 "마치기"뿐이라 초점을 옮긴다 (작업 공간을 Tab으로 다 지나지 않게)
+  useEffect(() => {
+    if (state.phase === 'review') finishRef.current?.focus()
+  }, [state.phase])
 
   useEffect(() => {
     if (!showBox || root === null) return
@@ -176,7 +182,9 @@ export function TutorialCoach({ state, root, onFinish }: Props) {
           )}
           {state.phase === 'review' && (
             <div className={styles.actions}>
-              <Button onClick={onFinish}>{FINISH_LABEL}</Button>
+              <Button ref={finishRef} onClick={onFinish}>
+                {FINISH_LABEL}
+              </Button>
             </div>
           )}
         </div>

@@ -56,3 +56,8 @@
   top: calc(var(--layout-topbar-height) * 2 + var(--space-12));
   bottom: auto;
 }
+
+/* 팀 디버깅용 "분석 요청 (debug)" (AnalysisDebugButton). 배포 빌드에도 있어 예시 작업 공간에서는 숨긴다 */
+.workspace button[title^='디버그:'] {
+  display: none;
+}

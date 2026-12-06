@@ -805,7 +805,10 @@ export async function submitRecommendationAnswer(
   }
 }
 
-const recommendTriggers = new WeakMap<QueryClient, RecommendTrigger>()
+const recommendTriggers = new WeakMap<
+  QueryClient,
+  { trigger: RecommendTrigger; unsubscribe: () => void }
+>()
 
 /**
  * 추천 요청 시점을 정하는 트리거 (11/04 회의: 마지막 입력 후 RECOMMEND_IDLE_MS, 계속 입력 중이면 RECOMMEND_MAX_INTERVAL_MS마다).
@@ -816,8 +819,8 @@ const recommendTriggers = new WeakMap<QueryClient, RecommendTrigger>()
  */
 export function useRecommendTrigger(): RecommendTrigger {
   const qc = useQueryClient()
-  let trigger = recommendTriggers.get(qc)
-  if (!trigger) {
+  let entry = recommendTriggers.get(qc)
+  if (!entry) {
     const created = createRecommendTrigger({
       enabled: () => qc.getQueryData<Capabilities>(keys.capabilities)?.discoveriesEnabled === true,
       request: async (noteId) => {
@@ -825,13 +828,25 @@ export function useRecommendTrigger(): RecommendTrigger {
         qc.setQueryData(keys.recommendationJob(noteId), job)
       },
     })
-    onSessionChange((session) => {
+    const unsubscribe = onSessionChange((session) => {
       if (!session) created.clear()
     })
-    recommendTriggers.set(qc, created)
-    trigger = created
+    entry = { trigger: created, unsubscribe }
+    recommendTriggers.set(qc, entry)
   }
-  return trigger
+  return entry.trigger
+}
+
+/**
+ * QueryClient의 추천 트리거를 버린다: 남은 타이머를 지우고 로그인 구독을 푼다.
+ * 따로 만든 QueryClient를 닫을 때 쓴다 (로그인 튜토리얼의 예시 작업 공간). 앱의 queryClient는 버리지 않는다
+ */
+export function disposeRecommendTrigger(qc: QueryClient) {
+  const entry = recommendTriggers.get(qc)
+  if (!entry) return
+  recommendTriggers.delete(qc)
+  entry.trigger.clear()
+  entry.unsubscribe()
 }
 
 /**

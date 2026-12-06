@@ -1,6 +1,7 @@
 // 예시 작업 공간의 쓰기 요청을 메모리에서 답한다 (src/api/client.ts의 가로채기).
 // 경로에 튜토리얼 id가 든 요청만 맡고, 나머지(아래에 깔린 실제 앱의 요청)는 그대로 fetch로 보낸다.
-// 사용자가 한 동작 중 요청으로만 알 수 있는 것(카드 넣기, 이해가 안 됨)은 여기서 TutorialEvent로 알린다.
+// 처리기는 처음 열 때 한 번 등록하고 풀지 않는다. 닫힌 뒤에 남은 예시 요청(닫을 때의 저장, 추천 타이머)은 404로 답한다.
+// 사용자가 한 동작 중 요청으로만 알 수 있는 것(카드 넣기, 답, 이해가 안 됨)은 여기서 TutorialEvent로 알린다.
 import {
   registerRequestInterceptor,
   type InterceptedRequest,
@@ -23,7 +24,7 @@ import type { TutorialCardId, TutorialEvent } from './types'
 export interface TutorialTransport {
   /** client.ts에 등록할 처리기 */
   intercept: RequestInterceptor
-  /** 가로채기를 등록하고, 푸는 함수를 돌려준다 */
+  /** 이 작업 공간이 튜토리얼 요청을 맡게 하고, 그만 맡게 하는 함수를 돌려준다 (그 뒤의 튜토리얼 요청은 404) */
   register: () => () => void
 }
 
@@ -40,21 +41,40 @@ const noContent = () => Promise.resolve(new Response(null, { status: 204 }))
 const notFound = () =>
   json(404, { error: { code: 'NOT_FOUND', message: '찾을 수 없습니다.', details: {} } })
 
-/** 미리 써 둔 답을 SSE 모양으로. 글자를 몇 조각으로 나눠 실제 답처럼 차례로 보인다 */
-function chatStream(): Response {
+/**
+ * 미리 써 둔 답을 SSE 모양으로. 글자를 몇 조각으로 나눠 실제 답처럼 차례로 보인다.
+ * 중지·닫기(signal)나 읽는 쪽의 취소가 오면 남은 조각을 보내지 않고 끊는다 (fetch 본문처럼 AbortError로)
+ */
+function chatStream(signal?: AbortSignal): Response {
   const encoder = new TextEncoder()
   const event = (name: string, data: unknown) =>
     encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
   const pieces = TUTORIAL_CHAT_ANSWER.match(/[^ ]+ ?/g) ?? [TUTORIAL_CHAT_ANSWER]
+  let stopped = false
+  let stop = () => {}
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
+      stop = () => {
+        if (stopped) return
+        stopped = true
+        controller.error(signal?.reason ?? new DOMException('중지했습니다.', 'AbortError'))
+      }
+      signal?.addEventListener('abort', stop, { once: true })
+      if (signal?.aborted) return stop()
       controller.enqueue(event('start', { conversationId: `${TUTORIAL_ID_PREFIX}chat` }))
       for (const text of pieces) {
         await new Promise((resolve) => setTimeout(resolve, 30))
+        if (stopped) return
         controller.enqueue(event('delta', { text }))
       }
+      signal?.removeEventListener('abort', stop)
+      stopped = true
       controller.enqueue(event('done', { stopReason: 'end_turn' }))
       controller.close()
+    },
+    cancel() {
+      stopped = true
+      signal?.removeEventListener('abort', stop)
     },
   })
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
@@ -73,6 +93,7 @@ const segments = (path: string) => path.split('/').filter(Boolean).map(decodeURI
 /**
  * 튜토리얼 상태로 요청에 답하는 처리기를 만든다. emit은 사용자가 한 동작을 알린다.
  * - 카드 넣기: 결론이 든 노트 저장(PUT)이 성공한 뒤 그 카드의 '이해함'이 오면 card-inserted ('이해함' 버튼만 누른 것은 아니다)
+ * - 넣기가 아닌 최종 답('이해함'·'알고 있던 내용' 버튼): card-answered (카드가 패널에서 빠진다)
  * - 이해가 안 됨: 그 카드의 confused 답이나 챗봇 요청이 처음 오면 confused-chat-opened
  */
 export function createTutorialTransport(
@@ -115,6 +136,7 @@ export function createTutorialTransport(
         savedNotes.has(noteId) && hasConclusion(state.notes.get(noteId)?.body, r.conclusion),
     )
     if (action === 'understood' && inserted) emit({ kind: 'card-inserted', card })
+    else if (action === 'understood' || action === 'known') emit({ kind: 'card-answered', card })
     if (action === 'confused') openChat(card)
     return noContent()
   }
@@ -149,7 +171,7 @@ export function createTutorialTransport(
     return json(200, updated)
   }
 
-  function handle({ method, path, body }: InterceptedRequest): Promise<Response> {
+  function handle({ method, path, body, signal }: InterceptedRequest): Promise<Response> {
     const [head, itemId, sub] = segments(path)
     if (head === 'notes' && itemId) {
       if (sub === undefined && method === 'PUT') return saveNote(itemId, body as NoteUpdate)
@@ -170,7 +192,7 @@ export function createTutorialTransport(
         const card = tutorialCardOf(itemId)
         if (!card) return notFound()
         openChat(card)
-        return Promise.resolve(chatStream())
+        return Promise.resolve(chatStream(signal))
       }
     }
     if (head === 'recommendation-jobs' && itemId && method === 'GET') {
@@ -187,5 +209,21 @@ export function createTutorialTransport(
   const intercept: RequestInterceptor = (request) =>
     hasTutorialId(request.path) ? handle(request) : null
 
-  return { intercept, register: () => registerRequestInterceptor(intercept) }
+  return { intercept, register: () => activate(intercept) }
+}
+
+/** 지금 열린 예시 작업 공간의 처리기. 닫혀 있으면 null */
+let active: RequestInterceptor | null = null
+
+/** client.ts에 남겨 두는 처리기: 튜토리얼 요청은 열린 작업 공간이 맡고, 닫혀 있으면 서버로 보내지 않고 404 */
+const interceptTutorialRequests: RequestInterceptor = (request) =>
+  hasTutorialId(request.path) ? (active?.(request) ?? notFound()) : null
+
+function activate(intercept: RequestInterceptor): () => void {
+  // 등록은 풀지 않는다. 같은 처리기를 다시 등록해도 바뀌는 것은 없다
+  registerRequestInterceptor(interceptTutorialRequests)
+  active = intercept
+  return () => {
+    if (active === intercept) active = null
+  }
 }

@@ -19,17 +19,12 @@ import type {
 } from '../../api'
 import { EXAMPLE, SECOND_EXAMPLE } from '../landing/content'
 import type { RecommendationAnswer } from '../../lib/recommendations'
+import { hasTutorialId, TUTORIAL_ID_PREFIX } from '../../lib/tutorialIds'
 import type { TutorialCardId, TutorialTarget } from './types'
 
-/** 튜토리얼 고정 id의 앞부분. 실제 계정의 id(서버가 만든 UUID)와 겹치지 않는다 */
-export const TUTORIAL_ID_PREFIX = 'b0a4d000-7e57-4c0d-8e00-'
+export { hasTutorialId, TUTORIAL_ID_PREFIX }
 
 const id = (n: number) => `${TUTORIAL_ID_PREFIX}${String(n).padStart(12, '0')}`
-
-/** 경로에 튜토리얼 id가 들어 있는지 */
-export function hasTutorialId(path: string): boolean {
-  return path.includes(TUTORIAL_ID_PREFIX)
-}
 
 const CREATED_AT = '2026-03-02T00:00:00Z'
 
@@ -257,6 +252,23 @@ export function tutorialNoteForTarget(
   if (!card) return null
   if (current !== null && cardNoteIds(card).includes(current)) return current
   return tutorialCardNoteId(card)
+}
+
+/**
+ * 단계에 맞춰 바꿀 화면: 패널이 볼 노트와, 편집기도 옮겨야 하면 편집기의 노트(아니면 null).
+ * 넣기(card)는 편집기의 노트에 넣으므로 편집기도 그 노트를 연다.
+ * 이해가 안 됨(confused)은 패널만 둘째 카드의 노트를 보고 편집기는 그대로 둔다 (2단계에서 넣은 결론을 계속 본다.
+ * 근거로 다른 노트에 간 뒤의 메인 화면처럼 패널과 편집기의 노트가 다를 수 있다). 바꿀 것이 없으면 null
+ */
+export function tutorialViewForTarget(
+  state: TutorialState,
+  target: TutorialTarget | null,
+  current: string | null,
+): { panelNoteId: string; editorNoteId: string | null } | null {
+  const noteId = tutorialNoteForTarget(state, target, current)
+  if (!noteId) return null
+  const moveEditor = target === 'card' && noteId !== current
+  return { panelNoteId: noteId, editorNoteId: moveEditor ? noteId : null }
 }
 
 // --- 조회 응답 ---

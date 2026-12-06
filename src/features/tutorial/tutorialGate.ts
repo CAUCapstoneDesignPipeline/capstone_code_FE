@@ -7,6 +7,8 @@ export interface LoginTutorialInput {
   loginAction: boolean
   /** GET /features. 아직 받지 못했으면 undefined */
   features: Features | undefined
+  /** GET /features의 첫 조회가 (다시 시도까지) 실패로 끝났다. 받은 값이 있으면 보지 않는다 */
+  featuresFailed: boolean
   /** 이 브라우저에서 이 사용자가 "다시 보지 않기"를 골랐다 */
   neverAgain: boolean
 }
@@ -19,11 +21,12 @@ export interface LoginTutorialDecision {
 
 /**
  * 로그인 직후 신호로 튜토리얼을 열지. 플래그가 도착해 true이고 "다시 보지 않기"가 아닐 때만 연다.
- * 플래그를 받은 뒤에는 열든 말든 신호를 쓴다 (나중에 플래그가 켜져도 작업 중에 열리지 않게)
+ * 플래그를 받은 뒤에는 열든 말든 신호를 쓴다 (나중에 플래그가 켜져도 작업 중에 열리지 않게).
+ * 첫 조회가 실패로 끝나도 신호를 쓰고 열지 않는다 (나중에 다시 받는 순간 쓰던 노트 위에 열리지 않게)
  */
 export function decideLoginTutorial(input: LoginTutorialInput): LoginTutorialDecision {
   if (!input.loginAction) return { open: false, keepSignal: false }
-  if (input.features === undefined) return { open: false, keepSignal: true }
+  if (input.features === undefined) return { open: false, keepSignal: !input.featuresFailed }
   return {
     open: isLoginTutorialEnabled(input.features) && !input.neverAgain,
     keepSignal: false,

@@ -51,8 +51,13 @@ export const findTutorialTarget: FindTutorialTarget = (root, target) => {
 /**
  * 예시 작업 공간에서 누를 수 없게 하는 단추: 서버에 쓰는 동작을 여는 것들.
  * 계정 메뉴(탈퇴·로그아웃·내보내기·연결 관리·튜토리얼 다시 보기), 사이드바의 가져오기·폴더 연결·새 주제·새 노트,
- * 편집기의 노트 메뉴(삭제)와 주제 바꾸기
+ * 편집기의 노트 메뉴(삭제)와 주제 바꾸기, 팀 디버깅용 "분석 요청 (debug)" (배포 빌드에도 있다. 작업 공간 CSS가 숨긴다)
  */
+/** 팀 디버깅용 단추 (AnalysisDebugButton의 title이 "디버그:"로 시작한다) */
+function isDebugControl(button: Element): boolean {
+  return (button.getAttribute('title') ?? '').startsWith('디버그:')
+}
+
 export function isTutorialBlockedControl(el: Element): boolean {
   const button = el.closest('button')
   if (!button) return false
@@ -65,6 +70,7 @@ export function isTutorialBlockedControl(el: Element): boolean {
     label === '노트 메뉴' ||
     name === '가져오기' ||
     name === '폴더 연결' ||
+    isDebugControl(button) ||
     button.closest('nav[aria-label="노트 위치"]') !== null
   )
 }

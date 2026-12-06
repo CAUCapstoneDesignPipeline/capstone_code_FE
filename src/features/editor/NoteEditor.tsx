@@ -256,11 +256,13 @@ export function NoteEditor({
     return () => registerLeaveGuard?.(null)
   }, [saver, registerLeaveGuard])
 
+  // 로그인 튜토리얼이 덮은 동안(편집기가 inert 아래)에는 ⌘S로 이 노트를 저장하지 않는다 (브라우저 저장 창은 그대로 막는다)
+  const rootRef = useRef<HTMLElement>(null)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        saver.flush()
+        if (!rootRef.current?.closest('[inert]')) saver.flush()
       }
     }
     function onBeforeUnload(e: BeforeUnloadEvent) {
@@ -308,7 +310,7 @@ export function NoteEditor({
   const isNew = note.version === 0 && note.body === ''
 
   return (
-    <article className={styles.editor}>
+    <article ref={rootRef} className={styles.editor}>
       <header className={styles.topBar}>
         <nav className={styles.breadcrumb} aria-label="노트 위치">
           <TopicDropdown noteId={note.id} readOnly={readOnly} />
