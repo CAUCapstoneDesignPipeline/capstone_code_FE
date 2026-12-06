@@ -15,6 +15,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary'
 import { useToast } from '../components/toastContext'
 import {
   isConnectionsHomeEnabled,
+  isInNoteFindEnabled,
   isLoginTutorialEnabled,
   type OpenRecommendation,
   type RecommendationEvidence,
@@ -31,6 +32,13 @@ import {
 } from '../data/queries'
 import { useAuth } from '../features/auth/authContext'
 import type { LeaveGuard } from '../features/editor/NoteEditor'
+import {
+  makeFindRequest,
+  requestAfterShow,
+  requestAfterUsed,
+  requestForNote,
+  type FindRequest,
+} from '../features/note/findRequest'
 import { NotePane, type EvidenceRequest } from '../features/note/NotePane'
 import { InsertBridge, InsertBridgeContext } from '../features/recommend/insertBridge'
 import { RecommendPanel, type PanelFocus } from '../features/recommend/RecommendPanel'
@@ -95,6 +103,11 @@ type Target =
 
 export function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  /**
+   * 사이드바 검색 결과에서 누른 노트와 검색어 (노트 안에서 찾기, FE #171). 그 노트의 본문이 로드되면 노트 화면이
+   * 찾기 창을 그 검색어로 열고 한 번 쓴 뒤 버린다. 플래그가 꺼져 있으면 만들지 않는다
+   */
+  const [findRequest, setFindRequest] = useState<FindRequest | null>(null)
   const [graphMode, setGraphMode] = useState<GraphMode>(null)
   const graphOpen = graphMode !== null
   /** 가운데에 "발견"(답 대기 추천 모아 보기)을 보이는지 (#107) */
@@ -290,7 +303,15 @@ export function App() {
   const registerLeaveGuard = useCallback((guard: LeaveGuard | null) => {
     leaveGuard.current = guard
   }, [])
-  const clearSelection = useCallback(() => setSelectedNoteId(null), [])
+  const findSeq = useRef(0)
+  const markFindRequestUsed = useCallback(
+    (seq: number) => setFindRequest((prev) => requestAfterUsed(prev, seq)),
+    [],
+  )
+  const clearSelection = useCallback(() => {
+    setSelectedNoteId(null)
+    setFindRequest(null)
+  }, [])
   /** 저장 안 된 내용이 있어 확인을 기다리는 이동 */
   const [leaving, setLeaving] = useState<{ to: Target; reason: string } | null>(null)
   /** 추천 카드에서 누른 근거 (W3-12). 그 노트가 열리면 편집기가 문장을 강조한다. seq는 같은 근거를 다시 눌렀을 때 구분한다 */
@@ -316,6 +337,8 @@ export function App() {
     panelCollapsed && !graphOpen ? visibleIds.filter((id) => !sameNote || !seen.has(id)).length : 0
 
   function show(target: Target) {
+    // 검색 결과로 연 노트가 아닌 곳으로 가면 아직 쓰지 못한 찾기 요청은 잊는다
+    setFindRequest((prev) => requestAfterShow(prev, target))
     // 좁은 창에서 겹쳐 띄운 사이드바로 다른 화면을 골랐으면 닫아 가운데를 보인다
     if (sidebar.placement === 'overlay') sidebar.setOpen(false, { moveFocus: false })
     setOpenTopicId(target.kind === 'topic' ? target.topicId : null)
@@ -367,6 +390,15 @@ export function App() {
   }
 
   const selectNote = (noteId: string) => go({ kind: 'note', noteId })
+  /**
+   * 사이드바 검색 결과를 눌렀을 때 (노트 안에서 찾기가 켜진 계정만): 노트를 열고 찾기 요청을 남긴다.
+   * 이미 열려 있는 노트여도 요청은 남아 그 노트의 찾기가 다시 열린다
+   */
+  function openFound(noteId: string, query: string) {
+    const request = makeFindRequest(noteId, query, ++findSeq.current)
+    if (request) setFindRequest(request)
+    go({ kind: 'note', noteId })
+  }
   /** 답 대기 추천 모아 보기: 찾은 연결이 켜진 계정은 찾은 연결, 아니면 지금처럼 "발견" */
   const openDiscover = () => go(connectionsHome ? { kind: 'connections' } : { kind: 'discover' })
 
@@ -450,6 +482,7 @@ export function App() {
               openTopicId={openTopicId}
               onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
               onSelectNote={selectNote}
+              onOpenFound={isInNoteFindEnabled(features.data) ? openFound : undefined}
               addingTopic={addingTopic}
               onAddingTopicChange={setAddingTopic}
               onCreateNote={createNoteIn}
@@ -536,6 +569,8 @@ export function App() {
               evidenceRequest={
                 evidenceRequest?.evidence.noteId === selectedNoteId ? evidenceRequest : null
               }
+              findRequest={requestForNote(findRequest, selectedNoteId)}
+              onFindRequestUsed={markFindRequestUsed}
               registerLeaveGuard={registerLeaveGuard}
               onCreateNote={() => createNoteIn(null)}
               onCreateTopic={() => setAddingTopic(true)}
@@ -608,6 +643,7 @@ export function App() {
             onCancel={() => {
               // 근거로 이동하려다 취소했으면 그 근거도 잊는다 (나중에 그 노트를 열 때 강조하지 않게)
               setEvidenceRequest(null)
+              setFindRequest(null)
               setLeaving(null)
             }}
             onConfirm={() => {

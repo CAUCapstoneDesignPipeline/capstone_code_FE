@@ -1,6 +1,6 @@
 import { ensureSyntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { getSearchQuery, search, searchPanelOpen } from '@codemirror/search'
+import { getSearchQuery, search, searchPanelOpen, setSearchQuery } from '@codemirror/search'
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import { keymap, type KeyBinding } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
@@ -18,6 +18,7 @@ import {
   makeQuery,
   matchIndex,
   normalizeQuery,
+  planFoundJump,
   replaceAllSpec,
   replaceOneSpec,
   setFindReveal,
@@ -312,5 +313,96 @@ describe('기능 플래그', () => {
     })
     expect(findCompartment.get(state)).toBe(find)
     expect(bindings(state)).toContain('Mod-f')
+  })
+})
+
+describe('사이드바 검색 결과에서 잇기', () => {
+  const doc = '# 제목\n\nRetry 정책은 멱등성이 필요하다. retry는 몇 번 한다.\n\n끝에도 RETRY'
+
+  it('문서 처음부터 첫 일치로 가고 창이 쓸 검색어를 만든다 (문서는 바꾸지 않는다)', () => {
+    // 커서가 뒤쪽에 있어도 처음부터 찾는다
+    const state = stateOf(doc, [], doc.length)
+    const jump = planFoundJump(state, 'retry')!
+    expect(jump.match).toEqual({ from: doc.indexOf('Retry'), to: doc.indexOf('Retry') + 5 })
+    expect(jump.query.search).toBe('retry')
+    const tr = state.update(jump.spec)
+    expect(tr.docChanged).toBe(false)
+    expect(getSearchQuery(tr.state).search).toBe('retry')
+    expect(tr.state.selection.main).toMatchObject(jump.match)
+    expect(tr.state.field(findReveal)).toEqual(jump.match)
+  })
+
+  it('찾기 창에서 대소문자 구분을 켜 두었어도 서버 검색처럼 구분하지 않는다', () => {
+    const sticky = (text: string) =>
+      stateOf(text).update({ effects: setSearchQuery.of(makeQuery('x', true)) }).state
+    const state = sticky(doc)
+    expect(getSearchQuery(state).caseSensitive).toBe(true)
+    const jump = planFoundJump(state, 'RETRY')!
+    expect(jump.query.caseSensitive).toBe(false)
+    expect(jump.match.from).toBe(doc.indexOf('Retry'))
+    expect(countMatches(state, jump.query).ranges).toHaveLength(3)
+    // 구분을 따랐다면 서버가 찾은 노트에서 일치가 0이 되었을 경우
+    const only = 'Retry만 있는 노트'
+    expect(countMatches(sticky(only), makeQuery('retry', true)).ranges).toHaveLength(0)
+    expect(planFoundJump(sticky(only), 'retry')).not.toBeNull()
+  })
+
+  it('자모가 풀린 검색어도 NFC로 맞춰 원문(NFC)에서 찾는다', () => {
+    const jump = planFoundJump(stateOf('재시도 간한 정책'), '간한'.normalize('NFD'))!
+    expect(jump.query.search).toBe('간한')
+    expect(jump.match).toEqual({ from: 4, to: 6 })
+  })
+
+  it('본문에 일치가 없으면(제목만 일치) null이라 창을 열지 않는다', () => {
+    expect(planFoundJump(stateOf('본문에는 다른 말만 있다'), '재시도')).toBeNull()
+    expect(planFoundJump(stateOf(doc), '')).toBeNull()
+  })
+
+  it('사이드바 검색(서버)이 찾는 것은 모두 찾는다: 대소문자, 한글, 마크다운 기호, 수식', () => {
+    const body = 'Idempotent **재시도**는 $\\alpha_1$ 와 `Retry-After` 헤더를 쓴다'
+    const hits = ['IDEMPOTENT', '재시도', '**재시도**', '\\alpha_1', 'retry-after', '는 $']
+    for (const q of hits) {
+      expect(body.normalize('NFC').toLowerCase().includes(q.toLowerCase())).toBe(true)
+      expect(planFoundJump(stateOf(body), q), q).not.toBeNull()
+    }
+  })
+
+  it('찾은 자리가 그려진 표 안이면 원문으로 펼친다', () => {
+    const table = '앞\n\n| 이름 | 값 |\n| --- | --- |\n| 멱등성 | 1 |\n\n뒤'
+    const state = stateOf(table)
+    const next = state.update(planFoundJump(state, '멱등성')!.spec).state
+    ensureSyntaxTree(next, table.length, 5000)
+    let widgets = 0
+    buildTableDecorations(next, false).between(0, table.length, (_f, _t, deco) => {
+      if ((deco.spec as { widget?: unknown }).widget) widgets++
+    })
+    expect(widgets).toBe(0)
+  })
+})
+
+describe('찾기 창을 닫은 뒤 (초점은 편집기로 돌아간다)', () => {
+  const doc = '앞\n\n| 이름 | 값 |\n| --- | --- |\n| 멱등성 | 1 |\n\n뒤'
+  const widgets = (state: EditorState, focused: boolean) => {
+    let n = 0
+    buildTableDecorations(state, focused).between(0, doc.length, (_f, _t, deco) => {
+      if ((deco.spec as { widget?: unknown }).widget) n++
+    })
+    return n
+  }
+
+  it('창이 펼친 구간은 비워진다. 커서가 닿은 표는 평소 편집처럼 초점이 있는 동안 원문이고, 커서가 나가면 다시 그린다', () => {
+    const opened = revealed(doc, '멱등성')
+    const closed = opened.update({ effects: setFindReveal.of(null) }).state
+    expect(closed.facet(revealRanges)).toEqual([])
+    // 선택은 고른 일치에 그대로 있다
+    const sel = closed.selection.main
+    expect(closed.sliceDoc(sel.from, sel.to)).toBe('멱등성')
+    // 편집기에 초점이 돌아온 상태에서 커서가 표 안: 평소 편집과 같이 원문
+    expect(widgets(closed, true)).toBe(0)
+    // 초점이 없으면 (예전 동작과 달리 초점을 놓는 일이 없다) 그려진다
+    expect(widgets(closed, false)).toBe(1)
+    // 커서가 표 밖으로 나가면 초점이 있어도 다시 그린다
+    const moved = closed.update({ selection: EditorSelection.cursor(doc.length) }).state
+    expect(widgets(moved, true)).toBe(1)
   })
 })

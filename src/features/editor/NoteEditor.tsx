@@ -52,8 +52,8 @@ import { REMINDER_DISMISS_FAILED, ReminderPopover } from './ReminderPopover'
 import { SaveStatusIndicator } from './SaveStatusIndicator'
 import { TopicDropdown } from './TopicDropdown'
 
-/** 패널이 편집기에 근거 문장을 보일 때 쓴다 */
-export type NoteEditorHandle = Pick<MarkdownEditorHandle, 'showEvidence'>
+/** 패널이 편집기에 근거 문장을 보일 때, 사이드바 검색 결과가 노트 안 찾기를 열 때 쓴다 */
+export type NoteEditorHandle = Pick<MarkdownEditorHandle, 'showEvidence' | 'openFind'>
 
 /** 떠나기 전에 부른다. 떠나면 사라질 내용이 있으면 그 이유, 없으면 null */
 export type LeaveGuard = () => string | null
@@ -128,6 +128,7 @@ export function NoteEditor({
   useImperativeHandle(ref, () => ({
     // 지금 노트의 저장된 version과 비교해, 분석한 뒤 저장된 적이 있으면 강조하지 않는다
     showEvidence: (evidence) => bodyRef.current?.showEvidence(evidence, saver.getVersion()) ?? null,
+    openFind: (query) => bodyRef.current?.openFind(query) ?? false,
   }))
   // 읽기 전용 노트는 다시 연결(동기화)로만 바뀐다. 새 본문을 받으면 편집기를 그 내용으로 다시 만든다
   const [shownVersion, setShownVersion] = useState(note.version)

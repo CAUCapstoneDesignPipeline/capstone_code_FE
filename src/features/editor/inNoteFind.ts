@@ -4,7 +4,8 @@
 // - 찾는 대상은 저장된 원문이다. 숨긴 Markdown 기호와 수식의 LaTeX까지 찾는다.
 // - 찾기는 선택과 스크롤만 바꾸고 문서를 바꾸지 않는다(자동 저장이 돌지 않는다). 바꾸기만 원문을 고친다.
 // - 지금 고른 일치는 revealRanges(editorFocus.ts)로 넣어, 그려진 수식·표·mermaid·접힌 링크 안이면 원문으로 펼쳐 보인다.
-//   찾기 창을 닫으면 구간을 비워 다시 그린다.
+//   찾기 창을 닫으면 구간을 비워 다시 그린다. 닫을 때 초점은 편집기로 돌아가고(CodeMirror 기본), 그때 커서가 그려진
+//   덩어리에 닿아 있으면 평소 편집처럼 그 덩어리는 원문이다 (커서가 나가면 다시 그린다).
 import {
   SearchQuery,
   closeSearchPanel,
@@ -260,19 +261,12 @@ export function replaceAllSpec(state: EditorState, query: SearchQuery): Transact
 export const openFind: Command = (view) => openSearchPanel(view)
 
 /**
- * 찾기 창을 닫는다. 초점이 창 안에 있었으면 편집기로 옮기지 않고 놓는다.
- * 편집기에 초점이 돌아가면 고른 일치 위의 커서 때문에 수식·표가 원문으로 남기 때문이다(닫으면 다시 그려진다)
+ * 찾기 창을 닫는다. 초점이 창 안에 있었으면 편집기로 돌아가 바로 입력할 수 있다 (CodeMirror의 closeSearchPanel과 같다).
+ * 선택은 고른 일치에 그대로 둔다. 찾기가 펼친 구간(findReveal)은 비우지만, 커서가 닿은 수식·표는 평소 편집처럼
+ * 편집기에 초점이 있는 동안 원문이다. 커서를 옮기면 다시 그려진다 (옮기지 않는 쪽이 VS Code·브라우저의 찾기와 같다)
  */
 export const closeFind: Command = (view) => {
   if (!searchPanelOpen(view.state)) return false
-  const active = view.root.activeElement
-  if (
-    active instanceof HTMLElement &&
-    !view.contentDOM.contains(active) &&
-    view.dom.contains(active)
-  ) {
-    active.blur()
-  }
   closeSearchPanel(view)
   return true
 }
@@ -291,17 +285,38 @@ export const findNextMatch = whenOpen(1)
 /** 이전 일치 (창이 열려 있을 때) */
 export const findPreviousMatch = whenOpen(-1)
 
+/** 사이드바 검색어로 이 노트에서 찾은 첫 일치 */
+export interface FoundJump {
+  query: SearchQuery
+  /** 문서 처음부터 첫 일치로 가는 변경 (문서는 바꾸지 않는다) */
+  spec: TransactionSpec
+  match: MatchRange
+}
+
+/**
+ * 사이드바 검색어(제목·본문에서 대소문자 무시, NFC 원문 부분 일치, docs F-SRCH-01)로 이 노트의 본문에서 찾는다.
+ * 창의 기본과 같게 대소문자를 구분하지 않고 NFC로 맞춘다. 창에서 "Aa"를 켜 두었어도 따르지 않는다 (서버 검색과 어긋나
+ * 일치가 0이 되는 것을 막는다). 본문에 일치가 없으면(제목만 일치) null이라 창을 열지 않는다
+ */
+export function planFoundJump(state: EditorState, text: string): FoundJump | null {
+  const query = makeQuery(text, false, getSearchQuery(state).replace)
+  if (!query.valid) return null
+  const { spec, match } = applyQuerySpec(state, query, 0)
+  return match ? { query, spec, match } : null
+}
+
 /**
  * 검색어로 찾기 창을 열고 문서 처음부터 첫 일치로 간다 (사이드바 검색 결과와 잇는 데 쓴다).
- * 대소문자 구분은 창에 고른 값을 따른다. 일치가 있으면 true
+ * 본문에 일치가 없으면 창을 열지 않고 false. 일치가 있으면 창 입력칸에 검색어가 채워지고 true
  */
 export function openFindWithQuery(view: EditorView, text: string): boolean {
-  if (!searchPanelOpen(view.state)) openSearchPanel(view)
-  const current = getSearchQuery(view.state)
-  const query = makeQuery(text, current.caseSensitive, current.replace)
-  const { spec, match } = applyQuerySpec(view.state, query, 0)
-  view.dispatch(spec)
-  return match !== null
+  if (planFoundJump(view.state, text) === null) return false
+  // 창을 열고(이미 열려 있으면 입력칸에 초점) 열 때 고른 글로 채운 검색어를 이 검색어로 덮는다
+  openSearchPanel(view)
+  const jump = planFoundJump(view.state, text)
+  if (!jump) return false
+  view.dispatch(jump.spec)
+  return true
 }
 
 /**

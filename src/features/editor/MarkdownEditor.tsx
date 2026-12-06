@@ -68,7 +68,8 @@ export interface MarkdownEditorHandle {
   restoreFocus: () => void
   /**
    * 노트 안에서 찾기 창을 그 검색어로 열고 문서 처음부터 첫 일치로 이동한다 (사이드바 검색 결과와 잇기, FE #171).
-   * 창에 검색어가 채워져 Enter로 다음 일치로 넘어갈 수 있다. 일치가 있으면 true.
+   * 창에 검색어가 채워져 Enter로 다음 일치로 넘어갈 수 있다. 대소문자는 구분하지 않는다 (서버 검색과 같다).
+   * 일치가 있으면 true. 본문에 일치가 없으면(제목만 일치) 창을 열지 않고 false.
    * 찾기가 꺼져 있으면(findEnabled가 아님) 아무것도 하지 않고 false
    */
   openFind: (query: string) => boolean

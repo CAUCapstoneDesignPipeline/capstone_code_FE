@@ -556,7 +556,7 @@ export function createStore(
       let list = [...notes.values()]
       if (topicId === 'none') list = list.filter((n) => n.topicId === null)
       else if (topicId) list = list.filter((n) => n.topicId === topicId)
-      const needle = q.normalize('NFC').toLowerCase()
+      const needle = q.normalize('NFC').trim().toLowerCase()
       if (needle) {
         list = list.filter(
           (n) => n.title.toLowerCase().includes(needle) || n.body.toLowerCase().includes(needle),
