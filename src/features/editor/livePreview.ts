@@ -29,6 +29,7 @@ import {
 } from '@codemirror/view'
 import type { SyntaxNode, Tree } from '@lezer/common'
 import { INSERTED_KNOWLEDGE_FIRST_LINE } from '../../lib/insertedKnowledge'
+import { revealRanges, revealTouches } from './editorFocus'
 import { MathWidget, mathSource } from './mathPreview'
 import { noteIdFromHref, openNoteHandler } from './noteLinks'
 import { inKnowledgeQuote } from './tablePreview'
@@ -279,10 +280,11 @@ function linkMark(url: string | null) {
   })
 }
 
-/** 커서·선택이 걸친 줄 번호 */
-function activeLines(state: EditorState): Set<number> {
+/** 커서·선택(포커스가 있을 때)과 펼쳐 보일 구간(editorFocus.ts revealRanges)이 걸친 줄 번호 */
+function activeLines(state: EditorState, focused: boolean): Set<number> {
   const lines = new Set<number>()
-  for (const r of state.selection.ranges) {
+  const ranges = [...(focused ? state.selection.ranges : []), ...state.facet(revealRanges)]
+  for (const r of ranges) {
     const first = state.doc.lineAt(r.from).number
     const last = state.doc.lineAt(r.to).number
     for (let n = first; n <= last; n++) lines.add(n)
@@ -299,7 +301,7 @@ export function buildDecorations(
   { from = 0, to = state.doc.length, focused = true } = {},
 ): DecorationSet {
   const tree = ensureSyntaxTree(state, to, 200) ?? syntaxTree(state)
-  const active = focused ? activeLines(state) : new Set<number>()
+  const active = activeLines(state, focused)
   const doc = state.doc
   const decos: Range<Decoration>[] = []
   /** 코드 블록 안의 줄 (빈 줄을 줄이지 않는다) */
@@ -311,7 +313,8 @@ export function buildDecorations(
 
   /** 커서·선택이 start~end에 닿아 있는지 (양 끝 포함) */
   const touches = (start: number, end: number) =>
-    focused && state.selection.ranges.some((r) => r.from <= end && r.to >= start)
+    (focused && state.selection.ranges.some((r) => r.from <= end && r.to >= start)) ||
+    revealTouches(state, start, end)
   /** pos 바로 뒤가 공백이면 그 공백까지 (`## 제목`, `> 인용`의 기호 뒤 공백) */
   const withSpace = (end: number) => (doc.sliceString(end, end + 1) === ' ' ? end + 1 : end)
   /** 줄 앞 기호를 드러낼지: 커서가 있는 줄이고 기호가 줄 끝일 때만 (`##` 입력 중, 공백을 치면 숨긴다) */
@@ -702,6 +705,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
         u.viewportChanged ||
         u.selectionSet ||
         u.focusChanged ||
+        u.startState.facet(revealRanges) !== u.state.facet(revealRanges) ||
         syntaxTree(u.startState) !== syntaxTree(u.state)
       ) {
         this.decorations = build(u.view)

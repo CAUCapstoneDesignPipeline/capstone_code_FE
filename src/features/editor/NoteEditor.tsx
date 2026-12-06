@@ -11,6 +11,7 @@ import {
 import {
   getNote,
   isApiError,
+  isInNoteFindEnabled,
   onSessionChange,
   updateNote,
   type AnalysisJob,
@@ -27,6 +28,7 @@ import { useToast } from '../../components/toastContext'
 import {
   keys,
   useApplySavedNote,
+  useCachedFeatures,
   useDeleteNote,
   useDismissReminderKeyword,
   useNote,
@@ -116,6 +118,9 @@ export function NoteEditor({
   // 폴더에서 읽어 온 노트(docs #63)는 이 앱에서 고칠 수 없다. 제목·본문·주제를 막고 출처를 보인다
   const source = latest ?? note
   const readOnly = source.readOnly === true
+  // 노트 안에서 찾기 (FE #171). 플래그가 꺼져 있으면 Ctrl+F가 지금처럼 브라우저의 찾기를 연다.
+  // App이 받아 둔 플래그를 캐시에서만 읽어 노트를 열 때 요청이 늘지 않는다
+  const findEnabled = isInNoteFindEnabled(useCachedFeatures().data)
   const [title, setTitle] = useState(note.title)
   // 본문 편집기는 자기 원문을 스스로 들고 있다. 다른 곳의 내용을 불러오면 key를 바꿔 새로 만든다.
   const [bodyDoc, setBodyDoc] = useState({ key: 0, text: note.body })
@@ -416,6 +421,7 @@ export function NoteEditor({
             ref={bodyRef}
             initialValue={bodyDoc.text}
             readOnly={readOnly || undefined}
+            findEnabled={findEnabled || undefined}
             onChange={(text, inserted) => {
               if (readOnly) return
               // 본문이 바뀌면 전에 배운 내용 창을 닫는다

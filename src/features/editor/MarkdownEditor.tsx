@@ -1,25 +1,20 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
-import { EditorState } from '@codemirror/state'
-import { EditorView, keymap, placeholder } from '@codemirror/view'
+import { searchPanelOpen } from '@codemirror/search'
+import { EditorState, StateEffect } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
+import { editorExtensions, findCompartment } from './editorExtensions'
 import {
-  evidenceHighlight,
   locateEvidence,
   setEvidenceHighlight,
   type EvidenceLocation,
   type EvidenceSpanLike,
 } from './evidenceHighlight'
+import { createFindPanel } from './findPanelHost'
+import { closeFind, inNoteFind, openFindWithQuery } from './inNoteFind'
 import { insertionAt } from '../../lib/insertedKnowledge'
-import { livePreview } from './livePreview'
 import styles from './MarkdownEditor.module.css'
-import { mathPreview, mathSyntax } from './mathPreview'
-import { mermaidPreview } from './mermaidPreview'
-import { openNoteHandler } from './noteLinks'
-import { pasteMarkdown } from './pasteMarkdown'
 import {
   locateReminders,
-  reminderMarking,
   reminderMarks,
   removeReminderMark,
   setReminderMarks,
@@ -31,11 +26,11 @@ import {
   blockBefore,
   blockBoundaries,
   insertedRecommendation,
-  isInsertedRecommendation,
-  recommendDrop,
   setInsertIndicator,
 } from './recommendDrop'
-import { tablePreview } from './tablePreview'
+
+/** 노트 안에서 찾기 확장 (편집기마다 같은 것을 쓴다) */
+const findExtension = inNoteFind(createFindPanel)
 
 export interface MarkdownEditorHandle {
   focus: () => void
@@ -71,6 +66,12 @@ export interface MarkdownEditorHandle {
   hasFocus: () => boolean
   /** 커서를 옮기지 않고 편집기에 포커스를 돌려준다 */
   restoreFocus: () => void
+  /**
+   * 노트 안에서 찾기 창을 그 검색어로 열고 문서 처음부터 첫 일치로 이동한다 (사이드바 검색 결과와 잇기, FE #171).
+   * 창에 검색어가 채워져 Enter로 다음 일치로 넘어갈 수 있다. 일치가 있으면 true.
+   * 찾기가 꺼져 있으면(findEnabled가 아님) 아무것도 하지 않고 false
+   */
+  openFind: (query: string) => boolean
 }
 
 interface Props {
@@ -91,6 +92,11 @@ interface Props {
   autoFocus?: boolean
   /** 읽기 전용(연결된 노트). 고를 수 있고 복사할 수 있지만 입력·붙여넣기·체크 상자 바꾸기는 받지 않는다. 처음 값만 쓴다 */
   readOnly?: boolean
+  /**
+   * 노트 안에서 찾기(기능 플래그 inNoteFindEnabled, FE #171). true가 아니면 찾기 확장과 단축키를 넣지 않아
+   * Ctrl+F/⌘F가 지금처럼 브라우저의 찾기를 연다. 편집기를 만든 뒤 바뀌어도 반영한다
+   */
+  findEnabled?: boolean
   ref?: Ref<MarkdownEditorHandle>
 }
 
@@ -177,44 +183,33 @@ export function MarkdownEditor(props: Props) {
     },
     hasFocus: () => viewRef.current?.hasFocus ?? false,
     restoreFocus: () => viewRef.current?.focus(),
+    openFind: (query) => {
+      const view = viewRef.current
+      if (!view || findCompartment.get(view.state) !== findExtension) return false
+      return openFindWithQuery(view, query)
+    },
   }))
 
   // 처음 한 번만 만든다. 원문을 바꿔야 하면(다른 곳의 내용 불러오기) 부모가 key를 바꿔 새로 만든다.
   const { initialValue, placeholder: text, ariaLabel, autoFocus, readOnly = false } = props
+  const findEnabled = props.findEnabled === true
+  const findEnabledAtStart = useRef(findEnabled)
   useEffect(() => {
     const view = new EditorView({
       parent: hostRef.current!,
       state: EditorState.create({
         doc: initialValue,
-        extensions: [
-          history(),
-          keymap.of([...markdownKeymap, ...defaultKeymap, ...historyKeymap]),
-          // 주소 붙여넣기는 pasteMarkdown이 맡는다 (여러 줄을 고르면 링크로 만들지 않는 등)
-          markdown({ base: markdownLanguage, extensions: [mathSyntax], pasteURLAsLink: false }),
-          EditorView.lineWrapping,
-          placeholder(text),
-          EditorView.contentAttributes.of({
-            'aria-label': ariaLabel,
-            ...(readOnly && { 'aria-readonly': 'true' }),
-          }),
-          EditorState.readOnly.of(readOnly),
-          EditorView.updateListener.of((u) => {
-            if (!u.docChanged) return
-            onChangeRef.current(u.state.doc.toString(), isInsertedRecommendation(u.transactions))
-          }),
-          livePreview,
-          tablePreview,
-          mathPreview,
-          mermaidPreview,
-          openNoteHandler.of((noteId) => openNoteRef.current?.(noteId)),
-          pasteMarkdown,
-          evidenceHighlight,
-          reminderMarking((mark, anchor) => openReminderRef.current?.(mark, anchor)),
-          recommendDrop({
-            onDrop: (id, pos) => onDropRef.current?.(id, pos),
-            accepts: () => acceptsDropRef.current?.() ?? false,
-          }),
-        ],
+        extensions: editorExtensions({
+          placeholder: text,
+          ariaLabel,
+          readOnly,
+          onChange: (value, inserted) => onChangeRef.current(value, inserted),
+          onOpenNote: (noteId) => openNoteRef.current?.(noteId),
+          onOpenReminder: (mark, anchor) => openReminderRef.current?.(mark, anchor),
+          onDrop: (id, pos) => onDropRef.current?.(id, pos),
+          acceptsDrop: () => acceptsDropRef.current?.() ?? false,
+          find: findEnabledAtStart.current ? findExtension : undefined,
+        }),
       }),
     })
     viewRef.current = view
@@ -226,6 +221,23 @@ export function MarkdownEditor(props: Props) {
     // 처음 값만 쓴다 (위 설명)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 만든 뒤 플래그가 바뀌면 찾기 칸만 넣거나 비운다. 처음부터 꺼져 있던 편집기는 켜질 때까지 칸 자체가 없다
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const installed = findCompartment.get(view.state)
+    if (findEnabled) {
+      if (installed === undefined) {
+        view.dispatch({ effects: StateEffect.appendConfig.of(findCompartment.of(findExtension)) })
+      } else if (installed !== findExtension) {
+        view.dispatch({ effects: findCompartment.reconfigure(findExtension) })
+      }
+    } else if (installed === findExtension) {
+      if (searchPanelOpen(view.state)) closeFind(view)
+      view.dispatch({ effects: findCompartment.reconfigure([]) })
+    }
+  }, [findEnabled])
 
   return <div ref={hostRef} className={styles.editor} />
 }

@@ -370,6 +370,36 @@
 }
 
 /*
+ * 노트 안에서 찾기 (FE #171). 근거 강조(배경 + 아래 실선)·전에 배운 내용(점선 밑줄)과 겹쳐도 서로 읽히게 테두리 상자로만 그린다.
+ * 일치는 ink-muted 1px 테두리, 지금 고른 일치는 ink 2px 테두리. 확장의 기본 노랑·주황 배경은 지운다. 창을 닫으면 이 표시만 사라진다
+ */
+.editor :global(.cm-editor .cm-searchMatch) {
+  border-radius: 2px;
+  background: none;
+  outline: 1px solid var(--color-ink-muted);
+  outline-offset: -1px;
+}
+
+.editor :global(.cm-editor .cm-searchMatch.cm-searchMatch-selected) {
+  background: none;
+  outline: 2px solid var(--color-ink);
+  outline-offset: 0;
+}
+
+/* 찾기 창 자리: 편집기 위쪽에 붙어 스크롤해도 남는다. 확장의 기본 회색 면과 아래 선은 쓰지 않는다 */
+.editor :global(.cm-editor .cm-panels) {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+/* 노트 화면의 스크롤 칸(NoteEditor.module.css .scroll)은 위 여백이 64라, 그만큼 올려 상단 막대 바로 아래에 붙인다 */
+.editor :global(.cm-editor .cm-panels-top) {
+  top: calc(-1 * var(--space-64));
+  padding: var(--space-8) 0;
+  border-bottom: none;
+}
+
+/*
  * 전에 배운 내용 표시 (design.md 7장, 제안): 점선 밑줄만. 글자색과 배경은 본문 그대로라 근거 강조(배경 + 아래 실선)와
  * 겹쳐도 둘 다 읽힌다. 점선은 근거 강조의 아래 실선보다 밑에 그려져 서로 덮지 않는다
  */

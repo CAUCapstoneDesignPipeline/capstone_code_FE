@@ -1,0 +1,106 @@
+/*
+ * 노트 안에서 찾기 창 (FE #171). 면과 테두리는 메뉴와 같은 surface-card + border-subtle, 입력칸은 사이드바 검색칸과 같다.
+ * 상태(일치 없음 등)는 문구로만 알린다. 색 점·색 글자를 쓰지 않는다.
+ */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* 바꾸기 줄은 찾기 입력칸과 왼쪽 끝을 맞춘다 (펼침 버튼 28 + 간격 4) */
+.replaceRow {
+  padding-left: calc(var(--layout-row-height) + var(--space-4));
+}
+
+.field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: calc(var(--layout-row-height) + 2px);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+.field:focus-within {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -1px;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: var(--text-ui-body-sm);
+}
+
+.input:focus {
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--color-ink-muted);
+}
+
+.muted {
+  color: var(--color-ink-muted);
+}
+
+.count {
+  flex: none;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-label);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 대소문자 구분: IconButton과 같은 28 pill. 켜지면 selected(surface-selected) */
+.toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--layout-row-height);
+  height: var(--layout-row-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-label-strong);
+}
+
+.toggle:hover {
+  background: var(--color-surface-selected);
+}
+
+/* 켜짐은 배경과 테두리로 보인다 (글자색은 바꾸지 않는다) */
+.toggle[aria-pressed='true'] {
+  background: var(--color-surface-selected);
+  box-shadow: inset 0 0 0 1px var(--color-ink);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}

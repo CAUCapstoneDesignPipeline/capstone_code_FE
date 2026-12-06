@@ -418,6 +418,18 @@ export function useFeatures() {
 }
 
 /**
+ * 기능 플래그를 캐시에서만 읽는다. 요청을 보내지 않고, 다른 곳(App)의 useFeatures가 받은 값이 바뀌면 따라간다.
+ * 노트 편집기처럼 자주 다시 만들어지는 곳에서 플래그 하나만 볼 때 쓴다 (열 때마다 /features를 다시 받지 않게)
+ */
+export function useCachedFeatures() {
+  return useQuery({
+    queryKey: keys.features,
+    queryFn: ({ signal }) => getFeatures(signal),
+    enabled: false,
+  })
+}
+
+/**
  * 전체 그래프 v2의 연결 (GET /graph/bridges — src/api/bridges.ts). enabled는 graphEnabled(AI 기능)와 기능 플래그가 모두 켜진 때다.
  * 기능 플래그가 꺼져 있으면 404 NOT_FOUND다 (다시 시도하지 않는다).
  */
