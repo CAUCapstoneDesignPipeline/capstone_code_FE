@@ -355,6 +355,9 @@ export interface paths {
          * @description parentId를 주면 그 주제의 하위 주제로 만든다. 깊이 제한은 없다. 생략하거나 null이면 최상위 주제다.
          *     이름 중복은 같은 부모 안에서만, 대소문자를 구분해 비교한다 ("DB"와 "db"는 다른 주제, erd.md E2).
          *     parentId가 없거나 다른 사용자의 주제면 404.
+         *     termYear·term(수강 학기, docs #61, 팀 확인 전 제안): 최상위 주제를 만들 때 함께 보낼 수 있는 선택 값이다. 보내지 않거나 둘 다 null이면 수강 학기가 없는 주제이고 동작은 이전과 같다.
+         *     하나만 보내거나 한쪽만 null이면 400(field는 빠졌거나 null인 쪽, reason=invalid), 하위 주제에 null이 아닌 값을 보내면 400(reason=not_root),
+         *     termYear가 2000~2100 밖이면 400(reason=out_of_range), term이 허용 값이 아니면 400(reason=invalid). 규칙은 api/rules.md "수강 학기".
          */
         post: operations["createTopic"];
         delete?: never;
@@ -386,11 +389,14 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 주제 이름·색 변경
-         * @description 이름이나 색 칸(colorSlot)을 바꾼다. 보낸 필드만 바꾸고 둘 중 하나는 있어야 한다. 같은 부모 안에서 이름이 겹치면 409.
+         * 주제 이름·색·수강 학기 변경
+         * @description 이름이나 색 칸(colorSlot), 수강 학기(termYear·term)를 바꾼다. 보낸 필드만 바꾸고 하나 이상은 있어야 한다. 같은 부모 안에서 이름이 겹치면 409.
          *     순서 변경은 PUT /topics/order, 부모 변경은 PUT /topics/{topicId}/parent.
          *     colorSlot(BE #204, 팀 확인 전 제안): 최상위 주제만 바꿀 수 있다. 하위 주제에 보내면 400(reason=not_root), 1~24 밖이면 400(reason=out_of_range).
          *     다른 주제가 쓰는 칸도 고를 수 있다(맞바꾸지 않는다). 배정 규칙은 api/rules.md "주제 색".
+         *     termYear·term(수강 학기, docs #61, 팀 확인 전 제안): 둘을 함께 보낸다. 값을 보내면 그 학기로 바꾸고, 둘 다 null이면 비우고, 둘 다 보내지 않으면 그대로 둔다.
+         *     하나만 보내거나 한쪽만 null이면 400(field는 빠졌거나 null인 쪽, reason=invalid), 하위 주제에 null이 아닌 값을 보내면 400(reason=not_root),
+         *     termYear가 2000~2100 밖이면 400(reason=out_of_range), term이 허용 값이 아니면 400(reason=invalid). 규칙은 api/rules.md "수강 학기".
          *     두 곳에서 동시에 바꾸면 나중 요청이 이긴다(단일 사용자라 드묾).
          */
         patch: operations["updateTopic"];
@@ -411,6 +417,7 @@ export interface paths {
          * @description 주제를 parentId 아래로 옮긴다. null이면 최상위로 옮긴다. 하위 주제와 노트는 함께 따라간다.
          *     새 부모의 마지막 순서로 들어가고, 원래 부모 안의 순서는 0부터 다시 매긴다. 같은 부모로 보내면 아무것도 바꾸지 않는다.
          *     자기 자신이나 자기 하위 주제를 부모로 지정하면 400(reason=cycle), 새 부모 아래에 같은 이름이 있으면 409.
+         *     수강 학기(termYear·term, docs #61, 팀 확인 전 제안)가 있는 최상위 주제를 다른 주제 아래로 옮기면 두 값을 비운다(응답에서 두 필드가 빠진다). 다시 최상위로 옮겨도 서버가 채우지 않는다.
          */
         put: operations["moveTopic"];
         post?: never;
@@ -1416,6 +1423,19 @@ export interface components {
              *     최상위 주제가 null이면 24칸을 모두 쓰고 있어 받지 못했거나, 이 필드가 생기기 전에 만든 주제다. 앱은 회색 "기타"로 그리고, 이전 주제는 앱이 기억한 칸을 PATCH로 한 번 올려 보낸다.
              */
             colorSlot: number | null;
+            /**
+             * @description 선택. 수강 학기의 연도(docs #61, 팀 확인 전 제안). 이 과목을 들은 학기를 사용자가 적은 값이다.
+             *     학기를 적은 최상위 주제의 응답에만 term과 함께 온다. 적지 않은 주제와 하위 주제의 응답에는 두 필드가 없고 null로도 오지 않는다. 하위 주제의 노트는 최상위 주제의 학기를 따른다.
+             *     colorSlot과 달리 필수가 아니다. 학기를 적지 않은 주제의 응답이 이 필드가 생기기 전과 같아야 하기 때문이다.
+             *     값은 기능 플래그와 무관하게 저장하고 돌려준다. 전에 배운 내용 알림의 시점 규칙만 이 값을 쓴다(api/rules.md "수강 학기").
+             */
+            termYear?: number;
+            /**
+             * @description 선택. 수강 학기(docs #61, 팀 확인 전 제안). first는 1학기, summer는 여름, second는 2학기, winter는 겨울이다. termYear와 함께 오거나 함께 없다.
+             *     연도가 앞선 학기가 먼저이고 같은 연도 안에서는 first, summer, second, winter 순이다. winter는 그해 12월 말에 시작해 이듬해 2월까지다.
+             * @enum {string}
+             */
+            term?: "first" | "summer" | "second" | "winter";
             /** Format: date-time */
             createdAt: string;
         };
@@ -1430,6 +1450,13 @@ export interface components {
              * @description 부모 주제. 생략하거나 null이면 최상위
              */
             parentId?: string | null;
+            /** @description 선택. 수강 학기의 연도 (docs #61, 팀 확인 전 제안). term과 함께 보낸다. 최상위 주제에만 보낼 수 있다. 둘 다 생략하거나 둘 다 null이면 수강 학기가 없는 주제다 */
+            termYear?: number | null;
+            /**
+             * @description 선택. 수강 학기 (docs #61, 팀 확인 전 제안). first 1학기, summer 여름, second 2학기, winter 겨울. termYear와 함께 보낸다
+             * @enum {string|null}
+             */
+            term?: "first" | "summer" | "second" | "winter" | null;
         };
         TopicMove: {
             /**
@@ -1438,11 +1465,18 @@ export interface components {
              */
             parentId: string | null;
         };
-        /** @description 보낸 필드만 바꾼다. 둘 중 하나는 있어야 한다. */
+        /** @description 보낸 필드만 바꾼다. 하나 이상은 있어야 한다. termYear와 term은 함께 보낸다. */
         TopicUpdate: {
             name?: string;
             /** @description 새 색 칸 번호. 최상위 주제만 바꿀 수 있다 (BE #204, 팀 확인 전 제안) */
             colorSlot?: number;
+            /** @description 선택. 수강 학기의 연도 (docs #61, 팀 확인 전 제안). term과 함께 보낸다. 최상위 주제만 바꿀 수 있다. 둘 다 null이면 수강 학기를 비우고, 둘 다 보내지 않으면 그대로 둔다 */
+            termYear?: number | null;
+            /**
+             * @description 선택. 수강 학기 (docs #61, 팀 확인 전 제안). first 1학기, summer 여름, second 2학기, winter 겨울. termYear와 함께 보낸다
+             * @enum {string|null}
+             */
+            term?: "first" | "summer" | "second" | "winter" | null;
         };
         /**
          * @description Galaxy 그래프 한 단계.
@@ -2891,8 +2925,10 @@ export interface components {
             /** @description noteVersion 본문의 startOffset~endOffset 글자 그대로 */
             surface: string;
             /**
-             * @description earlier: 예전 노트가 먼저 쓰였다. 문구는 "전에 배운 내용이에요".
-             *     unknown: 작성 시각으로 선후를 가릴 수 없다. 문구는 "다른 주제에서 다룬 내용이에요".
+             * @description 지금 노트와 예전 노트의 최상위 주제(과목)에 적힌 수강 학기(Topic.termYear·term)를 견준 결과다(docs #61, 제안).
+             *     earlier: 예전 과목의 학기가 지금 과목의 학기보다 앞이다. 문구는 "전에 배운 내용이에요".
+             *     unknown: 두 과목이 같은 학기이거나, 한쪽이라도 학기가 없다(학기를 적지 않은 주제, 미분류 노트). 문구는 "다른 주제에서 다룬 내용이에요".
+             *     예전 과목의 학기가 뒤면 그 노트는 표시하지 않는다. 노트의 작성 시각은 선후에 쓰지 않는다(api/rules.md "시점 규칙").
              * @enum {string}
              */
             timing: "earlier" | "unknown";
@@ -3070,7 +3106,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description 주제 이름이 규칙에 맞지 않음 */
+        /** @description 주제 이름이나 수강 학기(docs #61, 제안)가 규칙에 맞지 않음 */
         TopicValidationFailed: {
             headers: {
                 [name: string]: unknown;
@@ -3079,7 +3115,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description 주제 이름이나 색 칸이 규칙에 맞지 않음. 이름 오류는 TopicValidationFailed와 같다 */
+        /** @description 주제 이름이나 색 칸, 수강 학기가 규칙에 맞지 않음. 이름과 수강 학기(docs #61, 제안) 오류는 TopicValidationFailed와 같다 */
         TopicUpdateValidationFailed: {
             headers: {
                 [name: string]: unknown;
@@ -4127,12 +4163,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "전송 계층",
-                 *       "parentId": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44"
-                 *     }
-                 */
                 "application/json": components["schemas"]["TopicCreate"];
             };
         };

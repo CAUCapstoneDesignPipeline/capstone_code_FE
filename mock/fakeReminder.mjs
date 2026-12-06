@@ -7,32 +7,54 @@
 //   - 기능 플래그 reminder가 켜진 채로 시작한다(audience developers). PUT /developer/features/reminder로 끄고 켠다.
 //     끄면 GET /features의 reminderEnabled가 없어지고, 조회는 noteVersion null·빈 items, 그만 보기·열람 기록은 404다.
 //   - 시작할 때 가짜 노트 6개를 만든다(아래 NOTES). 알림은 요청마다 그 노트의 지금 본문에서 위치를 찾아 만든다. 계약처럼 저장하지 않는다.
-//   - 실제 서버는 분석 결과와 작성 시각으로 고르지만 여기서는 고정 표(REMINDERS)를 쓴다. timing도 표에 적힌 값이다
-//     (이 서버에서 시작할 때 만든 노트는 작성 시각이 거의 같아 실제라면 모두 unknown이 된다).
+//   - 실제 서버는 분석 결과로 고르지만 여기서는 고정 표(REMINDERS)를 쓴다. timing은 표가 아니라 조회할 때 두 노트의 최상위 주제(과목)에
+//     적힌 수강 학기(docs #61)로 가린다: 예전 과목의 학기가 앞이면 earlier, 같으면 unknown, 뒤면 그 표시는 뺀다. 한쪽이라도 학기가 없으면 unknown이다.
+//     학기의 순서는 연도, 그다음 first < summer < second < winter다. 주제의 학기를 PATCH로 고치면 다음 조회에 바로 반영된다. 노트의 작성 시각은 쓰지 않는다.
+//   - 시작할 때 만드는 최상위 주제 가운데 컴퓨터구조(2025 1학기)·자료구조(2025 2학기)·운영체제(2026 1학기)·네트워크(2026 2학기)에 수강 학기를 넣는다.
+//     데이터베이스는 학기가 없다. 이미 있는 같은 이름의 주제는 학기가 없을 때만 채운다.
 //   - 그만 보기는 사용자 단위로 메모리에 쌓이고, 그 키워드는 모든 노트의 조회에서 빠진다. 되돌리는 API는 없다.
 //   - 열람 기록은 메모리에 쌓이고 테스트가 볼 수 있다(createMockServer가 돌려 주는 서버의 reminderEvents()).
 //
 // 알림이 있는 노트 (주제 → 노트: 키워드 / 예전 노트):
-//   운영체제 → 프로세스 스케줄러 메모: 캐시 메모리(본문에 세 번, 첫 곳에만 표시) earlier ← 컴퓨터구조 → 캐시 메모리
-//                                        Round Robin unknown ← 미분류 → 스케줄링 정리
-//   네트워크 → 웹 서버 구조: 해시 테이블(처음 나오는 곳이 코드 블록 안) earlier ← 자료구조 → 해시 테이블
+//   운영체제 → 프로세스 스케줄러 메모: 캐시 메모리(본문에 세 번, 첫 곳에만 표시) earlier ← 컴퓨터구조 → 캐시 메모리 (2025 1학기 < 2026 1학기)
+//                                        Round Robin unknown ← 미분류 → 스케줄링 정리 (미분류는 학기가 없다)
+//   네트워크 → 웹 서버 구조: 해시 테이블(처음 나오는 곳이 코드 블록 안) earlier ← 자료구조 → 해시 테이블 (2025 2학기 < 2026 2학기)
 //   그 밖의 노트는 noteVersion null·빈 items다(분석된 적이 없는 노트).
 
 import { createAnalogyFlag } from './fakeAnalogy.mjs'
 
 /**
  * @typedef {{ topic: string | null, title: string, body: string }} DemoNote
- * @typedef {{ note: string, keyword: string, surface: string, timing: 'earlier' | 'unknown', source: string, quote: string }} DemoReminder
+ * @typedef {{ note: string, keyword: string, surface: string, source: string, quote: string }} DemoReminder
  *   note·source는 DemoNote.title, surface는 note 본문에서 키워드가 처음 나오는 글자
- * @typedef {{ id: string, parentId: string | null, name: string }} StoreTopic
+ * @typedef {'first' | 'summer' | 'second' | 'winter'} TermName
+ * @typedef {{ id: string, parentId: string | null, name: string, termYear?: number, term?: TermName }} StoreTopic
  * @typedef {{
  *   listTopics: () => { topics: StoreTopic[] },
  *   createTopic: (input: unknown) => { id: string },
+ *   updateTopic: (id: string, input: unknown) => unknown,
  *   listNotes: (params: URLSearchParams) => { notes: { id: string, topicId: string | null, title: string }[] },
  *   createNote: (input: unknown) => { id: string },
  *   getNote: (id: string) => { id: string, title: string, topicId: string | null, body: string, version: number },
  * }} ReminderStore server.mjs createStore 중 여기서 쓰는 것
  */
+
+/** 데모 최상위 주제의 수강 학기. 여기 없는 주제(데이터베이스)는 학기가 없다 @type {Record<string, { termYear: number, term: TermName }>} */
+const TERMS = {
+  컴퓨터구조: { termYear: 2025, term: 'first' },
+  자료구조: { termYear: 2025, term: 'second' },
+  운영체제: { termYear: 2026, term: 'first' },
+  네트워크: { termYear: 2026, term: 'second' },
+}
+
+/** 학기 순서: 연도, 같은 연도 안에서는 first < summer < second < winter (docs api/rules.md "수강 학기") */
+const TERM_ORDER = ['first', 'summer', 'second', 'winter']
+
+/**
+ * 두 학기를 견준다. 앞이면 음수, 같으면 0, 뒤면 양수 @param {{ termYear: number, term: TermName }} a @param {{ termYear: number, term: TermName }} b
+ */
+const compareTerm = (a, b) =>
+  a.termYear - b.termYear || TERM_ORDER.indexOf(a.term) - TERM_ORDER.indexOf(b.term)
 
 /** @type {DemoNote[]} */
 const NOTES = [
@@ -99,7 +121,6 @@ const REMINDERS = [
     note: '프로세스 스케줄러 메모',
     keyword: '캐시 메모리',
     surface: '캐시 메모리',
-    timing: 'earlier',
     source: '캐시 메모리',
     quote: '캐시 메모리는 자주 쓰는 데이터를 빠른 저장소에 두어 평균 접근 시간을 줄이는 장치이다.',
   },
@@ -107,7 +128,6 @@ const REMINDERS = [
     note: '프로세스 스케줄러 메모',
     keyword: 'Round Robin',
     surface: 'Round Robin',
-    timing: 'unknown',
     source: '스케줄링 정리',
     quote: 'Round Robin: 프로세스마다 같은 시간 조각을 돌아가며 준다.',
   },
@@ -115,7 +135,6 @@ const REMINDERS = [
     note: '웹 서버 구조',
     keyword: '해시 테이블',
     surface: '해시 테이블',
-    timing: 'earlier',
     source: '해시 테이블',
     quote: '해시 테이블은 키를 해시 함수로 배열의 위치에 대응시켜 평균 O(1)에 찾는 자료구조이다.',
   },
@@ -139,7 +158,12 @@ export function seedReminderDemo(store) {
   /** @param {string} name */
   const rootId = (name) => {
     const found = store.listTopics().topics.find((t) => t.parentId === null && t.name === name)
-    return found ? found.id : store.createTopic({ name, parentId: null }).id
+    const term = TERMS[name]
+    if (found) {
+      if (term && found.term === undefined) store.updateTopic(found.id, term)
+      return found.id
+    }
+    return store.createTopic({ name, parentId: null, ...term }).id
   }
   /** @type {Map<string, string>} 노트 제목 → 저장소 노트 id */
   const noteIds = new Map()
@@ -188,13 +212,23 @@ export function seedReminderDemo(store) {
         const quoteStart = source.body.indexOf(r.quote)
         if (quoteStart < 0) continue
         const topic = rootOf(source.topicId)
+        // 선후는 두 노트의 최상위 주제(과목)에 적힌 수강 학기로 가린다. 한쪽이라도 없으면 unknown, 예전 과목이 뒤면 뺀다
+        const mineTopic = rootOf(note.topicId)
+        const cmp =
+          mineTopic?.term && topic?.term
+            ? compareTerm(
+                { termYear: /** @type {number} */ (topic.termYear), term: topic.term },
+                { termYear: /** @type {number} */ (mineTopic.termYear), term: mineTopic.term },
+              )
+            : 0
+        if (cmp > 0) continue
         items.push({
           keyword: r.keyword,
           keywordKey,
           startOffset: start,
           endOffset: start + r.surface.length,
           surface: r.surface,
-          timing: r.timing,
+          timing: mineTopic?.term && topic?.term && cmp < 0 ? 'earlier' : 'unknown',
           source: {
             noteId: source.id,
             noteTitle: source.title,

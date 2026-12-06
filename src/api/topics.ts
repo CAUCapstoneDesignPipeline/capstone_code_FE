@@ -7,11 +7,12 @@ export function listTopics(signal?: AbortSignal): Promise<TopicList> {
   return request('GET', '/topics', { signal })
 }
 
+/** 수강 학기(termYear·term)는 최상위 주제에만, 둘을 함께 보낸다. 안 적으면 보내지 않는다(docs #61) */
 export function createTopic(input: TopicCreate): Promise<Topic> {
   return request('POST', '/topics', { body: input })
 }
 
-/** 이름만 바꾼다. 순서는 reorderTopics */
+/** 이름·색 칸·수강 학기(termYear·term)를 바꾼다. 보낸 필드만 바꾸고, 수강 학기는 둘 다 null이면 비운다. 순서는 reorderTopics */
 export function updateTopic(topicId: string, input: TopicUpdate): Promise<Topic> {
   return request('PATCH', topicPath(topicId), { body: input })
 }

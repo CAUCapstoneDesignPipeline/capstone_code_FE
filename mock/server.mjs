@@ -34,7 +34,8 @@
 //   --reminder: 전에 배운 내용 알림(docs #59, 팀 확인 전 제안)을 켠다. GET /features에 reminderEnabled: true, 가짜 노트 6개(그 가운데 알림이 있는 노트 둘),
 //   GET /notes/{id}/reminders, POST /reminders/dismissals(그만 보기), POST /reminders/events(열람 기록, 메모리에 쌓임), 기능 플래그 reminder(GET·PUT
 //   /developer/features/reminder, audience). 플래그를 PUT으로 끄면 reminderEnabled가 없고 조회는 빈 목록, 나머지 둘은 404다. 없으면 이 옵션이 생기기 전과 응답이 같다
-//   (새 경로 셋은 404). 자세한 내용은 fakeReminder.mjs 맨 위 주석.
+//   (새 경로 셋은 404). 데모 주제 일부에 수강 학기(termYear·term, docs #61)가 들어 있고 알림의 timing은 그 학기로 가린다(앞이면 earlier, 같거나 한쪽이 없으면 unknown, 뒤면 뺀다).
+//   주제의 학기를 PATCH로 고치면 다음 조회에 바로 반영된다. 자세한 내용은 fakeReminder.mjs 맨 위 주석.
 
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -50,7 +51,9 @@ import { createRecommendationQueue } from './fakeRecommend.mjs'
 
 /**
  * colorSlot: 주제 색 칸 1~24 (docs api/rules.md "주제 색", BE #204). 최상위 주제만 값을 가진다.
- * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, createdAt: string }} Topic
+ * termYear·term: 수강 학기 (docs api/rules.md "수강 학기", docs #61). 학기를 적은 최상위 주제에만 두 필드가 함께 있고, 없으면 키가 없다(null로 두지 않는다).
+ * @typedef {'first' | 'summer' | 'second' | 'winter'} TermName
+ * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, termYear?: number, term?: TermName, createdAt: string }} Topic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number, createdAt: string, updatedAt: string }} Note
  * stream이 있으면 본문 대신 SSE 이벤트를 차례로 보낸다 (추천 챗봇).
  * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[] }} Reply
@@ -59,6 +62,10 @@ import { createRecommendationQueue } from './fakeRecommend.mjs'
 const NAME_MAX = 50
 /** 주제 색 칸 수 (앱 팔레트 --color-topic-1 ~ 24) */
 const COLOR_SLOTS = 24
+/** 수강 학기의 연도 범위와 학기 값 (docs Topic.termYear·term) */
+const TERM_YEAR_MIN = 2000
+const TERM_YEAR_MAX = 2100
+const TERM_NAMES = ['first', 'summer', 'second', 'winter']
 const TITLE_MAX = 200
 const BODY_MAX = 1_000_000
 const Q_MAX = 100
@@ -264,6 +271,59 @@ export function createStore(analysisOptions, analogy = null) {
     return null
   }
 
+  /**
+   * 요청 본문의 수강 학기(termYear·term)를 검사한다 (docs api/rules.md "수강 학기"). 둘 다 안 보내면 undefined(그대로 둔다).
+   * 둘 다 null이면 { clear: true }, 값이면 { termYear, term }. 하나만 보냈거나 한쪽만 null이면 400 (field는 빠졌거나 null인 쪽, reason invalid),
+   * 연도가 2000~2100 밖이거나 정수가 아니면 out_of_range, 학기가 허용 값이 아니면 invalid. 하위 주제에 값을 보내는 not_root는 부르는 쪽이 본다.
+   * @param {Record<string, unknown>} body
+   * @returns {{ clear: true } | { clear: false, termYear: number, term: TermName } | undefined}
+   */
+  function checkTerm(body) {
+    const { termYear, term } = body
+    if (termYear === undefined && term === undefined) return undefined
+    if (termYear === null && term === null) return { clear: true }
+    // field는 빠졌거나 null인 쪽이다. 한쪽이 빠지고 다른 쪽이 null이면 빠진 쪽을 가리킨다
+    const missing = termYear === undefined ? 'termYear' : term === undefined ? 'term' : null
+    if (missing) throw invalid(missing, 'invalid', '수강 학기는 연도와 학기를 함께 보내세요.')
+    if (termYear === null || term === null)
+      throw invalid(
+        termYear === null ? 'termYear' : 'term',
+        'invalid',
+        '수강 학기는 연도와 학기를 함께 보내세요.',
+      )
+    if (
+      !Number.isInteger(termYear) ||
+      Number(termYear) < TERM_YEAR_MIN ||
+      Number(termYear) > TERM_YEAR_MAX
+    )
+      throw invalid(
+        'termYear',
+        'out_of_range',
+        `연도는 ${TERM_YEAR_MIN}년부터 ${TERM_YEAR_MAX}년 사이로 입력하세요.`,
+      )
+    if (typeof term !== 'string' || !TERM_NAMES.includes(term))
+      throw invalid('term', 'invalid', '학기는 1학기, 여름, 2학기, 겨울 가운데 고르세요.')
+    return { clear: false, termYear: Number(termYear), term: /** @type {TermName} */ (term) }
+  }
+
+  /** 하위 주제에는 값이 있는 수강 학기를 받지 않는다. 둘 다 null은 받되 바꾸는 것이 없다 @param {ReturnType<typeof checkTerm>} t @param {string | null} parentId */
+  function assertTermAllowed(t, parentId) {
+    if (t && !t.clear && parentId !== null)
+      throw invalid('termYear', 'not_root', '수강 학기는 최상위 주제에만 적을 수 있습니다.')
+  }
+
+  /** @param {Topic} topic @param {ReturnType<typeof checkTerm>} t */
+  function applyTerm(topic, t) {
+    if (!t) return
+    if (t.clear) {
+      delete topic.termYear
+      delete topic.term
+    } else {
+      topic.termYear = t.termYear
+      topic.term = t.term
+    }
+  }
+
   return {
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
@@ -295,6 +355,8 @@ export function createStore(analysisOptions, analogy = null) {
       const body = asObject(input)
       const name = checkName(body.name, 'name', '주제 이름', NAME_MAX)
       const parentId = checkParentId(body.parentId)
+      const term = checkTerm(body)
+      assertTermAllowed(term, parentId)
       assertTopicNameFree(parentId, name)
       /** @type {Topic} */
       const topic = {
@@ -305,20 +367,23 @@ export function createStore(analysisOptions, analogy = null) {
         colorSlot: parentId === null ? freeColorSlot() : null,
         createdAt: now(),
       }
+      applyTerm(topic, term)
       topics.set(topic.id, topic)
       return topicView(topic)
     },
 
     /**
-     * 이름이나 색 칸을 바꾼다. 보낸 값만 바꾸고 둘 다 없으면 400 (body empty).
-     * 색은 1~24(out_of_range), 최상위 주제만(not_root). 다른 주제가 쓰는 칸도 고를 수 있다. 순서는 reorderTopics
+     * 이름이나 색 칸, 수강 학기를 바꾼다. 보낸 값만 바꾸고 모두 없으면 400 (body empty).
+     * 색은 1~24(out_of_range), 최상위 주제만(not_root). 다른 주제가 쓰는 칸도 고를 수 있다. 순서는 reorderTopics.
+     * 수강 학기는 둘을 함께 보낸다(checkTerm). 둘 다 null이면 비우고 둘 다 안 보내면 그대로 둔다
      * @param {string} id @param {unknown} input
      */
     updateTopic(id, input) {
       const body = asObject(input)
       const hasName = body.name !== undefined && body.name !== null
       const hasColor = body.colorSlot !== undefined && body.colorSlot !== null
-      if (!hasName && !hasColor) throw invalid('body', 'empty', '바꿀 내용을 보내세요.')
+      const term = checkTerm(body)
+      if (!hasName && !hasColor && !term) throw invalid('body', 'empty', '바꿀 내용을 보내세요.')
       const name = hasName ? checkName(body.name, 'name', '주제 이름', NAME_MAX) : null
       const slot = body.colorSlot
       if (hasColor && (!Number.isInteger(slot) || Number(slot) < 1 || Number(slot) > COLOR_SLOTS))
@@ -326,11 +391,13 @@ export function createStore(analysisOptions, analogy = null) {
       const topic = topicOr404(id)
       if (hasColor && topic.parentId !== null)
         throw invalid('colorSlot', 'not_root', '색은 최상위 주제만 바꿀 수 있습니다.')
+      assertTermAllowed(term, topic.parentId)
       if (name !== null) {
         assertTopicNameFree(topic.parentId, name, id)
         topic.name = name
       }
       if (hasColor) topic.colorSlot = Number(slot)
+      applyTerm(topic, term)
       return topicView(topic)
     },
 
@@ -358,6 +425,8 @@ export function createStore(analysisOptions, analogy = null) {
       const from = topic.parentId
       // 하위 주제는 색을 갖지 않고, 최상위로 올라오면 그때 빈 칸을 받는다
       topic.colorSlot = parentId === null ? freeColorSlot(id) : null
+      // 수강 학기는 아래로 옮기면 비우고, 다시 최상위가 되어도 채우지 않는다 (색 칸과 다르다)
+      if (parentId !== null) applyTerm(topic, { clear: true })
       topic.sortOrder = nextOrder(parentId)
       topic.parentId = parentId
       renumber(from)

@@ -128,6 +128,75 @@ describe('--reminder', () => {
     expect(res.data.items.filter((i) => i.keyword === '캐시 메모리')).toHaveLength(1)
   })
 
+  describe('수강 학기로 가리는 timing (docs #61)', () => {
+    const setTerm = (id: string, term: unknown) => call('PATCH', `/topics/${id}`, term)
+    const topicByName = async (name: string) =>
+      (await call<{ topics: { id: string; name: string }[] }>('GET', '/topics')).data.topics.find(
+        (t) => t.name === name,
+      )!
+    const timings = async (title: string) =>
+      (await reminders(title)).items.map((i) => [i.keyword, i.timing])
+
+    it('데모 주제 일부에만 서로 다른 학기가 있고 하나는 없다', async () => {
+      await start({ reminder: true })
+      const topics = (await call<{ topics: Record<string, unknown>[] }>('GET', '/topics')).data
+        .topics
+      const term = (name: string) => {
+        const t = topics.find((x) => x.name === name)!
+        return [t.termYear, t.term]
+      }
+      expect(term('컴퓨터구조')).toEqual([2025, 'first'])
+      expect(term('운영체제')).toEqual([2026, 'first'])
+      expect(term('데이터베이스')).toEqual([undefined, undefined])
+    })
+
+    it('앞이면 earlier, 같으면 unknown, 뒤면 표시를 뺀다. 학기를 고치면 다음 조회에 바로 반영된다', async () => {
+      await start({ reminder: true })
+      const os = (await topicByName('운영체제')).id
+      const arch = (await topicByName('컴퓨터구조')).id
+      expect(await timings('프로세스 스케줄러 메모')).toEqual([
+        ['캐시 메모리', 'earlier'],
+        ['Round Robin', 'unknown'],
+      ])
+      await setTerm(os, { termYear: 2025, term: 'first' })
+      expect(await timings('프로세스 스케줄러 메모')).toEqual([
+        ['캐시 메모리', 'unknown'],
+        ['Round Robin', 'unknown'],
+      ])
+      await setTerm(os, { termYear: 2024, term: 'winter' })
+      expect(await timings('프로세스 스케줄러 메모')).toEqual([['Round Robin', 'unknown']])
+      // 같은 연도에서는 first < summer < second < winter
+      await setTerm(arch, { termYear: 2025, term: 'summer' })
+      await setTerm(os, { termYear: 2025, term: 'second' })
+      expect((await timings('프로세스 스케줄러 메모'))[0]).toEqual(['캐시 메모리', 'earlier'])
+      await setTerm(os, { termYear: 2025, term: 'first' })
+      expect((await timings('프로세스 스케줄러 메모'))[0]).toEqual(['Round Robin', 'unknown'])
+    })
+
+    it('한쪽이라도 학기가 없으면 unknown이다 (노트의 작성 시각은 쓰지 않는다)', async () => {
+      await start({ reminder: true })
+      const os = (await topicByName('운영체제')).id
+      await setTerm(os, { termYear: null, term: null })
+      expect(await timings('프로세스 스케줄러 메모')).toEqual([
+        ['캐시 메모리', 'unknown'],
+        ['Round Robin', 'unknown'],
+      ])
+      await setTerm(os, { termYear: 2020, term: 'first' })
+      await setTerm((await topicByName('컴퓨터구조')).id, { termYear: null, term: null })
+      expect((await timings('프로세스 스케줄러 메모'))[0]).toEqual(['캐시 메모리', 'unknown'])
+    })
+
+    it('다른 과목 아래로 옮기면 그 노트는 최상위 과목의 학기를 따른다', async () => {
+      await start({ reminder: true })
+      const arch = await topicByName('컴퓨터구조')
+      const os = await topicByName('운영체제')
+      await call('PUT', `/topics/${arch.id}/parent`, { parentId: os.id })
+      // 컴퓨터구조 노트는 최상위 주제 운영체제의 학기를 따라 같은 학기가 된다
+      const items = (await reminders('프로세스 스케줄러 메모')).items
+      expect(items.find((i) => i.keyword === '캐시 메모리')?.timing).toBe('unknown')
+    })
+  })
+
   it('다른 주제의 예전 노트이고, 미분류 예전 노트는 topicId·topicName이 null이다', async () => {
     await start({ reminder: true })
     const own = await note('프로세스 스케줄러 메모')
