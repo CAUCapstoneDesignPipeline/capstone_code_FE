@@ -221,6 +221,43 @@ describe('수강 학기 (docs api/rules.md "수강 학기", docs #61)', () => {
     expect(same.data).not.toHaveProperty('termYear')
   })
 
+  it('오류가 겹치면 형식 → 범위 → 주제 소유(404) → 최상위 여부 순으로 먼저 걸린 것을 준다', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const missing = randomUUID()
+    expect(await fieldOf('POST', '/topics', { name: 'X', termYear: 1999, term: 'spring' })).toEqual(
+      [400, { field: 'term', reason: 'invalid' }],
+    )
+    expect(
+      await fieldOf('POST', '/topics', { name: 'X', parentId: missing, termYear: 2026 }),
+    ).toEqual([400, { field: 'term', reason: 'invalid' }])
+    expect(
+      await fieldOf('POST', '/topics', {
+        name: 'X',
+        parentId: missing,
+        termYear: 1999,
+        term: 'first',
+      }),
+    ).toEqual([400, { field: 'termYear', reason: 'out_of_range' }])
+    const notFound = await call('POST', '/topics', {
+      name: 'X',
+      parentId: missing,
+      termYear: 2026,
+      term: 'first',
+    })
+    expect([notFound.status, errorCode(notFound)]).toEqual([404, 'NOT_FOUND'])
+    expect(
+      await fieldOf('PATCH', `/topics/${missing}`, { termYear: 2026, term: 'spring' }),
+    ).toEqual([400, { field: 'term', reason: 'invalid' }])
+    expect(await fieldOf('PATCH', `/topics/${missing}`, { termYear: 1999, term: 'first' })).toEqual(
+      [400, { field: 'termYear', reason: 'out_of_range' }],
+    )
+    const sub = (await call('POST', '/topics', { name: '하위', parentId: a.id })).data
+    expect(await fieldOf('PATCH', `/topics/${sub.id}`, { termYear: 1999, term: 'first' })).toEqual([
+      400,
+      { field: 'termYear', reason: 'out_of_range' },
+    ])
+  })
+
   it('아래로 옮기면 비우고, 다시 최상위가 되어도 채우지 않는다', async () => {
     const a = (await call('POST', '/topics', { name: 'A' })).data
     const b = (await call('POST', '/topics', { name: 'B', termYear: 2026, term: 'second' })).data

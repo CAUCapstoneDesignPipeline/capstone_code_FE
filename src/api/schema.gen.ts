@@ -358,6 +358,7 @@ export interface paths {
          *     termYear·term(수강 학기, docs #61, 팀 확인 전 제안): 최상위 주제를 만들 때 함께 보낼 수 있는 선택 값이다. 보내지 않거나 둘 다 null이면 수강 학기가 없는 주제이고 동작은 이전과 같다.
          *     하나만 보내거나 한쪽만 null이면 400(field는 빠졌거나 null인 쪽, reason=invalid), 하위 주제에 null이 아닌 값을 보내면 400(reason=not_root),
          *     termYear가 2000~2100 밖이면 400(reason=out_of_range), term이 허용 값이 아니면 400(reason=invalid). 규칙은 api/rules.md "수강 학기".
+         *     오류가 겹치면 형식(하나만 보냄, 한쪽만 null, 허용 밖 값: invalid), 범위(out_of_range), 주제 소유(404), 최상위 여부(not_root) 순으로 먼저 걸린 것을 준다.
          */
         post: operations["createTopic"];
         delete?: never;
@@ -397,6 +398,7 @@ export interface paths {
          *     termYear·term(수강 학기, docs #61, 팀 확인 전 제안): 둘을 함께 보낸다. 값을 보내면 그 학기로 바꾸고, 둘 다 null이면 비우고, 둘 다 보내지 않으면 그대로 둔다.
          *     하나만 보내거나 한쪽만 null이면 400(field는 빠졌거나 null인 쪽, reason=invalid), 하위 주제에 null이 아닌 값을 보내면 400(reason=not_root),
          *     termYear가 2000~2100 밖이면 400(reason=out_of_range), term이 허용 값이 아니면 400(reason=invalid). 규칙은 api/rules.md "수강 학기".
+         *     오류가 겹치면 형식(하나만 보냄, 한쪽만 null, 허용 밖 값: invalid), 범위(out_of_range), 주제 소유(404), 최상위 여부(not_root) 순으로 먼저 걸린 것을 준다.
          *     두 곳에서 동시에 바꾸면 나중 요청이 이긴다(단일 사용자라 드묾).
          */
         patch: operations["updateTopic"];
@@ -1432,7 +1434,7 @@ export interface components {
             termYear?: number;
             /**
              * @description 선택. 수강 학기(docs #61, 팀 확인 전 제안). first는 1학기, summer는 여름, second는 2학기, winter는 겨울이다. termYear와 함께 오거나 함께 없다.
-             *     연도가 앞선 학기가 먼저이고 같은 연도 안에서는 first, summer, second, winter 순이다. winter는 그해 12월 말에 시작해 이듬해 2월까지다.
+             *     연도가 앞선 학기가 먼저이고 같은 연도 안에서는 first, summer, second, winter 순이다. winter는 그해 12월 말에 시작해 이듬해 2월까지이고 termYear는 시작한 해다.
              * @enum {string}
              */
             term?: "first" | "summer" | "second" | "winter";
@@ -1883,9 +1885,12 @@ export interface components {
              *     too_long - 최대 길이 초과
              *     contains_slash - '/' 포함
              *     invalid - 그 밖의 형식 오류 (타입, 누락된 필수 필드 등)
+             *     not_root - 최상위 주제에만 쓸 수 있는 필드를 하위 주제에 보냄 (colorSlot, termYear)
+             *     out_of_range - 허용 범위 밖의 숫자 (colorSlot, termYear)
+             *     cycle - 주제를 자기 자신이나 자기 하위 주제 아래로 옮기려 함 (parentId)
              * @enum {string}
              */
-            reason: "empty" | "too_long" | "contains_slash" | "invalid";
+            reason: "empty" | "too_long" | "contains_slash" | "invalid" | "not_root" | "out_of_range" | "cycle";
         };
         ConceptRef: {
             /** Format: uuid */
@@ -2882,7 +2887,7 @@ export interface components {
             noteId: string;
             /** @description 이 노트의 성공한 가장 최근 분석이 본 노트 version. items의 startOffset·endOffset·surface가 이 version의 본문 기준이다. 분석된 적이 없거나 플래그가 꺼져 있으면 null */
             noteVersion: number | null;
-            /** @description 표시할 키워드. 보여 줄 순서다(api/rules.md "전에 배운 내용 알림") */
+            /** @description 표시할 키워드. 보여 줄 순서이고, 지금 노트의 제목·소제목에 있는 것, 굵은 글씨로 쓰인 것, 언급 수가 많은 것이 먼저다(api/rules.md "개수와 표시 위치") */
             items: components["schemas"]["Reminder"][];
         };
         /**

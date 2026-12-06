@@ -8,6 +8,7 @@ import {
   termYearOptions,
   type TermUpdate,
   type TermValue,
+  winterPeriod,
 } from '../lib/topicTerm'
 import { Button } from './Button'
 import { useToast } from './toastContext'
@@ -23,6 +24,7 @@ interface Props {
 /**
  * 수강 학기 입력 (docs #61): 연도 · 학기(1학기·여름·2학기·겨울) · 비우기. 주제 색 고르기 창과 가져오기 대화 상자에 둔다.
  * 둘을 모두 고르거나 비우면 바로 저장하고, 하나만 고른 상태로는 저장하지 않는다. 저장에 실패하면 알리고 저장된 값으로 되돌린다.
+ * 겨울을 고르면 기간을 함께 보인다(연도는 시작한 해).
  */
 export function TopicTermField({ topic, ...props }: Props) {
   const [thisYear] = useState(() => props.thisYear ?? new Date().getFullYear())
@@ -44,6 +46,7 @@ function TermInput(props: {
 }) {
   const { saved, onSave } = props
   const labelId = useId()
+  const periodId = useId()
   const [draft, setDraft] = useState(saved)
   const [synced, setSynced] = useState(saved)
   if (synced.year !== saved.year || synced.term !== saved.term) {
@@ -58,6 +61,9 @@ function TermInput(props: {
   }
 
   const years = termYearOptions(props.thisYear, saved.year)
+  const period = winterPeriod(draft)
+  // 비울 것이 없을 때도 disabled로 두지 않는다. 키보드로 비우면 초점이 사라지지 않고 이 버튼에 남게 한다
+  const empty = draft.year === null && draft.term === null
   return (
     <div className={styles.field} role="group" aria-labelledby={labelId}>
       <div className={styles.head}>
@@ -67,8 +73,10 @@ function TermInput(props: {
         <Button
           variant="ghost"
           className={styles.clear}
-          disabled={draft.year === null && draft.term === null}
-          onClick={() => change('clear')}
+          aria-disabled={empty}
+          onClick={() => {
+            if (!empty) change('clear')
+          }}
         >
           비우기
         </Button>
@@ -94,6 +102,7 @@ function TermInput(props: {
               type="button"
               className={styles.term}
               aria-pressed={draft.term === t.value}
+              aria-describedby={t.value === 'winter' && period ? periodId : undefined}
               onClick={() => change({ term: t.value })}
             >
               {t.label}
@@ -101,6 +110,11 @@ function TermInput(props: {
           ))}
         </div>
       </div>
+      {period && (
+        <p id={periodId} className={styles.period}>
+          {period}
+        </p>
+      )}
     </div>
   )
 }

@@ -12,6 +12,16 @@ export const TERMS: readonly { value: Term; label: string }[] = [
   { value: 'winter', label: '겨울' },
 ]
 
+/**
+ * 겨울을 골랐을 때 함께 보일 기간 (api/rules.md "수강 학기": 겨울 학기의 연도는 시작한 해다).
+ * 연도도 골랐으면 그 해 12월부터 이듬해 2월까지, 연도가 없으면 어느 해를 고를지 알린다. 겨울이 아니면 null
+ */
+export function winterPeriod(value: TermValue): string | null {
+  if (value.term !== 'winter') return null
+  if (value.year === null) return '12월 ~ 이듬해 2월 · 연도는 시작한 해를 고르세요'
+  return `${value.year}년 12월 ~ ${value.year + 1}년 2월`
+}
+
 /** 계약의 연도 범위 (api/rules.md "수강 학기") */
 export const TERM_YEAR_MIN = 2000
 export const TERM_YEAR_MAX = 2100

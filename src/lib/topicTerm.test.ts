@@ -7,6 +7,7 @@ import {
   termOf,
   termUpdate,
   termYearOptions,
+  winterPeriod,
   withTerm,
 } from './topicTerm'
 
@@ -135,5 +136,23 @@ describe('주제의 수강 학기', () => {
     expect(cleared).toEqual(before)
     expect(cleared).not.toHaveProperty('termYear')
     expect(cleared).not.toHaveProperty('term')
+  })
+})
+
+describe('겨울 학기의 기간 (연도는 시작한 해)', () => {
+  it('연도와 겨울을 고르면 그 해 12월부터 이듬해 2월까지다', () => {
+    expect(winterPeriod({ year: 2025, term: 'winter' })).toBe('2025년 12월 ~ 2026년 2월')
+  })
+
+  it('겨울만 골랐으면 시작한 해를 고르라고 알린다', () => {
+    expect(winterPeriod({ year: null, term: 'winter' })).toBe(
+      '12월 ~ 이듬해 2월 · 연도는 시작한 해를 고르세요',
+    )
+  })
+
+  it('겨울이 아니면 보이지 않는다', () => {
+    expect(winterPeriod({ year: 2025, term: 'second' })).toBeNull()
+    expect(winterPeriod({ year: 2025, term: null })).toBeNull()
+    expect(winterPeriod(EMPTY_TERM)).toBeNull()
   })
 })

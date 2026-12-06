@@ -1086,6 +1086,8 @@ export function afterTopicDeleted(qc: QueryClient, topic: Pick<Topic, 'id' | 'pa
   void qc.invalidateQueries({ queryKey: keys.topics })
   // 근거 노트의 주제가 바뀐다
   void qc.invalidateQueries({ queryKey: keys.graph })
+  // 최상위로 올라온 하위 주제는 학기가 없어 그 노트의 알림 선후가 바뀐다 (api/rules.md "시점 규칙")
+  void qc.invalidateQueries({ queryKey: keys.reminders })
   void refreshGalaxy(qc, 'topicDeleted')
 }
 
@@ -1108,9 +1110,10 @@ export function useMoveTopic() {
   })
 }
 
-/** 주제를 옮긴 뒤 (사이드바 트리, Galaxy의 단계·색) */
+/** 주제를 옮긴 뒤 (사이드바 트리, Galaxy의 단계·색, 알림). 옮긴 주제의 노트는 새 최상위 주제의 학기를 따른다 */
 export function afterTopicMoved(qc: QueryClient) {
   void refreshGalaxy(qc, 'topicMoved')
+  void qc.invalidateQueries({ queryKey: keys.reminders })
   return qc.invalidateQueries({ queryKey: keys.topics })
 }
 

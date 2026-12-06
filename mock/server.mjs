@@ -274,7 +274,8 @@ export function createStore(analysisOptions, analogy = null) {
   /**
    * 요청 본문의 수강 학기(termYear·term)를 검사한다 (docs api/rules.md "수강 학기"). 둘 다 안 보내면 undefined(그대로 둔다).
    * 둘 다 null이면 { clear: true }, 값이면 { termYear, term }. 하나만 보냈거나 한쪽만 null이면 400 (field는 빠졌거나 null인 쪽, reason invalid),
-   * 연도가 2000~2100 밖이거나 정수가 아니면 out_of_range, 학기가 허용 값이 아니면 invalid. 하위 주제에 값을 보내는 not_root는 부르는 쪽이 본다.
+   * 학기가 허용 값이 아니면 invalid, 연도가 2000~2100 밖이거나 정수가 아니면 out_of_range. 하위 주제에 값을 보내는 not_root는 부르는 쪽이 본다.
+   * 오류가 겹치면 형식 → 범위 → 주제 소유(404) → 최상위 여부 순이라 부르는 쪽은 주제를 찾기 전에 이것을 부른다
    * @param {Record<string, unknown>} body
    * @returns {{ clear: true } | { clear: false, termYear: number, term: TermName } | undefined}
    */
@@ -291,6 +292,9 @@ export function createStore(analysisOptions, analogy = null) {
         'invalid',
         '수강 학기는 연도와 학기를 함께 보내세요.',
       )
+    // 형식(invalid)이 범위(out_of_range)보다 먼저다
+    if (typeof term !== 'string' || !TERM_NAMES.includes(term))
+      throw invalid('term', 'invalid', '학기는 1학기, 여름, 2학기, 겨울 가운데 고르세요.')
     if (
       !Number.isInteger(termYear) ||
       Number(termYear) < TERM_YEAR_MIN ||
@@ -301,8 +305,6 @@ export function createStore(analysisOptions, analogy = null) {
         'out_of_range',
         `연도는 ${TERM_YEAR_MIN}년부터 ${TERM_YEAR_MAX}년 사이로 입력하세요.`,
       )
-    if (typeof term !== 'string' || !TERM_NAMES.includes(term))
-      throw invalid('term', 'invalid', '학기는 1학기, 여름, 2학기, 겨울 가운데 고르세요.')
     return { clear: false, termYear: Number(termYear), term: /** @type {TermName} */ (term) }
   }
 
@@ -354,8 +356,8 @@ export function createStore(analysisOptions, analogy = null) {
     createTopic(input) {
       const body = asObject(input)
       const name = checkName(body.name, 'name', '주제 이름', NAME_MAX)
-      const parentId = checkParentId(body.parentId)
       const term = checkTerm(body)
+      const parentId = checkParentId(body.parentId)
       assertTermAllowed(term, parentId)
       assertTopicNameFree(parentId, name)
       /** @type {Topic} */

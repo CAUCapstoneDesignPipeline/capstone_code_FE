@@ -1,7 +1,13 @@
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, updateTopic, type Topic, type TopicList } from '../api'
-import { keys, setTopicTermOptions, type SetTopicTermInput } from './queries'
+import {
+  afterTopicDeleted,
+  afterTopicMoved,
+  keys,
+  setTopicTermOptions,
+  type SetTopicTermInput,
+} from './queries'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
@@ -76,5 +82,26 @@ describe('수강 학기 저장 (PATCH termYear·term)', () => {
     expect(qc.getQueryData(keys.topics)).toEqual(list)
     expect(cachedSubject()).not.toHaveProperty('termYear')
     expect(stale(keys.noteReminders('n1'))).toBe(false)
+  })
+})
+
+describe('주제를 옮기거나 지운 뒤의 알림', () => {
+  let qc: QueryClient
+  const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated
+
+  beforeEach(() => {
+    qc = new QueryClient()
+    qc.setQueryData(keys.topics, list)
+    qc.setQueryData(keys.noteReminders('n1'), { noteId: 'n1', noteVersion: 1, items: [] })
+  })
+
+  it('옮기면 알림을 다시 받는다 (옮긴 주제의 노트는 새 최상위 주제의 학기를 따른다)', async () => {
+    await afterTopicMoved(qc)
+    expect(stale(keys.noteReminders('n1'))).toBe(true)
+  })
+
+  it('지우면 알림을 다시 받는다 (하위 주제가 학기 없는 최상위로 올라온다)', () => {
+    afterTopicDeleted(qc, { id: 'os', parentId: null })
+    expect(stale(keys.noteReminders('n1'))).toBe(true)
   })
 })

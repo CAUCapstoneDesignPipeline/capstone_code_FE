@@ -21,6 +21,13 @@
   padding-block: 2px;
 }
 
+/* 비울 것이 없을 때: 초점을 잃지 않게 disabled 대신 aria-disabled로 두고 Button의 disabled 모양을 따른다 */
+.clear[aria-disabled='true'] {
+  border-color: transparent;
+  background: var(--color-surface-selected);
+  color: var(--color-ink-muted);
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -61,6 +68,13 @@
 
 .term[aria-pressed='true'] {
   border-color: var(--color-ink);
+}
+
+/* 겨울을 골랐을 때의 기간 */
+.period {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
 }
 
 .year:focus-visible,
