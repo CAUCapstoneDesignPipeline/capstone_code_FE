@@ -138,3 +138,11 @@
     animation: global(t-badge-in) var(--duration-reveal) var(--ease-out);
   }
 }
+
+/* 로그인 튜토리얼(FE #168): 앱 전체를 덮는 층. 닫으면 아래의 첫 화면이 그대로 보인다 */
+.tutorialLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: var(--color-canvas);
+}

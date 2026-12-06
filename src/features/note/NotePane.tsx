@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { isApiError, type RecommendationEvidence, type ReminderSource } from '../../api'
 import { Button } from '../../components/Button'
 import { useToast } from '../../components/toastContext'
@@ -33,9 +33,19 @@ interface Props {
   onOpenNote?: (noteId: string) => void
   /** 전에 배운 내용 창의 "노트 열기": 예전 노트를 열고 그 문장을 강조한다 */
   onOpenReminderSource?: (source: ReminderSource) => void
+  /** 열린 노트가 없을 때 "열린 노트가 없습니다" 대신 보일 내용 (튜토리얼 뒤 "내 노트로 시작하기"). 없으면 기본 빈 화면 */
+  emptyContent?: ReactNode
 }
 
-export function NotePane({ noteId, ...props }: Props) {
+export function NotePane({ noteId, emptyContent, ...props }: Props) {
+  if (!noteId && emptyContent) {
+    return (
+      <div className={styles.pane}>
+        <div className={styles.topBar} />
+        {emptyContent}
+      </div>
+    )
+  }
   if (!noteId) {
     // Figma W1-01 Editor/Empty
     return (

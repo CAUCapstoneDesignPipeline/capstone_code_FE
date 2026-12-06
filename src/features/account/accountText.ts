@@ -7,6 +7,8 @@ export const EXPORT_FALLBACK_NAME = 'capstone-notes.zip'
 export const MENU_EXPORT = '노트 내보내기'
 export const MENU_LINKS = '연결한 폴더'
 export const MENU_DELETE_ACCOUNT = '탈퇴'
+/** 로그인 튜토리얼(login_tutorial)이 켜진 계정에만 있다 (FE #168) */
+export const MENU_TUTORIAL = '튜토리얼 다시 보기'
 
 /** 내보내기 창 */
 export const EXPORT_TITLE = '노트를 내보낼까요?'

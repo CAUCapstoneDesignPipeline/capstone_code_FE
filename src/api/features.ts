@@ -28,6 +28,12 @@ export interface Features {
    */
   folderLinkEnabled?: boolean
   /**
+   * 로그인 튜토리얼(기능 플래그 login_tutorial, FE #168, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 켜져 있으면 로그인 직후 예시 작업 공간을 열고
+   * 계정 메뉴에 "튜토리얼 다시 보기"가 생긴다
+   */
+  loginTutorialEnabled?: boolean
+  /**
    * 파일 변환(PDF 텍스트 가져오기, 서버 설정 capstone.conversion.enabled, docs #63, 팀 확인 전 제안)을 시작할 수 있는 서버다.
    * 계정이 아니라 서버를 따르고, 켜진 서버에서만 true로 온다. 없으면 PDF 가져오기 입구를 숨긴다
    */
@@ -97,6 +103,11 @@ export function isConnectionsHomeEnabled(features: Features | undefined): boolea
 /** 폴더 연결이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
 export function isFolderLinkEnabled(features: Features | undefined): boolean {
   return features?.folderLinkEnabled === true
+}
+
+/** 로그인 튜토리얼이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
+export function isLoginTutorialEnabled(features: Features | undefined): boolean {
+  return features?.loginTutorialEnabled === true
 }
 
 /**
