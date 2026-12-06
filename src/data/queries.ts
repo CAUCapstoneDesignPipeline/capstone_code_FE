@@ -628,6 +628,8 @@ export interface RecommendationDeck {
   mergedAt: number
   /** 지금까지 이 패널에 들어온 카드 수. 0보다 큰데 남은 카드가 없으면 "모두 확인함"(W3-11)이다 */
   offered: number
+  /** noteCardLimit을 받은 계정에서 "더 보기"로 한도 밖의 묶음을 펼쳤다 (panelCardLimit). 없으면 펼치지 않았다 */
+  moreShown?: boolean
 }
 
 const EMPTY_DECK: RecommendationDeck = {

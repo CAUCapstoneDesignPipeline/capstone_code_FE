@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { OpenRecommendation } from '../../api'
 import { keys, type RecommendationDeck } from '../../data/queries'
-import { cardsForNote } from '../../lib/openRecommendations'
+import { cardsForNote, panelCardLimit } from '../../lib/openRecommendations'
 import { conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
 import { ANALOGY_KIND_LABEL } from './AnalogyCard'
 import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from '../../test/analogyFixture'
@@ -53,7 +53,11 @@ function rec(
  * 패널을 그린다. 합치기(효과)는 서버 그리기에서 돌지 않으므로, 패널이 목록을 받았을 때 하는 일을 그대로 해 덱을 넣어 둔다:
  * 이 노트의 카드로 돌리고(cardsForNote), 새 결론 추천을 앞에 두고(conclusionsFirst), 처음 합친다(mergeRecommendations)
  */
-function render(list: OpenRecommendation[], currentId?: string) {
+function render(
+  list: OpenRecommendation[],
+  currentId?: string,
+  { noteCardLimit, moreShown }: { noteCardLimit?: number; moreShown?: boolean } = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(keys.capabilities, {
     analysisEnabled: true,
@@ -62,13 +66,25 @@ function render(list: OpenRecommendation[], currentId?: string) {
   })
   qc.setQueryData(keys.recommendationJob(NOTE), null)
   qc.setQueryData(keys.note(NOTE), { id: NOTE, title: '이더넷' })
-  qc.setQueryData(keys.openRecommendations, { recommendations: list })
-  const merged = mergeRecommendations([], null, conclusionsFirst(cardsForNote(list, NOTE)), {})
+  const open =
+    noteCardLimit === undefined
+      ? { recommendations: list }
+      : { recommendations: list, noteCardLimit }
+  qc.setQueryData(keys.openRecommendations, open)
+  const merged = mergeRecommendations(
+    [],
+    null,
+    conclusionsFirst(cardsForNote(list, NOTE)),
+    {},
+    new Set(),
+    panelCardLimit(open, moreShown === true),
+  )
   const deck: RecommendationDeck = {
     cards: merged.cards,
     currentId: currentId ?? merged.currentId,
     mergedAt: qc.getQueryState(keys.openRecommendations)!.dataUpdatedAt,
     offered: merged.offered,
+    ...(moreShown === undefined ? {} : { moreShown }),
   }
   qc.setQueryData(keys.recommendationDeck(NOTE), deck)
   return renderToStaticMarkup(
@@ -164,5 +180,48 @@ describe('추천 패널: 비슷한 개념 카드가 있을 때', () => {
     expect(sections).toContain('disabled=""')
     expect(pressedOf(sections)).toEqual([`${ANALOGY_KIND_LABEL}1`])
     expect(html).toContain('<table')
+  })
+})
+
+describe('추천 패널: 노트별 카드 장수와 "더 보기"', () => {
+  // 서로 다른 노트 쌍 여섯 묶음 (한도 5를 넘는다)
+  const others = [1, 2, 3, 4, 5, 6].map((i) => `${i}${OTHER.slice(1)}`)
+  const six = others.map((o, i) => rec(`g${i + 1}`, o))
+  const moreOf = (html: string) => (html.match(/>(\d+)개 더 보기</) ?? [])[1] ?? null
+
+  it('noteCardLimit이 없으면(플래그 꺼짐) "더 보기"가 없고 5묶음만 넘긴다. moreShown이 남아 있어도 같다', () => {
+    const html = render(six)
+    expect(html).not.toContain('더 보기')
+    expect(text(html)).toContain('1 / 5')
+    expect(render(six, undefined, { moreShown: true })).toBe(html)
+    expect(render(six, undefined, { moreShown: false })).toBe(html)
+  })
+
+  it('noteCardLimit이 오면 한도만큼 보이고 나머지 묶음 수를 "더 보기"에 보인다', () => {
+    const html = render(conclusions, undefined, { noteCardLimit: 1 })
+    // r1·r3은 같은 두 노트라 한 묶음, r2가 남은 한 묶음
+    expect(moreOf(html)).toBe('1')
+    expect(html).not.toContain('aria-label="추천 넘기기"')
+    expect(text(html)).toContain('r1 결론')
+  })
+
+  it('한도 안에 다 들어가면 "더 보기"가 없다', () => {
+    const html = render(conclusions, undefined, { noteCardLimit: 2 })
+    expect(html).not.toContain('더 보기')
+    expect(text(html)).toContain('1 / 2')
+  })
+
+  it('"더 보기"로 펼치면 나머지 묶음을 모두 넘길 수 있고 버튼은 사라진다', () => {
+    expect(moreOf(render(six, undefined, { noteCardLimit: 1 }))).toBe('5')
+    const html = render(six, 'g2', { noteCardLimit: 1, moreShown: true })
+    expect(html).not.toContain('더 보기')
+    expect(text(html)).toContain('2 / 6')
+    expect(text(html)).toContain('g2 결론')
+  })
+
+  it('비슷한 개념 구역을 보고 있으면 새 결론의 "더 보기"를 두지 않는다', () => {
+    const list = [...conclusions, openAnalogy()]
+    expect(moreOf(render(list, undefined, { noteCardLimit: 1 }))).toBe('1')
+    expect(render(list, 'an-1', { noteCardLimit: 1 })).not.toContain('더 보기')
   })
 })

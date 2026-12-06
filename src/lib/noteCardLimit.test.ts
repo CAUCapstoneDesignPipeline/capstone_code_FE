@@ -5,6 +5,7 @@ import {
   byCheckRank,
   cardsForNote,
   noteCardLimitOf,
+  panelCardLimit,
   recentConnections,
 } from './openRecommendations'
 import { MAX_VISIBLE_RECOMMENDATIONS, splitRecommendations } from './recommendations'
@@ -56,6 +57,14 @@ describe('노트별 카드 장수 (noteCardLimit)', () => {
     expect(noteCardLimitOf(undefined)).toBe(MAX_VISIBLE_RECOMMENDATIONS)
     // 계약 범위(1~5) 밖이나 정수가 아니면 받지 않은 것으로 본다
     for (const bad of [0, 6, 1.5, -1]) expect(noteCardLimitOf({ noteCardLimit: bad })).toBe(5)
+  })
+
+  it('"더 보기"로 펼치면 noteCardLimit을 받은 계정만 한도가 없어진다', () => {
+    expect(panelCardLimit({ noteCardLimit: 1 }, false)).toBe(1)
+    expect(panelCardLimit({ noteCardLimit: 1 }, true)).toBe(Infinity)
+    // 받지 않은 계정(플래그 꺼짐)은 펼친 기록이 남아 있어도 지금처럼 5다
+    expect(panelCardLimit({}, true)).toBe(MAX_VISIBLE_RECOMMENDATIONS)
+    expect(panelCardLimit({ noteCardLimit: 9 }, true)).toBe(MAX_VISIBLE_RECOMMENDATIONS)
   })
 
   it('장수는 같은 두 노트의 카드를 한 묶음으로 센다', () => {
