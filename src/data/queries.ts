@@ -1,5 +1,6 @@
 import {
   keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -403,18 +404,30 @@ export function useTopicGraph(topicId: string | null, enabled: boolean) {
   })
 }
 
+/** 기능 플래그 조회 옵션. useFeatures와 useCachedFeatures가 같이 쓴다 */
+const featuresOptions = queryOptions({
+  queryKey: keys.features,
+  queryFn: ({ signal }) => getFeatures(signal),
+  staleTime: 60_000,
+  refetchOnWindowFocus: true,
+  retry: false,
+})
+
 /**
  * 기능 플래그 (GET /features — src/api/features.ts). 앱을 시작할 때와 창에 다시 초점이 올 때 읽는다 (staleTime 60초).
  * 받는 중이거나 실패하면 data가 undefined다. 그때는 꺼진 것으로 본다.
  */
 export function useFeatures() {
-  return useQuery({
-    queryKey: keys.features,
-    queryFn: ({ signal }) => getFeatures(signal),
-    staleTime: 60_000,
-    refetchOnWindowFocus: true,
-    retry: false,
-  })
+  return useQuery(featuresOptions)
+}
+
+/**
+ * 기능 플래그를 캐시에서만 읽는다. 요청을 보내지 않고, 다른 곳(App)의 useFeatures가 받은 값이 바뀌면 따라간다.
+ * 노트 편집기처럼 자주 다시 만들어지는 곳에서 플래그 하나만 볼 때 쓴다 (열 때마다 /features를 다시 받지 않게).
+ * 옵션은 useFeatures와 같고 enabled만 다르다: 같은 쿼리에 붙어도 다시 받기·재시도 설정이 바뀌지 않는다
+ */
+export function useCachedFeatures() {
+  return useQuery({ ...featuresOptions, enabled: false })
 }
 
 /**

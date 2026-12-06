@@ -5,6 +5,7 @@ import {
   isConnectionsHomeEnabled,
   isConversionEnabled,
   isFolderLinkEnabled,
+  isInNoteFindEnabled,
   isReminderEnabled,
   type Features,
 } from './features'
@@ -51,4 +52,12 @@ it('분석 진행 현황·일괄 접수는 두 플래그 가운데 하나라도 
   expect(canUseAnalysisBatch({ ...base, conversionEnabled: true })).toBe(false)
   expect(canUseAnalysisBatch({ ...base, connectionsHomeEnabled: true })).toBe(true)
   expect(canUseAnalysisBatch({ ...base, folderLinkEnabled: true })).toBe(true)
+})
+
+it('inNoteFindEnabled가 true일 때만 노트 안에서 찾기를 켠다 (받지 못했거나 필드가 없으면 꺼짐)', () => {
+  expect(isInNoteFindEnabled(undefined)).toBe(false)
+  expect(isInNoteFindEnabled(base)).toBe(false)
+  expect(isInNoteFindEnabled({ ...base, inNoteFindEnabled: false })).toBe(false)
+  expect(isInNoteFindEnabled({ ...base, conversionEnabled: true })).toBe(false)
+  expect(isInNoteFindEnabled({ ...base, inNoteFindEnabled: true })).toBe(true)
 })

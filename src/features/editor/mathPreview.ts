@@ -25,7 +25,7 @@ import type {
   MarkdownConfig,
 } from '@lezer/markdown'
 import type Katex from 'katex'
-import { focusedField, focusTracking, selectionTouches } from './editorFocus'
+import { blockOpen, focusedField, focusTracking } from './editorFocus'
 
 const DOLLAR = 36
 const BACKSLASH = 92
@@ -271,7 +271,7 @@ function computeMath(state: EditorState, focused: boolean): MathState {
       }
       blocks.push(block)
       const widget = new MathWidget(mathSource(state, node.node), true, true)
-      if (block.ownsLines && !selectionTouches(state.selection, focused, block)) {
+      if (block.ownsLines && !blockOpen(state, focused, block)) {
         decos.push(Decoration.replace({ widget, block: true }).range(block.from, block.to))
       } else {
         // 원문은 고정폭으로 드러내고, 고치는 대로 아래에 그린 모양을 보인다
@@ -302,9 +302,7 @@ const mathField = StateField.define<MathState>({
     const wasFocused = tr.startState.field(focusedField)
     const changed = value.blocks.some(
       (b) =>
-        b.ownsLines &&
-        selectionTouches(tr.startState.selection, wasFocused, b) !==
-          selectionTouches(tr.state.selection, focused, b),
+        b.ownsLines && blockOpen(tr.startState, wasFocused, b) !== blockOpen(tr.state, focused, b),
     )
     return changed ? computeMath(tr.state, focused) : value
   },

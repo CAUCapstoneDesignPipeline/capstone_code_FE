@@ -5,6 +5,7 @@ import { Button } from '../../components/Button'
 import { useToast } from '../../components/toastContext'
 import { keys, useCapabilities, useNote, useNoteAnalysis } from '../../data/queries'
 import { NoteEditor, type LeaveGuard, type NoteEditorHandle } from '../editor/NoteEditor'
+import type { FindRequest } from './findRequest'
 import styles from './NotePane.module.css'
 
 /** 추천 카드에서 누른 근거 (W3-12). seq가 바뀌면 다시 강조한다 */
@@ -24,6 +25,10 @@ interface Props {
   noteId: string | null
   /** 이 노트에서 강조할 근거. 없으면 null */
   evidenceRequest?: EvidenceRequest | null
+  /** 사이드바 검색 결과에서 온 요청: 본문이 로드되면 찾기 창을 그 검색어로 연다 (FE #171). 없으면 null */
+  findRequest?: FindRequest | null
+  /** 요청을 썼을 때 (App이 요청을 버린다) */
+  onFindRequestUsed?: (seq: number) => void
   registerLeaveGuard?: (guard: LeaveGuard | null) => void
   onCreateNote: () => void
   onCreateTopic: () => void
@@ -74,6 +79,8 @@ export function NotePane({ noteId, emptyContent, ...props }: Props) {
 function LoadedNote({
   noteId,
   evidenceRequest,
+  findRequest,
+  onFindRequestUsed,
   registerLeaveGuard,
   onNoteGone,
   onOpenNote,
@@ -113,6 +120,24 @@ function LoadedNote({
       toast('info', result === 'missing' ? EVIDENCE_MISSING_MESSAGE : EVIDENCE_OUTDATED_MESSAGE)
     }
   }, [loaded, evidenceRequest, toast])
+
+  // 사이드바 검색 결과에서 온 요청 (FE #171): 본문이 로드된 뒤 한 번만 찾기 창을 연다. 본문에 일치가 없으면(제목만 일치)
+  // 열지 않고 노트만 둔다. 쓴 요청은 App이 버려서 다시 그려도, 이 노트를 나중에 다시 열어도 반복되지 않는다.
+  // 편집기는 만든 직후 같은 틱에 다시 만들어질 수 있어(개발 모드 StrictMode) 그 뒤에 연다. 편집기가 아직 없으면 쓰지 않은
+  // 것으로 둔다. 연 뒤 편집기가 다시 만들어지면(읽기 전용 노트가 새 version을 받음) 노트 편집기가 창을 이어 연다
+  useEffect(() => {
+    if (!loaded || !findRequest) return
+    let cancelled = false
+    queueMicrotask(() => {
+      const editor = editorRef.current
+      if (cancelled || !editor) return
+      editor.openFind(findRequest.query)
+      onFindRequestUsed?.(findRequest.seq)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [loaded, findRequest, onFindRequestUsed])
 
   // 한 번 불러온 뒤에는 이후 오류가 나도 편집기를 유지한다 (편집 중인 내용을 지우지 않는다).
   if (note.data) {

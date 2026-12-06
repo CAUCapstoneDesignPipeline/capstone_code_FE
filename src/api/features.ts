@@ -38,6 +38,12 @@ export interface Features {
    * 계정이 아니라 서버를 따르고, 켜진 서버에서만 true로 온다. 없으면 PDF 가져오기 입구를 숨긴다
    */
   conversionEnabled?: boolean
+  /**
+   * 노트 안에서 찾기(FE #171, OCR 제안서 5.7절)가 켜져 있다. 계약 반영 전 가정: docs `Features`에 곧 더해질 선택 필드로 보고,
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 켜져 있으면 편집기에 커서가 있을 때 Ctrl+F/⌘F가
+   * 편집기의 찾기 창을 연다. 꺼져 있으면 지금처럼 브라우저의 찾기가 뜬다
+   */
+  inNoteFindEnabled?: boolean
   /** 전체 그래프 v2 (기능 플래그 graph_v2). 꺼져 있으면 사이드바 항목이 없고 `GET /graph/bridges`는 404다 */
   graphV2Enabled: boolean
   /** 전체 그래프 v2의 다크 모드 3D 별 무리 배경 (기능 플래그 graph_v2_starfield). graph_v2와 따로 켜고 끈다 */
@@ -125,6 +131,14 @@ export function canUseAnalysisBatch(features: Features | undefined): boolean {
 /** 이 서버가 파일 변환을 시작할 수 있다. 아직 받지 못했거나 필드가 없으면 false라 PDF 가져오기 입구를 숨긴다 */
 export function isConversionEnabled(features: Features | undefined): boolean {
   return features?.conversionEnabled === true
+}
+
+/**
+ * 노트 안에서 찾기가 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다.
+ * 계약 반영 전 가정: inNoteFindEnabled는 아직 docs 계약에 없다 (FE #171)
+ */
+export function isInNoteFindEnabled(features: Features | undefined): boolean {
+  return features?.inNoteFindEnabled === true
 }
 
 export function getFeatures(signal?: AbortSignal) {

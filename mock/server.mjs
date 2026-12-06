@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --note-card-limit 1 --conversion]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --in-note-find --note-card-limit 1 --conversion]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -42,6 +42,9 @@
 //   주제의 학기를 PATCH로 고치면 다음 조회에 바로 반영된다. 자세한 내용은 fakeReminder.mjs 맨 위 주석.
 //   --login-tutorial: 로그인 튜토리얼(FE #168, 팀 확인 전 제안)을 켠다. GET /features에 loginTutorialEnabled: true, 기능 플래그 login_tutorial(GET·PUT
 //   /developer/features/login_tutorial, audience)을 준다. 플래그를 PUT으로 끄면 loginTutorialEnabled가 없다. 없으면 이 옵션이 생기기 전과 응답이 같다.
+//   --in-note-find: 노트 안에서 찾기(FE #171, 계약 반영 전 가정). GET /features에 inNoteFindEnabled: true만 더한다. 개발자 화면의 플래그 줄은 아직 없다.
+//   없으면 GET /features가 이 옵션이 생기기 전과 같다. 노트 검색(GET /notes?q=)이 검색어의 앞뒤 공백을 지우고 찾는 것은 이 옵션과
+//   상관없이 늘 그렇다 (계약 q 설명 "앞뒤 공백을 지운 뒤", 같은 때 고쳤다).
 //   --connections-home · --folder-link · --note-card-limit <1~5> · --conversion: 연결한 노트(docs #63, 팀 확인 전 제안). 기능 플래그 connections_home(찾은 연결: 예시 노트,
 //   분석 진행 현황·일괄 접수, 추천의 noteCardLimit·checkRank)과 folder_link(폴더 연결과 동기화)를 따로 켠다(PUT /developer/features/{key}로 끄고 켠다).
 //   --conversion은 GET /features의 conversionEnabled와 가져오기 변환(PDF 텍스트)을 준다. 연결 목록·끊기, 예시 노트 지우기, 내보내기, 탈퇴는 플래그와 무관하게 늘 있고,
@@ -554,7 +557,7 @@ export function createStore(
       let list = [...notes.values()]
       if (topicId === 'none') list = list.filter((n) => n.topicId === null)
       else if (topicId) list = list.filter((n) => n.topicId === topicId)
-      const needle = q.normalize('NFC').toLowerCase()
+      const needle = q.normalize('NFC').trim().toLowerCase()
       if (needle) {
         list = list.filter(
           (n) => n.title.toLowerCase().includes(needle) || n.body.toLowerCase().includes(needle),
@@ -970,6 +973,7 @@ function consentRoute(auth, req, parts, body) {
  * @param {{ flag: ReturnType<typeof createReminderFlag>, demo: ReturnType<typeof seedReminderDemo> } | null} [reminder] --reminder일 때만 있다
  * @param {ReturnType<typeof createConversions> | null} [conversions] --conversion일 때만 있다
  * @param {ReturnType<typeof createAnalogyFlag> | null} [loginTutorial] --login-tutorial일 때만 있다
+ * @param {boolean} [inNoteFind] --in-note-find (GET /features의 inNoteFindEnabled)
  * @returns {Reply}
  */
 function route(
@@ -987,6 +991,7 @@ function route(
   reminder = null,
   conversions = null,
   loginTutorial = null,
+  inNoteFind = false,
 ) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
@@ -1037,6 +1042,8 @@ function route(
         ...(connections.home?.on() && { connectionsHomeEnabled: true }),
         ...(connections.folder?.on() && { folderLinkEnabled: true }),
         ...(connections.conversion && { conversionEnabled: true }),
+        // 노트 안에서 찾기(FE #171, 계약 반영 전 가정): --in-note-find일 때만 온다
+        ...(inNoteFind && { inNoteFindEnabled: true }),
       },
     }
   }
@@ -1336,7 +1343,7 @@ async function readBody(req, multipart = false) {
  * connectionsHome·folderLink·noteCardLimit·conversion·syncLimits: 연결한 노트 (docs #63, fakeConnections.mjs·fakeConversion.mjs). 없으면 만드는 경로가 404라 이 기능이 생기기 전과 응답이 같다.
  *   syncLimits는 동기화 한도(NoteLinkSyncLimits)를 줄여 쓸 때다 (테스트). accountLinkedNotes는 계정의 연결된 노트 수 한도,
  *   batchMaxWaiting은 계정의 일괄 분석 대기 상한이다 (docs #65)
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, loginTutorial?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, loginTutorial?: boolean, inNoteFind?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1350,6 +1357,7 @@ export function createMockServer({
   connectionsHome = false,
   folderLink = false,
   loginTutorial: loginTutorialOn = false,
+  inNoteFind = false,
   noteCardLimit = 1,
   conversion: conversionOn = false,
   syncLimits,
@@ -1441,6 +1449,7 @@ export function createMockServer({
         reminder,
         conversions,
         loginTutorial,
+        inNoteFind,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -1563,6 +1572,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     connectionsHome: argv.includes('--connections-home'),
     folderLink: argv.includes('--folder-link'),
     loginTutorial: argv.includes('--login-tutorial'),
+    inNoteFind: argv.includes('--in-note-find'),
     noteCardLimit: cardLimit,
     conversion: argv.includes('--conversion'),
     batchMaxWaiting: numberArg(argv, 'batch-max-waiting', DEFAULT_BATCH_MAX_WAITING),

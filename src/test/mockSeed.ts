@@ -9,6 +9,8 @@ export interface MockOptions {
   folderLink?: boolean
   /** 로그인 튜토리얼(FE #168)을 켠다 */
   loginTutorial?: boolean
+  /** 노트 안에서 찾기(FE #171)를 켠다 */
+  inNoteFind?: boolean
   noteCardLimit?: number
   /** 가져오기 변환(PDF 텍스트, docs #63)을 켠다 */
   conversion?: boolean

@@ -7,7 +7,7 @@ import { StateField, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { INSERTED_KNOWLEDGE_FIRST_LINE } from '../../lib/insertedKnowledge'
-import { focusedField, focusTracking, selectionTouches } from './editorFocus'
+import { blockOpen, focusedField, focusTracking } from './editorFocus'
 import { mathElement, mathSource } from './mathPreview'
 
 export type CellAlign = 'left' | 'center' | 'right' | null
@@ -248,7 +248,7 @@ function computeTables(
             doc.sliceString(node.to, last.to).trim() === ''),
         widget: null,
       }
-      if (!block.ownsLines || selectionTouches(state.selection, focused, block)) {
+      if (!block.ownsLines || blockOpen(state, focused, block)) {
         for (let n = first.number; n <= last.number; n++) {
           decos.push(Decoration.line({ class: 'cm-lp-table-src' }).range(doc.line(n).from))
         }
@@ -291,9 +291,7 @@ const tableField = StateField.define<TablesState>({
     const wasFocused = tr.startState.field(focusedField)
     const changed = value.blocks.some(
       (b) =>
-        b.ownsLines &&
-        selectionTouches(tr.startState.selection, wasFocused, b) !==
-          selectionTouches(tr.state.selection, focused, b),
+        b.ownsLines && blockOpen(tr.startState, wasFocused, b) !== blockOpen(tr.state, focused, b),
     )
     return changed ? computeTables(tr.state, focused, reuse()) : value
   },
