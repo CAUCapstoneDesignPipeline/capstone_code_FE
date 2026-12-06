@@ -36,7 +36,7 @@ import { DiscoverView } from '../features/discover/DiscoverView'
 import { TopicView } from '../features/topic/TopicView'
 import { Sidebar } from '../features/sidebar/Sidebar'
 import { CONNECTIONS_OPEN_ALL_TEXT } from '../lib/connectionsHome'
-import { cardsForNote, noteCardLimitOf } from '../lib/openRecommendations'
+import { cardsForNote, panelCardLimit } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
 import { GRAPH_V2_OFF_MESSAGE, graphV2Lost, type GraphMode } from './graphMode'
@@ -219,8 +219,8 @@ export function App() {
   // 패널이 저절로 열리지는 않는다. 패널이 펴져 있는 동안 보인 카드를 기억해 두고, 그 뒤에 새로 보이는 카드만 센다.
   const { answers } = useRecommendationAnswers()
   const { deck: panelDeck } = useRecommendationDeck(graphOpen ? null : panelNoteId)
-  // 패널과 같은 노트별 장수 (서버가 noteCardLimit을 주지 않으면 5). 목록은 패널·사이드바가 받는다
-  const cardLimit = noteCardLimitOf(useOpenRecommendations(false).data)
+  // 패널과 같은 노트별 장수 (서버가 noteCardLimit을 주지 않으면 5, "더 보기"로 펼쳤으면 모두). 목록은 패널·사이드바가 받는다
+  const cardLimit = panelCardLimit(useOpenRecommendations(false).data, panelDeck.moreShown === true)
   const visibleIds = splitRecommendations(panelDeck.cards, answers, cardLimit).visible.map(
     (r) => r.id,
   )
