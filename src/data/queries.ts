@@ -8,7 +8,7 @@ import {
   type QueryClient,
   type QueryObserverOptions,
 } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   canUseAnalysisBatch,
   cancelConversion,
@@ -27,7 +27,10 @@ import {
   finishNoteLinkSync,
   getAnalysisProgress,
   getConversion,
+  downloadSourceFile,
   getConversionResult,
+  getConversionUsage,
+  isConvertHandwritingEnabled,
   getNote,
   getBridgeGraph,
   getCapabilities,
@@ -73,6 +76,7 @@ import {
   type ConversionConfirmed,
   type ConversionJob,
   type ConversionResult,
+  type ConversionUsage,
   type ExampleNotes,
   type NoteLink,
   type NoteLinkCreate,
@@ -162,6 +166,10 @@ export const keys = {
   /** 가져오기 변환 작업 (GET /conversions/{id}). 끝나면 결과도 같은 접두로 둔다 */
   conversion: (conversionId: string) => ['conversion', conversionId] as const,
   conversionResult: (conversionId: string) => ['conversion', conversionId, 'result'] as const,
+  /** 이번 달 필기 변환 쪽 수 (GET /conversion-usage, docs #73). 필기 변환 플래그가 켜진 계정에서만 받는다 */
+  conversionUsage: ['conversion-usage'] as const,
+  /** 올린 원본 파일 (GET /source-files/{fileId}). 확인 화면이 원본 쪽을 보일 때 쓴다 */
+  sourceFile: (fileId: string) => ['source-file', fileId] as const,
   /** 개발자 대시보드의 기능 플래그 목록 (사용자별) */
   developerFeatures: (userId: string) => ['developer', userId, 'features'] as const,
 }
@@ -1534,17 +1542,33 @@ export function canImportFiles(features: Features | undefined): boolean {
   return isConversionEnabled(features)
 }
 
-/** 파일 올리기 → 변환 시작을 한 번에 한다. 반환한 작업을 useConversion으로 이어서 본다 */
+/**
+ * 파일 올리기 → 변환 시작을 한 번에 한다. 반환한 작업을 useConversion으로 이어서 본다.
+ * handwritten은 true일 때만 서버에 보낸다(startConversion). 끝나면 사용량(useConversionUsage)을 다시 받는다
+ */
 export function useStartConversionFromFile() {
-  return useMutation<
-    { receipt: UploadReceipt; job: ConversionJob },
-    Error,
-    { file: Blob; filename?: string; idempotencyKey: string }
-  >({
-    mutationFn: async ({ file, filename, idempotencyKey }) => {
+  return useMutation(startConversionFromFileOptions(useQueryClient()))
+}
+
+export type StartConversionFromFileInput = {
+  file: Blob
+  filename?: string
+  idempotencyKey: string
+  handwritten?: boolean
+}
+
+export function startConversionFromFileOptions(
+  qc: QueryClient,
+): MutationOptions<
+  { receipt: UploadReceipt; job: ConversionJob },
+  Error,
+  StartConversionFromFileInput
+> {
+  return {
+    mutationFn: async ({ file, filename, idempotencyKey, handwritten }) => {
       const receipt = await uploadSourceFile(file, filename)
       try {
-        return { receipt, job: await startConversion(receipt.fileId, idempotencyKey) }
+        return { receipt, job: await startConversion(receipt.fileId, idempotencyKey, handwritten) }
       } catch (e) {
         // 변환을 시작하지 못했으면 올린 원본을 남기지 않는다 (지우기가 실패해도 시작 실패를 알린다)
         await deleteSourceFile(receipt.fileId).catch(() => {})
@@ -1552,7 +1576,9 @@ export function useStartConversionFromFile() {
       }
     },
     retry: false,
-  })
+    // 시작하면 쪽을 잡아 두고, 한도 오류(409)여도 서버가 말한 사용량이 화면의 것과 다를 수 있다. 성공·실패 모두 사용량을 다시 받는다
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.conversionUsage }),
+  }
 }
 
 /** 변환 작업 상태 조회 설정. 끝나기(succeeded·failed·cancelled) 전까지 다시 받는다 */
@@ -1567,8 +1593,64 @@ export function conversionQuery(conversionId: string | null) {
   }
 }
 
+/**
+ * 변환 작업 상태. 필기 변환 작업이 끝나면(성공·실패·취소) 쪽 수가 정산되므로 사용량(useConversionUsage)도 다시 받는다
+ * (플래그가 꺼진 계정은 사용량 쿼리가 없어 아무 요청도 나가지 않는다)
+ */
 export function useConversion(conversionId: string | null) {
-  return useQuery<ConversionJob>(conversionQuery(conversionId))
+  const qc = useQueryClient()
+  const query = useQuery<ConversionJob>(conversionQuery(conversionId))
+  const status = query.data?.status
+  const handwritten = query.data?.handwritten === true
+  const settled = status === 'succeeded' || status === 'failed' || status === 'cancelled'
+  useEffect(() => {
+    if (handwritten && settled) void qc.invalidateQueries({ queryKey: keys.conversionUsage })
+  }, [qc, handwritten, settled])
+  return query
+}
+
+/** 이번 달 필기 변환 쪽 수 조회 설정. features는 useFeatures의 data다 */
+export function conversionUsageOptions(
+  features: Features | undefined,
+): QueryObserverOptions<ConversionUsage, Error, ConversionUsage | undefined> {
+  const enabled = isConvertHandwritingEnabled(features)
+  return {
+    queryKey: keys.conversionUsage,
+    queryFn: ({ signal }) => getConversionUsage(signal),
+    enabled,
+    // 꺼진 계정에 캐시가 남아 있으면(세션 중에 플래그가 꺼짐) 값을 주지 않는다
+    select: enabled ? undefined : () => undefined,
+    // 서버가 요청마다 마감 지난 작업을 정산해 답한다(캐시 없음). 오래 두지 않는다
+    staleTime: 0,
+    retry: false,
+  }
+}
+
+/**
+ * 이번 달 필기 변환 쪽 수와 한도 (GET /conversion-usage — src/api/conversions.ts). 이 계정에 convertHandwritingEnabled가 켜져 있을 때만
+ * 요청한다. 꺼져 있거나 아직 받지 못했으면(useFeatures가 받는 중이거나 실패) 요청이 나가지 않고 data도 없다(꺼진 계정은 404라서).
+ * 변환 시작·확정·취소와 필기 변환 작업이 끝날 때 다시 받는다. 남은 쪽 수는 limitPages - usedPages - pendingPages(0 미만은 0)이고 limitPages가 0이면 한도가 없다.
+ * externalProvider가 없으면 서버가 필기 변환을 받지 않는 상태라 필기 여부를 묻지 않는다
+ */
+export function useConversionUsage() {
+  return useQuery(conversionUsageOptions(useFeatures().data))
+}
+
+/** 올린 원본 파일 조회 설정 (GET /source-files/{fileId}). fileId가 없으면 요청하지 않는다. 내용은 바뀌지 않아 다시 받지 않는다 */
+export function sourceFileQuery(fileId: string | null) {
+  return {
+    queryKey: keys.sourceFile(fileId ?? ''),
+    queryFn: ({ signal }: { signal: AbortSignal }) => downloadSourceFile(fileId as string, signal),
+    enabled: fileId !== null,
+    staleTime: Infinity,
+    gcTime: 60_000,
+    retry: false as const,
+  }
+}
+
+/** 확인 화면이 보일 원본 파일. 받은 Blob은 화면이 URL.createObjectURL로 쓰고 닫을 때 revoke한다 */
+export function useSourceFile(fileId: string | null) {
+  return useQuery<BlobResponse>(sourceFileQuery(fileId))
 }
 
 /** 끝난 변환의 결과 조회 설정. 작업이 succeeded일 때만 요청한다 */
@@ -1589,29 +1671,42 @@ export function useConversionResult(conversionId: string | null, job: Conversion
 
 /** 변환 결과로 노트를 만든다. 만든 노트는 직접 쓴 노트와 같고, 이어서 노트 목록과 주제를 다시 받는다 */
 export function useConfirmConversion() {
-  const qc = useQueryClient()
-  return useMutation<
-    ConversionConfirmed,
-    Error,
-    { conversionId: string; input: ConversionConfirmation }
-  >({
+  return useMutation(confirmConversionOptions(useQueryClient()))
+}
+
+export function confirmConversionOptions(
+  qc: QueryClient,
+): MutationOptions<
+  ConversionConfirmed,
+  Error,
+  { conversionId: string; input: ConversionConfirmation }
+> {
+  return {
     mutationFn: ({ conversionId, input }) => confirmConversion(conversionId, input),
     retry: false,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.topics })
       void qc.invalidateQueries({ queryKey: keys.noteLists })
       void qc.invalidateQueries({ queryKey: keys.analysisProgress })
+      // 쪽 수는 작업이 끝날 때 센다. 확정해도 달라지지 않지만 화면이 열려 있는 동안 늦게 정산된 값을 다시 받는다
+      void qc.invalidateQueries({ queryKey: keys.conversionUsage })
     },
-  })
+  }
 }
 
 /** 진행 중인 변환을 취소한다 */
 export function useCancelConversion() {
-  const qc = useQueryClient()
-  return useMutation<void, Error, string>({
+  return useMutation(cancelConversionOptions(useQueryClient()))
+}
+
+export function cancelConversionOptions(qc: QueryClient): MutationOptions<void, Error, string> {
+  return {
     mutationFn: (conversionId) => cancelConversion(conversionId),
     retry: false,
-    onSuccess: (_, conversionId) =>
-      qc.invalidateQueries({ queryKey: keys.conversion(conversionId) }),
-  })
+    onSuccess: (_, conversionId) => {
+      // 취소하면 잡아 둔 쪽을 돌려받는다
+      void qc.invalidateQueries({ queryKey: keys.conversionUsage })
+      return qc.invalidateQueries({ queryKey: keys.conversion(conversionId) })
+    },
+  }
 }

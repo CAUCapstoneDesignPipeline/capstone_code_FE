@@ -208,7 +208,7 @@ describe('--conversion', () => {
     )
     const result = (await call('GET', `/conversions/${job.id}/result`)).data
     expect(result.pages).toHaveLength(7)
-    const over = await upload(tree.replace('/Count 7', '/Count 21'), '많은 쪽.pdf')
+    const over = await upload(tree.replace('/Count 7', '/Count 61'), '많은 쪽.pdf')
     expect([over.status, code(over)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
   })
 
@@ -230,12 +230,14 @@ describe('--conversion', () => {
     expect([...result.markdown]).toHaveLength(30_000)
   })
 
-  it('지원하지 않는 파일은 415, 20쪽을 넘으면 413이다', async () => {
+  it('지원하지 않는 파일은 415, 60쪽을 넘으면 413이다', async () => {
     await start({ conversion: true })
     expect(code(await upload('그냥 글', 'a.txt', 'text/plain'))).toBe('UNSUPPORTED_FILE_TYPE')
     expect((await upload('그냥 글', 'a.txt', 'text/plain')).status).toBe(415)
-    const many = await upload(pdf(Array(21).fill(LONG)), 'many.pdf')
+    const many = await upload(pdf(Array(61).fill(LONG)), 'many.pdf')
     expect([many.status, code(many)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
+    // 60쪽은 받는다 (docs #73에서 20쪽에서 올렸다)
+    expect((await upload(pdf(Array(60).fill(LONG)), 'sixty.pdf')).data.pageCount).toBe(60)
     const form = new FormData()
     const res = await fetch(`${base}/source-files`, {
       method: 'POST',
@@ -243,6 +245,19 @@ describe('--conversion', () => {
       body: form,
     })
     expect(res.status).toBe(400)
+  })
+
+  it('파일은 30MiB(31,457,280바이트)까지 받고 넘으면 413이다', async () => {
+    await start({ conversion: true })
+    const fill = (size: number) => {
+      const bytes = new Uint8Array(size).fill(32)
+      bytes.set(new TextEncoder().encode('%PDF-1.4\n<< /Type /Page >>'))
+      return bytes
+    }
+    const exact = await upload(fill(31_457_280), 'exact.pdf')
+    expect([exact.status, exact.data.byteSize]).toEqual([201, 31_457_280])
+    const over = await upload(fill(31_457_281), 'over.pdf')
+    expect([over.status, code(over)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
   })
 
   it('확정하면 직접 쓴 노트가 만들어진다. 본문을 고치면 unverified이고 같은 키는 같은 응답이다', async () => {

@@ -42,7 +42,9 @@ import {
   pdfTitle,
   pdfUploadErrorMessage,
   retryPdfCheck,
+  PDF_LIMIT_LINE,
   PDF_MAX_BYTES,
+  PDF_MAX_PAGES,
   type ConfirmDeps,
   type PdfFlowState,
 } from './pdfImport'
@@ -63,7 +65,7 @@ const page = (n: number, status: ConversionPage['status'], errorCode: string | n
 })
 
 describe('PDF 고르기 검사', () => {
-  it('PDF가 아니거나 비었거나 10MB를 넘으면 이유를 돌려준다', () => {
+  it('PDF가 아니거나 비었거나 30MB를 넘으면 이유를 돌려준다', () => {
     expect(pdfFileProblem({ name: '강의.pdf', type: 'application/pdf', size: 1000 })).toBeNull()
     expect(pdfFileProblem({ name: '강의.PDF', type: '', size: 1000 })).toBeNull()
     expect(pdfFileProblem({ name: '강의.md', type: 'text/markdown', size: 10 })).toBe(
@@ -74,10 +76,16 @@ describe('PDF 고르기 검사', () => {
     )
     expect(
       pdfFileProblem({ name: '강의.pdf', type: 'application/pdf', size: PDF_MAX_BYTES + 1 }),
-    ).toContain('10MB')
+    ).toContain('30MB')
     expect(
       pdfFileProblem({ name: '강의.pdf', type: 'application/pdf', size: PDF_MAX_BYTES }),
     ).toBeNull()
+  })
+
+  it('한도는 30MiB(31,457,280바이트)와 60쪽이다', () => {
+    expect(PDF_MAX_BYTES).toBe(31_457_280)
+    expect(PDF_MAX_PAGES).toBe(60)
+    expect(PDF_LIMIT_LINE).toBe('한 번에 파일 하나, 30MB와 60쪽까지')
   })
 
   it('제목은 확장자를 뗀 파일 이름이고 /는 -로 바꾼다', () => {
@@ -151,7 +159,10 @@ describe('실패 안내는 errorCode로 가른다', () => {
   })
 
   it('올리기 오류는 쪽 수·크기 한도, 읽을 수 없는 파일, 변환 불가를 구분한다', () => {
-    expect(pdfUploadErrorMessage(err('UPLOAD_LIMIT_EXCEEDED'))).toContain('10MB, 20쪽')
+    // 값을 박아 말하지 않는다 (옛 서버의 413은 10MiB·20쪽 한도라 이 앱의 상수와 다를 수 있다)
+    const limit = pdfUploadErrorMessage(err('UPLOAD_LIMIT_EXCEEDED'))
+    expect(limit).toContain('한도를 넘었습니다')
+    expect(limit).not.toMatch(/\d/)
     expect(pdfUploadErrorMessage(err('UNSUPPORTED_FILE_TYPE'))).toContain('읽을 수 없는 파일')
     expect(pdfUploadErrorMessage(err('CONVERSION_UNAVAILABLE'))).toContain('지금은 PDF를')
     expect(pdfUploadErrorMessage(err('NETWORK_ERROR'))).toContain('서버에 닿지 못했습니다')
@@ -566,7 +577,7 @@ describe('모의 서버와 이어서 돌린 PDF 가져오기', () => {
     await expect(uploadSourceFile(new Blob(['그냥 글']), 'a.pdf')).rejects.toMatchObject({
       code: 'UNSUPPORTED_FILE_TYPE',
     })
-    await expect(uploadSourceFile(pdf(Array(21).fill(LONG)), 'many.pdf')).rejects.toMatchObject({
+    await expect(uploadSourceFile(pdf(Array(61).fill(LONG)), 'many.pdf')).rejects.toMatchObject({
       code: 'UPLOAD_LIMIT_EXCEEDED',
     })
   })

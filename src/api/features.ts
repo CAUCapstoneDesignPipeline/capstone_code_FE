@@ -39,11 +39,17 @@ export interface Features {
    */
   conversionEnabled?: boolean
   /**
-   * 노트 안에서 찾기(FE #171, OCR 제안서 5.7절)가 켜져 있다. 계약 반영 전 가정: docs `Features`에 곧 더해질 선택 필드로 보고,
+   * 노트 안에서 찾기(기능 플래그 in_note_find, FE #171, docs #73, 팀 확인 전 제안)가 이 계정에 켜져 있다.
    * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 켜져 있으면 편집기에 커서가 있을 때 Ctrl+F/⌘F가
    * 편집기의 찾기 창을 연다. 꺼져 있으면 지금처럼 브라우저의 찾기가 뜬다
    */
   inNoteFindEnabled?: boolean
+  /**
+   * 필기 변환(기능 플래그 convert_handwriting, docs #73, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). true인 계정에만 `GET /conversion-usage`와
+   * `POST /conversions`의 `handwritten: true`가 열린다. 가져오기 창은 `GET /conversion-usage`에 externalProvider가 있을 때만 "손으로 쓴 내용이 있나요?"를 묻는다
+   */
+  convertHandwritingEnabled?: boolean
   /** 전체 그래프 v2 (기능 플래그 graph_v2). 꺼져 있으면 사이드바 항목이 없고 `GET /graph/bridges`는 404다 */
   graphV2Enabled: boolean
   /** 전체 그래프 v2의 다크 모드 3D 별 무리 배경 (기능 플래그 graph_v2_starfield). graph_v2와 따로 켜고 끈다 */
@@ -72,9 +78,20 @@ export type ConnectionsFeatureKey = 'connections_home' | 'folder_link'
 /** 로그인 튜토리얼 플래그 (FE #168, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다 */
 export type LoginTutorialFeatureKey = 'login_tutorial'
 
+/** 노트 안에서 찾기 플래그 (docs #73, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다 */
+export type InNoteFindFeatureKey = 'in_note_find'
+
+/** 필기 변환 플래그 (docs #73, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다. 전체로 켜면 쪽 이미지가 외부 모델 회사로 나간다 */
+export type ConvertHandwritingFeatureKey = 'convert_handwriting'
+
 /** 개발자 화면의 세 단계 줄이 다루는 플래그. 나머지 key에 audience를 보내면 400이다 */
 export type AudienceFeatureKey =
-  AnalogyFeatureKey | ReminderFeatureKey | ConnectionsFeatureKey | LoginTutorialFeatureKey
+  | AnalogyFeatureKey
+  | ReminderFeatureKey
+  | ConnectionsFeatureKey
+  | LoginTutorialFeatureKey
+  | InNoteFindFeatureKey
+  | ConvertHandwritingFeatureKey
 
 /** PUT /developer/features/{key}에 보낼 수 있는 이름 */
 export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey
@@ -88,7 +105,7 @@ export type FeatureAudience = 'all' | 'developers'
 export interface DeveloperFeature {
   key: string
   enabled: boolean
-  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link·login_tutorial)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
+  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
   audience?: FeatureAudience
   /** 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
   updatedBy: { id: string; email: string | null } | null
@@ -133,12 +150,14 @@ export function isConversionEnabled(features: Features | undefined): boolean {
   return features?.conversionEnabled === true
 }
 
-/**
- * 노트 안에서 찾기가 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다.
- * 계약 반영 전 가정: inNoteFindEnabled는 아직 docs 계약에 없다 (FE #171)
- */
+/** 노트 안에서 찾기가 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
 export function isInNoteFindEnabled(features: Features | undefined): boolean {
   return features?.inNoteFindEnabled === true
+}
+
+/** 필기 변환이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false라 `GET /conversion-usage`도 부르지 않는다 */
+export function isConvertHandwritingEnabled(features: Features | undefined): boolean {
+  return features?.convertHandwritingEnabled === true
 }
 
 export function getFeatures(signal?: AbortSignal) {
@@ -152,7 +171,7 @@ export function listDeveloperFeatures(signal?: AbortSignal) {
 
 /**
  * 기본은 모든 사용자에게 한꺼번에 적용된다. 바뀐 플래그를 돌려준다. 없는 key는 404 NOT_FOUND, 개발자 계정이 아니면 403 FORBIDDEN.
- * audience는 analogy·reminder·connections_home·folder_link·login_tutorial에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
+ * audience는 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
  * 끌 때(enabled=false)는 무엇을 보내도 서버가 developers로 되돌린다. 그래서 전체로 넓힐 때마다 audience: 'all'을 함께 보낸다
  */
 export function setDeveloperFeature(

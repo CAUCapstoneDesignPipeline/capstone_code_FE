@@ -13,15 +13,15 @@ import { checkName, NOTE_TITLE_MAX, normalizeName, UNTITLED } from '../../lib/na
 import { Sha256 } from '../folderLink/sha256'
 import { numberedTitle } from './markdownImport'
 
-/** 올릴 수 있는 크기 (10MiB)와 쪽 수. 서버가 같은 한도로 413 UPLOAD_LIMIT_EXCEEDED를 낸다 */
-export const PDF_MAX_BYTES = 10 * 1024 * 1024
-export const PDF_MAX_PAGES = 20
+/** 올릴 수 있는 크기 (30MiB = 31,457,280바이트)와 쪽 수 (docs #73에서 10MiB·20쪽에서 올렸다). 서버가 같은 한도로 413 UPLOAD_LIMIT_EXCEEDED를 낸다 */
+export const PDF_MAX_BYTES = 30 * 1024 * 1024
+export const PDF_MAX_PAGES = 60
 /** 확정할 수 있는 본문 길이 (코드 포인트) */
 export const PDF_TEXT_MAX = 50_000
 
 export const PDF_ACCEPT = '.pdf,application/pdf'
 export const PDF_UNSUPPORTED_LINE = '손글씨나 스캔한 PDF는 글자를 읽지 못해 지원하지 않습니다.'
-export const PDF_LIMIT_LINE = `한 번에 파일 하나, 10MB와 ${PDF_MAX_PAGES}쪽까지`
+export const PDF_LIMIT_LINE = `한 번에 파일 하나, 30MB와 ${PDF_MAX_PAGES}쪽까지`
 export const PDF_SEND_NOTICE = '분석할 때 노트의 문장이 외부 AI 모델 제공 회사로 전송됩니다.'
 
 /** 파일을 고를 때 걸러 낸다. 통과하면 null, 아니면 화면에 보일 이유 (서버도 같은 검사를 한다) */
@@ -29,7 +29,7 @@ export function pdfFileProblem(file: { name: string; type: string; size: number 
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
   if (!isPdf) return 'PDF 파일만 올릴 수 있습니다.'
   if (file.size === 0) return '빈 파일입니다.'
-  if (file.size > PDF_MAX_BYTES) return '파일이 10MB를 넘어 올릴 수 없습니다.'
+  if (file.size > PDF_MAX_BYTES) return '파일이 30MB를 넘어 올릴 수 없습니다.'
   return null
 }
 
@@ -43,8 +43,9 @@ export function pdfTitle(fileName: string): string {
 
 /** 서버가 거절한 이유를 화면 문구로 (올리기·변환 시작). error.code로 가른다 */
 export function pdfUploadErrorMessage(e: unknown): string {
+  // 413은 값을 박아 말하지 않는다: 옛 서버(10MiB·20쪽)와 만나는 동안에는 서버의 한도가 이 앱의 상수와 다르다
   if (isApiError(e, 'UPLOAD_LIMIT_EXCEEDED'))
-    return `파일이 한도를 넘었습니다. 10MB, ${PDF_MAX_PAGES}쪽까지 올릴 수 있으니 나눠서 올려 주세요.`
+    return '파일이 한도를 넘었습니다. 파일을 나눠서 올려 주세요.'
   if (isApiError(e, 'UNSUPPORTED_FILE_TYPE'))
     return '읽을 수 없는 파일입니다. PDF가 아니거나 파일이 손상되었을 수 있습니다.'
   if (isApiError(e, 'CONVERSION_UNAVAILABLE'))

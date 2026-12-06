@@ -131,7 +131,23 @@ export type UploadReceipt = Schemas['DraftUploadReceipt']
 export type ConversionJob = Schemas['DraftConversionJob']
 export type ConversionStatus = ConversionJob['status']
 export type ConversionStart = Schemas['DraftConversionStart']
+/** 오류 409 CONVERSION_PAGE_LIMIT_EXCEEDED의 details (docs #73): 뜻은 ConversionUsage와 같고 requestedPages가 이 파일의 쪽 수다 */
+export interface ConversionPageLimitDetails {
+  usedPages: number
+  pendingPages: number
+  limitPages: number
+  requestedPages: number
+  resetAt: string
+}
 export type ConversionResult = Schemas['ConversionResult']
 export type ConversionPage = Schemas['DraftConversionPage']
+/** 필기 변환 (docs #73, 팀 확인 전 제안). 쪽을 옮긴 길: handwriting은 외부 멀티모달 모델이 옮긴 쪽이고, 필드가 없으면 text_layer로 본다 */
+export type ConversionPageRoute = NonNullable<ConversionPage['route']>
+/** 필기 변환 작업의 진행 (작업에 progress가 있을 때만). 끝난 쪽에는 성공과 실패가 모두 들어간다 */
+export type ConversionProgress = NonNullable<ConversionJob['progress']>
+/** 필기 변환에서 읽지 못한 곳 하나 (결과의 unknownRegions). 자리는 markdown 안의 [읽지 못함] 표시가 알려 준다 */
+export type ConversionUnknownRegion = Schemas['ConversionUnknownRegion']
+/** 이번 달 필기 변환 쪽 수와 한도 (GET /conversion-usage). limitPages가 0이면 한도가 없다 */
+export type ConversionUsage = Schemas['ConversionUsage']
 export type ConversionConfirmation = Schemas['DraftConversionConfirmation']
 export type ConversionConfirmed = Schemas['DraftConversionConfirmed']

@@ -1,4 +1,10 @@
-import type { ErrorBody, Note, ServerErrorCode, TopicList } from './types'
+import type {
+  ConversionPageLimitDetails,
+  ErrorBody,
+  Note,
+  ServerErrorCode,
+  TopicList,
+} from './types'
 
 /** 서버에 닿지 못했을 때(네트워크 끊김, 서버 꺼짐, CORS) 앱이 붙이는 코드. 계약의 코드와 겹치지 않는다. */
 export type ApiErrorCode = ServerErrorCode | 'NETWORK_ERROR'
@@ -100,4 +106,19 @@ export function validationFields(e: ApiError): FieldError[] {
       typeof (f as FieldError).field === 'string' &&
       typeof (f as FieldError).reason === 'string',
   )
+}
+
+/**
+ * CONVERSION_PAGE_LIMIT_EXCEEDED(409): 이번 달 필기 변환 쪽 수 한도를 넘게 되는 요청 (docs #73, 제안).
+ * 작업을 만들지 않는다. details가 계약 모양이 아니면 undefined
+ */
+export function pageLimitDetails(e: ApiError): ConversionPageLimitDetails | undefined {
+  const { usedPages, pendingPages, limitPages, requestedPages, resetAt } = e.details
+  return typeof usedPages === 'number' &&
+    typeof pendingPages === 'number' &&
+    typeof limitPages === 'number' &&
+    typeof requestedPages === 'number' &&
+    typeof resetAt === 'string'
+    ? { usedPages, pendingPages, limitPages, requestedPages, resetAt }
+    : undefined
 }
