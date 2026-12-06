@@ -17,6 +17,8 @@ interface Props {
   pending?: boolean
   onConfirm?: () => void
   onCancel: () => void
+  /** 바깥 클래스 (예: 한국어 낱말 중간에서 줄을 바꾸지 않는 keep-all) */
+  className?: string
 }
 
 /**
@@ -37,7 +39,7 @@ export function ConfirmDialog(props: Props) {
   return (
     <dialog
       ref={ref}
-      className={styles.dialog}
+      className={props.className ? `${styles.dialog} ${props.className}` : styles.dialog}
       aria-labelledby="confirm-dialog-title"
       onCancel={(e) => {
         e.preventDefault()

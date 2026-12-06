@@ -84,6 +84,25 @@ describe('폴더 읽기', () => {
     expect(got.skipped).toEqual([{ path: 'a\\b.md', reason: 'invalid_name' }])
   })
 
+  it('서버가 받지 않는 글자(C1 제어 문자, 줄 구분자, 폭 없는 공백, 방향 덮어쓰기)가 든 이름은 넘기고 ZWJ는 받는다', async () => {
+    const got = await collectFolder(
+      dir('r', [
+        file('a\u0085.md', 'x'),
+        file('b\u2028.md', 'x'),
+        dir('c\u200b', [file('d.md', 'x')]),
+        file('e\u202e.md', 'x'),
+        file('가족\u200d.md', 'x'),
+      ]),
+    )
+    expect(got.files.map((f) => f.path)).toEqual(['가족\u200d.md'])
+    expect(got.skipped.map((s) => s.reason)).toEqual([
+      'invalid_name',
+      'invalid_name',
+      'invalid_name',
+      'invalid_name',
+    ])
+  })
+
   it('NFC로 맞추면 같아지는 이름이 둘이면 뒤의 것을 넘긴다 (한 요청에 같은 경로가 실리지 않게)', async () => {
     const nfc = '한글.md'
     const nfd = nfc.normalize('NFD')
@@ -358,6 +377,76 @@ describe('동기화 흐름 (모의 서버)', () => {
     const summary = await runFolderSync(syncApi(api), link.id, await collectFolder(folder))
     expect(summary.created.sort()).toEqual(['긴 글.md', '짧.md'])
     expect(summary.tooLongToAnalyze).toEqual(['긴 글.md'])
+    expect(summary.analyzeNoteIds).toHaveLength(1)
+  })
+
+  it('폴더가 서버의 단계 한도를 넘는 파일은 보내지 않고 너무 깊은 파일로 보인다 (요청이 400이 되지 않는다)', async () => {
+    api = await startMock({ folderLink: true, syncLimits: { maxFolderDepth: 2 } })
+    const link = await api.call<NoteLink>('POST', '/note-links', { kind: 'folder', name: 'r' })
+    const folder = dir('r', [
+      file('위.md', '1'),
+      dir('가', [dir('나', [file('둘.md', '2'), dir('다', [file('셋.md', '3')])])]),
+    ])
+    const client = syncApi(api)
+    const summary = await runFolderSync(client, link.id, await collectFolder(folder))
+    expect(summary.created.sort()).toEqual(['가/나/둘.md', '위.md'])
+    expect(summary.skipped).toEqual([{ path: '가/나/다/셋.md', reason: 'too_deep' }])
+    expect(client.sent.flat().map((f) => f.path)).not.toContain('가/나/다/셋.md')
+    expect(summary.link).not.toBeNull()
+  })
+
+  it('한 요청에 새 폴더(주제)를 한도만큼만 실어 나눠 보낸다 (413이 되지 않는다)', async () => {
+    api = await startMock({ folderLink: true, syncLimits: { maxNewTopicsPerRequest: 3 } })
+    const link = await api.call<NoteLink>('POST', '/note-links', { kind: 'folder', name: 'r' })
+    // 과목 넷에 하위 폴더 하나씩: 새 주제 8개. 같은 폴더의 파일은 한 번만 센다
+    const subjects = ['가', '나', '다', '라'].map((s) =>
+      dir(s, [
+        file('요약.md', `${s} 요약`),
+        dir('주차', [file('1.md', `${s} 1`), file('2.md', `${s} 2`)]),
+      ]),
+    )
+    const client = syncApi(api)
+    const summary = await runFolderSync(client, link.id, await collectFolder(dir('r', subjects)))
+    expect(summary.created).toHaveLength(12)
+    const bodies = client.sent.filter((b) => b.some((f) => f.body !== undefined))
+    expect(bodies.length).toBeGreaterThan(1)
+    const seen = new Set<string>()
+    for (const files of bodies) {
+      const fresh = new Set<string>()
+      for (const f of files) {
+        const parts = f.path.split('/').slice(0, -1)
+        parts.forEach((_, i) => {
+          const folder = parts.slice(0, i + 1).join('/')
+          if (!seen.has(folder)) fresh.add(folder)
+        })
+      }
+      expect(fresh.size).toBeLessThanOrEqual(3)
+      fresh.forEach((f) => seen.add(f))
+    }
+  })
+
+  it('계정의 주제 수 한도에 닿으면 413으로 멈추고 끝내지 않는다', async () => {
+    api = await startMock({ folderLink: true, syncLimits: { maxTopics: 1 } })
+    const link = await api.call<NoteLink>('POST', '/note-links', { kind: 'folder', name: 'r' })
+    const client = syncApi(api)
+    const folder = dir('r', [dir('가', [file('1.md', '1')]), dir('나', [file('2.md', '2')])])
+    await expect(runFolderSync(client, link.id, await collectFolder(folder))).rejects.toThrow(
+      /413.*UPLOAD_LIMIT_EXCEEDED/,
+    )
+    expect(client.finished).toBe(0)
+  })
+
+  it('본문에 저장할 수 없는 글자가 있는 파일은 서버가 넘기고, 빈 파일은 분석에 맡기지 않는다', async () => {
+    api = await startMock({ folderLink: true })
+    const link = await api.call<NoteLink>('POST', '/note-links', { kind: 'folder', name: 'r' })
+    const folder = dir('r', [
+      file('utf16.txt', 'a\u0000b\u0000'),
+      file('빈.md', '  \n'),
+      file('정상.md', '정상'),
+    ])
+    const summary = await runFolderSync(syncApi(api), link.id, await collectFolder(folder))
+    expect(summary.created.sort()).toEqual(['빈.md', '정상.md'])
+    expect(summary.skipped).toEqual([{ path: 'utf16.txt', reason: 'unsupported_type' }])
     expect(summary.analyzeNoteIds).toHaveLength(1)
   })
 

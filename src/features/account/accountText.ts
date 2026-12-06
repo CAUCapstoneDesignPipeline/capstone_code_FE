@@ -23,6 +23,9 @@ export function exportDoneText(filename: string): string {
 
 export function exportErrorMessage(e: unknown): string {
   if (isApiError(e, 'UNAUTHENTICATED')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.'
+  // 받는 도중에 끊겼다: 서버가 zip을 쓰다 실패하면 오류 본문 없이 연결을 끊는다. 상태가 있으면 응답은 받기 시작했었다
+  if (isApiError(e, 'NETWORK_ERROR') && e.status > 0)
+    return '내려받는 도중 연결이 끊겨 파일을 저장하지 않았습니다. 다시 내려받아 주세요.'
   if (isApiError(e, 'NETWORK_ERROR'))
     return '서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
   return `노트를 내보내지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()

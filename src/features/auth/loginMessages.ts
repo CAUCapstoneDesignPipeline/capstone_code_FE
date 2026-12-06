@@ -12,6 +12,9 @@ export function loginErrorMessage(code: string): string {
   return LOGIN_ERROR_MESSAGES[code] ?? LOGIN_ERROR_MESSAGES.oauth_failed
 }
 
+/** 탈퇴가 끝난 뒤 로그인 전 화면에서 잠깐 보이는 안내 */
+export const ACCOUNT_DELETED_MESSAGE = '계정과 노트를 삭제했습니다.'
+
 /** 로그인 팝업이 앱 창에 로그인 완료를 알릴 때 쓰는 메시지 */
 export const LOGIN_DONE_MESSAGE = 'capstone:login-done'
 

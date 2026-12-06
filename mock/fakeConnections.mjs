@@ -14,6 +14,7 @@
 // 연결된 노트(source=folder)는 읽기 전용이다. 고치기(PUT /notes/{id})와 옮기기(PUT /notes/{id}/topic)는 409 NOTE_READ_ONLY이고 삭제는 된다.
 // 일괄 접수한 노트는 한 번에 하나씩 분석한다. 순서는 docs "일괄 분석 접수와 분석 순서"의 네 기준을 따른다.
 // 한 연결의 파일 한도(limits)는 createMockServer의 connections.syncLimits로 줄일 수 있다 (테스트).
+// 계정의 연결된 노트 수 한도(accountLinkedNotes)와 일괄 작업 대기 상한(batchMaxWaiting, --batch-max-waiting <n>)도 줄일 수 있다.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { createAnalogyFlag } from './fakeAnalogy.mjs'
@@ -28,7 +29,15 @@ export const DEFAULT_SYNC_LIMITS = {
   maxNotes: 5000,
   maxBodyChars: 1_000_000,
   maxAnalyzableChars: 50_000,
+  maxFolderDepth: 10,
+  maxNewTopicsPerRequest: 200,
+  maxTopics: 2000,
 }
+
+/** 계정의 연결된 노트 수 한도 시작값 (끊고 남긴 노트 포함, limits에 없다) */
+export const DEFAULT_ACCOUNT_LINKED_NOTES = 50_000
+/** 계정마다 대기·진행 중인 일괄 작업 수의 상한 시작값 (BE capstone.ai.batch.max-waiting) */
+export const DEFAULT_BATCH_MAX_WAITING = 1000
 
 const LINK_LIMIT = 10
 const LINK_NAME_MAX = 100
@@ -68,6 +77,8 @@ export function createConnectionFlags(now, on) {
  *   folder: ReturnType<typeof createAnalogyFlag> | null,
  *   noteCardLimit: number,
  *   syncLimits: typeof DEFAULT_SYNC_LIMITS,
+ *   accountLinkedNotes: number,
+ *   batchMaxWaiting: number,
  *   conversion: boolean,
  * }} ConnectionsConfig
  */
@@ -79,6 +90,8 @@ export function emptyConnectionsConfig() {
     folder: null,
     noteCardLimit: 1,
     syncLimits: { ...DEFAULT_SYNC_LIMITS },
+    accountLinkedNotes: DEFAULT_ACCOUNT_LINKED_NOTES,
+    batchMaxWaiting: DEFAULT_BATCH_MAX_WAITING,
     conversion: false,
   }
 }
@@ -112,20 +125,31 @@ function uniqueName(taken, name, ext = '') {
 }
 
 /**
- * 경로 형식 검사 (docs NoteLinkSyncFile.path). 문제가 없으면 null, 있으면 reason
- * @param {unknown} path
+ * 경로에 쓸 수 없는 글자: C0·C1 제어 문자, 줄·문단 구분자, 짝 없는 서로게이트, 형식 문자(U+200C·U+200D는 받는다)
  */
-function pathProblem(path) {
+const FORBIDDEN = /[\p{Cc}\p{Cs}\u2028\u2029]|(?![\u200c\u200d])\p{Cf}/u
+
+/**
+ * 경로 형식 검사 (docs NoteLinkSyncFile.path). 문제가 없으면 null, 있으면 reason
+ * @param {unknown} path @param {number} maxFolderDepth
+ */
+function pathProblem(path, maxFolderDepth) {
   if (typeof path !== 'string') return 'invalid'
   const p = nfc(path)
   if ([...p].length > PATH_MAX) return 'too_long'
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(p) || p.includes('\\')) return 'invalid'
+  if (FORBIDDEN.test(p) || p.includes('\\')) return 'invalid'
   if (p.startsWith('/') || p.endsWith('/')) return 'invalid'
   const segments = p.split('/')
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return 'invalid'
   if (segments.some((s) => [...s].length > SEGMENT_MAX)) return 'too_long'
+  if (segments.length - 1 > maxFolderDepth) return 'too_deep'
   return null
+}
+
+/** 본문을 글로 저장할 수 있는지. U+0000이나 짝 없는 서로게이트가 있으면 false (UTF-16 파일을 UTF-8로 읽은 경우) @param {string} body */
+function storable(body) {
+  // eslint-disable-next-line no-control-regex
+  return !/[\u0000\p{Cs}]/u.test(body)
 }
 
 /**
@@ -334,20 +358,31 @@ export function createConnections(deps, config) {
     const targets = ids
       ? ids.map((id) => /** @type {NoteLike} */ (notes.get(id)))
       : [...notes.values()]
-    let accepted = 0
-    for (const note of targets) {
-      // 빈 본문·50,000자 초과·이미 분석됨·이미 대기·진행 중인 노트는 넘어간다 (실패한 노트는 다시 대상이다)
+    // 빈 본문·50,000자 초과·이미 분석됨·이미 대기·진행 중인 노트는 넘어간다 (실패한 노트는 다시 대상이다)
+    const eligible = targets.filter((note) => {
       const state = stateOf(note)
-      if (state !== null && state !== 'failed') continue
-      queue.push({ noteId: note.id, seq: seq++ })
-      accepted++
-    }
+      return state === null || state === 'failed'
+    })
+    // 계정의 일괄 작업 대기 상한: 자리가 모자라면 최근에 고친 노트부터 받고 나머지는 넘어간다 (accepted에 세지 않는다)
+    // 끝났지만 아직 다음 노트로 넘어가지 않은 작업(current)은 세지 않는다
+    const currentNote = current === null ? undefined : notes.get(current)
+    const running = currentNote && stateOf(currentNote) === 'running' ? 1 : 0
+    const room = Math.max(0, config.batchMaxWaiting - queue.length - running)
+    const modified = (/** @type {NoteLike} */ note) =>
+      external.get(note.id)?.modifiedAt ?? note.updatedAt
+    const chosen =
+      eligible.length <= room
+        ? eligible
+        : [...eligible].sort((a, b) => modified(b).localeCompare(modified(a))).slice(0, room)
+    for (const note of chosen) queue.push({ noteId: note.id, seq: seq++ })
+    const accepted = chosen.length
     pump()
     return { accepted, progress: progress() }
   }
 
   // --- 예시 노트 ---
 
+  /** 이번 요청이 노트를 하나라도 넣었을 때만 201이다. 모두 같은 제목과 겹쳐 하나도 넣지 못하면 200, noteCount 0 */
   function installExamples() {
     if (exampleNotes.size > 0) return { status: 200, body: { noteCount: exampleNotes.size } }
     for (const set of EXAMPLE_NOTE_SETS) {
@@ -374,7 +409,7 @@ export function createConnections(deps, config) {
         exampleNotes.add(note.id)
       }
     }
-    return { status: 201, body: { noteCount: exampleNotes.size } }
+    return { status: exampleNotes.size > 0 ? 201 : 200, body: { noteCount: exampleNotes.size } }
   }
 
   function deleteExamples() {
@@ -514,6 +549,34 @@ export function createConnections(deps, config) {
     return null
   }
 
+  /** 이 경로들의 노트를 만들 때 새로 생길 주제 수 (같은 부모의 같은 이름 주제는 그대로 쓴다) @param {string[]} paths */
+  function countNewTopics(paths) {
+    /** 새로 생길 폴더 경로 */
+    const fresh = new Set()
+    for (const path of paths) {
+      /** @type {string | null} */
+      let parentId = null
+      let missing = false
+      let key = ''
+      for (const folder of path.split('/').slice(0, -1)) {
+        const name = nfc(folder).trim()
+        key += `/${name}`
+        if (!missing) {
+          /** @type {TopicLike | undefined} */
+          const found = childrenOf(parentId).find((t) => t.name === name)
+          if (found) {
+            parentId = found.id
+            continue
+          }
+          // 없는 주제 아래는 모두 새 주제다
+          missing = true
+        }
+        fresh.add(key)
+      }
+    }
+    return fresh.size
+  }
+
   /** @param {string} linkId @returns {Map<string, string>} 경로 → 노트 id */
   function notesOfLink(linkId) {
     return new Map(
@@ -544,7 +607,7 @@ export function createConnections(deps, config) {
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
         throw invalid(field, 'invalid', '파일 정보가 올바르지 않습니다.')
       const file = /** @type {Record<string, unknown>} */ (raw)
-      const problem = pathProblem(file.path)
+      const problem = pathProblem(file.path, limits.maxFolderDepth)
       if (problem) throw invalid(`${field}.path`, problem, '경로가 올바르지 않습니다.')
       const path = nfc(/** @type {string} */ (file.path))
       if (seenPaths.has(path))
@@ -564,23 +627,38 @@ export function createConnections(deps, config) {
       })
     })
 
-    // 노트 수 한도: 새 노트를 만들면 넘게 되는 요청은 하나도 반영하지 않는다
+    // 노트·주제 수 한도: 새 노트나 새 주제를 만들면 넘게 되는 요청은 하나도 반영하지 않는다
     const byPath = notesOfLink(linkId)
-    const creating = parsed.filter((f) => {
-      const segments = f.path.split('/')
-      return (
+    const creating = parsed.filter(
+      (f) =>
         !byPath.has(f.path) &&
-        skipReason(segments) === null &&
+        skipReason(f.path.split('/')) === null &&
         f.body !== undefined &&
-        [...f.body].length <= limits.maxBodyChars
-      )
-    }).length
-    if (byPath.size + creating > limits.maxNotes)
+        storable(f.body) &&
+        [...f.body].length <= limits.maxBodyChars,
+    )
+    if (byPath.size + creating.length > limits.maxNotes)
       throw new HttpError(
         413,
         'UPLOAD_LIMIT_EXCEEDED',
-        '연결 하나에 둘 수 있는 노트 수를 넘었습니다.',
+        '연결 하나에 넣을 수 있는 노트 수를 넘었습니다.',
       )
+    // 연결을 끊고 남긴 노트도 센다
+    if (external.size + creating.length > config.accountLinkedNotes)
+      throw new HttpError(
+        413,
+        'UPLOAD_LIMIT_EXCEEDED',
+        '연결한 폴더에서 넣을 수 있는 노트 수를 넘었습니다.',
+      )
+    const newTopics = countNewTopics(creating.map((f) => f.path))
+    if (newTopics > limits.maxNewTopicsPerRequest)
+      throw new HttpError(
+        413,
+        'UPLOAD_LIMIT_EXCEEDED',
+        '한 번에 만들 수 있는 주제 수를 넘었습니다. 파일을 나눠 보내세요.',
+      )
+    if (newTopics > 0 && topics.size + newTopics > limits.maxTopics)
+      throw new HttpError(413, 'UPLOAD_LIMIT_EXCEEDED', '계정에 만들 수 있는 주제 수를 넘었습니다.')
 
     return {
       results: parsed.map((f) => applyFile(link, byPath, f)),
@@ -608,6 +686,9 @@ export function createConnections(deps, config) {
         return { path: f.path, status: 'unchanged', noteId: existingId }
       }
       if (f.body === undefined) return { path: f.path, status: 'needs_body', noteId: existingId }
+      // 글로 저장할 수 없는 본문은 그 파일만 넘긴다
+      if (!storable(f.body))
+        return { path: f.path, status: 'skipped', reason: 'unsupported_type', noteId: existingId }
       if ([...f.body].length > limits.maxBodyChars)
         return { path: f.path, status: 'skipped', reason: 'too_large', noteId: existingId }
       const note = /** @type {NoteLike} */ (notes.get(existingId))
@@ -624,6 +705,7 @@ export function createConnections(deps, config) {
     }
 
     if (f.body === undefined) return { path: f.path, status: 'needs_body' }
+    if (!storable(f.body)) return { path: f.path, status: 'skipped', reason: 'unsupported_type' }
     if ([...f.body].length > limits.maxBodyChars)
       return { path: f.path, status: 'skipped', reason: 'too_large' }
 

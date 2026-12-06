@@ -64,12 +64,15 @@ describe('읽기 전용 노트의 주제 옮기기', () => {
     const html = render(linked, true)
     expect(html).toMatch(/<button[^>]*disabled=""/)
     expect(html).toContain('옮길 수 없음')
+    // 열리지 않는 선택 상자에는 펼침 화살표를 두지 않는다
+    expect(html).not.toContain('chevron-down')
   })
 
   it('직접 쓴 노트의 주제 선택 상자는 그대로다', () => {
     expect(render(manual)).toBe(render(manual, false))
     expect(render(manual)).not.toMatch(/disabled=""/)
     expect(render(manual)).toContain('다른 주제로 옮기기')
+    expect(render(manual)).toContain('chevron-down')
   })
 
   it('서버가 409 NOTE_READ_ONLY를 주면 원래 앱에서 고치라고 안내한다', () => {

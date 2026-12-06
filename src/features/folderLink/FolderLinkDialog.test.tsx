@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ApiError, type NoteLink } from '../../api'
 import { keys } from '../../data/queries'
 import { FolderLinkDialog, ResultStep } from './FolderLinkDialog'
-import { FOLDER_LINK_NOTICE, syncErrorMessage } from './folderLinkText'
+import { FOLDER_LINK_NOTICE, retriedAnalysis, syncErrorMessage } from './folderLinkText'
 import type { SyncSummary } from './folderSync'
 
 const link: NoteLink = {
@@ -93,7 +93,7 @@ describe('폴더 연결 대화 상자', () => {
       <ResultStep
         name="강의 노트"
         summary={summary}
-        analysis={{ kind: 'accepted', count: 2 }}
+        analysis={{ kind: 'accepted', count: 2, requested: 2 }}
         onDone={() => {}}
       />,
     )
@@ -106,6 +106,73 @@ describe('폴더 연결 대화 상자', () => {
     expect(html).toContain('노트 2개를 분석에 맡겼습니다')
     expect(html).toContain('형식이 맞지 않는 파일 3개는 읽지 않았습니다')
     expect(html).not.toContain('동기화를 끝내지 않았습니다')
+    expect(html).not.toContain('나머지 다시 맡기기')
+  })
+
+  it('깊은 폴더의 파일과 저장할 수 없는 글자가 있는 파일은 이유와 안내를 보인다', () => {
+    const summary: SyncSummary = {
+      link: { ...link, lastSyncedAt: '2026-03-02T01:00:00Z' },
+      created: ['a.md'],
+      updated: [],
+      unchangedCount: 0,
+      skipped: [
+        { path: '1/2/3/4/5/6/7/8/9/10/11/깊은 메모.md', reason: 'too_deep' },
+        { path: '한글 메모.txt', reason: 'unsupported_type' },
+      ],
+      tooLongToAnalyze: [],
+      ignoredCount: 0,
+      missingCount: 0,
+      unreadCount: 0,
+      analyzeNoteIds: ['n1'],
+    }
+    const html = renderToStaticMarkup(
+      <ResultStep
+        name="강의 노트"
+        summary={summary}
+        analysis={{ kind: 'accepted', count: 1, requested: 1 }}
+        onDone={() => {}}
+      />,
+    )
+    expect(html).toContain('폴더가 너무 깊은 파일</span>')
+    expect(html).toContain('폴더가 너무 깊은 파일 1개는 받지 않았습니다')
+    expect(html).toContain('본문에 저장할 수 없는 글자가 있음')
+    expect(html).toContain('UTF-8로 다시 저장한 뒤')
+  })
+
+  it('대기 상한 때문에 일부만 맡겼으면 그 수와 나머지 다시 맡기기를 보인다', () => {
+    const summary: SyncSummary = {
+      link: { ...link, lastSyncedAt: '2026-03-02T01:00:00Z' },
+      created: ['a.md', 'b.md', 'c.md'],
+      updated: [],
+      unchangedCount: 0,
+      skipped: [],
+      tooLongToAnalyze: [],
+      ignoredCount: 0,
+      missingCount: 0,
+      unreadCount: 0,
+      analyzeNoteIds: ['n1', 'n2', 'n3'],
+    }
+    const html = renderToStaticMarkup(
+      <ResultStep
+        name="강의 노트"
+        summary={summary}
+        analysis={{ kind: 'accepted', count: 1, requested: 3 }}
+        onDone={() => {}}
+        onRetryAnalysis={() => {}}
+      />,
+    )
+    expect(html).toContain('노트 3개 가운데 1개만 분석에 맡겼습니다')
+    expect(html).toContain('나머지 다시 맡기기')
+    // 다시 보내면 앞에서 맡긴 노트는 서버가 넘기므로 이번에 받은 수를 더한다
+    expect(
+      retriedAnalysis(
+        { kind: 'accepted', count: 1, requested: 3 },
+        { kind: 'accepted', count: 2, requested: 3 },
+      ),
+    ).toEqual({ kind: 'accepted', count: 3, requested: 3 })
+    expect(
+      retriedAnalysis({ kind: 'accepted', count: 1, requested: 3 }, { kind: 'unavailable' }),
+    ).toEqual({ kind: 'unavailable' })
   })
 
   it('읽지 못한 파일이 있어 끝내지 않았으면 사라진 노트 수를 보이지 않고 그 까닭을 알린다', () => {
@@ -139,6 +206,18 @@ describe('폴더 연결 대화 상자', () => {
     const err = (code: string) => new ApiError(code as never, '서버 문구', 409)
     expect(syncErrorMessage(err('NOTE_LINK_SYNC_CONFLICT'))).toContain('다시 동기화하기 시작해')
     expect(syncErrorMessage(err('NOTE_LINK_LIMIT_EXCEEDED'))).toContain('10개까지')
-    expect(syncErrorMessage(err('UPLOAD_LIMIT_EXCEEDED'))).toContain('노트 수를 넘었습니다')
+    // 413은 연결의 노트 수, 계정의 주제 수·연결된 노트 수 한도다. 어느 것인지는 서버 문구로 보인다
+    const limit = new ApiError(
+      'UPLOAD_LIMIT_EXCEEDED',
+      '계정에 만들 수 있는 주제 수를 넘었습니다.',
+      413,
+    )
+    expect(syncErrorMessage(limit)).toContain('한도에 닿아 동기화를 멈췄습니다')
+    expect(syncErrorMessage(limit)).toContain('계정에 만들 수 있는 주제 수를 넘었습니다.')
+    expect(syncErrorMessage(limit)).toContain('그때까지 들어온 노트는 남아 있습니다')
+    const deep = new ApiError('VALIDATION_FAILED', '파일 경로가 올바르지 않습니다.', 400, {
+      fields: [{ field: 'files[0].path', reason: 'too_deep' }],
+    })
+    expect(syncErrorMessage(deep)).toContain('폴더가 너무 깊은 파일이 있어')
   })
 })

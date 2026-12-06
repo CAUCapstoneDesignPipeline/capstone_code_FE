@@ -473,6 +473,7 @@ export function LinkedNoteNotice({ note }: { note: Note }) {
   if (note.externalMissing) {
     return (
       <Banner
+        className="keep-all"
         kind="alert"
         title="연결한 폴더에서 이 파일이 보이지 않습니다"
         description={`${path} · 마지막으로 다시 연결했을 때 파일이 없었습니다. 노트와 분석 결과는 그대로 둡니다.`}
@@ -482,6 +483,7 @@ export function LinkedNoteNotice({ note }: { note: Note }) {
   if (!note.linkId) {
     return (
       <Banner
+        className="keep-all"
         kind="info"
         title="연결을 끊고 남긴 노트입니다"
         description={`${path} · 폴더에서 읽어 온 노트라 여기서는 고칠 수 없습니다.`}
@@ -490,6 +492,7 @@ export function LinkedNoteNotice({ note }: { note: Note }) {
   }
   return (
     <Banner
+      className="keep-all"
       kind="info"
       title="폴더에서 읽어 온 노트입니다"
       description={`${path} · 여기서는 고칠 수 없습니다. 원래 쓰던 앱에서 고친 뒤 다시 연결하면 반영됩니다.`}

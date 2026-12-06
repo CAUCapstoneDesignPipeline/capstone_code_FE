@@ -122,6 +122,16 @@
   color: var(--color-ink-muted);
 }
 
+/* 고르지 않은 칸: 체크 자리에 빈 동그라미 (점은 선택 표시로 읽혀 쓰지 않는다) */
+.choiceEmpty {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--layout-icon);
+  height: var(--layout-icon);
+  border: 1px solid var(--color-ink-muted);
+  border-radius: 50%;
+}
+
 .choiceText {
   display: flex;
   flex: 1;

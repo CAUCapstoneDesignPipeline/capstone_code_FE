@@ -149,6 +149,9 @@ describe('연결 끊기 확인 창', () => {
     expect(html).toContain('읽기 전용으로 남고')
     expect(html).toContain('되돌릴 수 없고')
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>.*?남기기/)
+    // 고르지 않은 쪽은 점이 아니라 빈 동그라미라 선택 표시로 읽히지 않는다
+    expect(html).not.toContain('Icon/dot')
+    expect(html.match(/Icon\/check/g)).toHaveLength(1)
   })
 
   it('처음에는 남기는 쪽이 골라져 있고, 고른 처리에 따라 버튼 문구가 바뀐다', () => {
@@ -241,7 +244,13 @@ describe('내보내기 창', () => {
   })
 
   it('네트워크 오류와 만료를 error.code로 가른다', () => {
-    expect(exportErrorMessage(apiError('NETWORK_ERROR'))).toContain('연결하지 못했습니다')
+    expect(
+      exportErrorMessage(new ApiError('NETWORK_ERROR', '서버에 연결할 수 없습니다.', 0)),
+    ).toContain('연결하지 못했습니다')
+    // 받기 시작한 뒤 끊겼다 (서버가 zip을 쓰다 실패하면 오류 본문 없이 끊는다)
+    expect(
+      exportErrorMessage(new ApiError('NETWORK_ERROR', '받는 도중 연결이 끊겼습니다.', 200)),
+    ).toContain('내려받는 도중 연결이 끊겨')
     expect(exportErrorMessage(apiError('UNAUTHENTICATED'))).toContain('로그인')
   })
 })

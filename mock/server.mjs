@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --fail-account-delete --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --note-card-limit 1 --conversion]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --note-card-limit 1 --conversion]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -15,6 +15,8 @@
 //   --fail-note-save: 노트 저장(PUT /notes/{id})이 모두 500 INTERNAL. 카드를 넣은 뒤 저장이 실패하는 경우
 //   (카드 위 "아직 저장되지 않았어요" → 다시 시도)를 볼 때 쓴다 (Issue #43).
 //   --fail-export: 내보내기(GET /account/export)가 모두 500 INTERNAL (내보내기 창의 실패 안내와 다시 내려받기를 볼 때 쓴다, docs #63).
+//   --cut-export: 내보내기가 200으로 받기 시작한 뒤 중간에 끊긴다 (zip을 쓰는 도중 실패하면 서버가 오류 본문 없이 연결을 끊는다, docs #65).
+//   --batch-max-waiting <n>: 계정의 일괄 분석 대기 상한 (기본 1000). 줄이면 일괄 접수가 일부만 받는다(accepted가 대상보다 적다).
 //   --fail-account-delete: 탈퇴(POST /account/delete)가 모두 500 INTERNAL. 확인 문구를 맞게 넣어도 계정은 그대로 남는다.
 //   --chat-off: 추천 챗봇이 503 AI_UNAVAILABLE. 챗봇에 '끊김'이 든 질문을 보내면 답 중간에 CHAT_INTERRUPTED로 끊긴다.
 //   챗봇 413(CHAT_INPUT_TOO_LARGE)은 카드와 대화가 60,000자를 넘을 때다.
@@ -51,6 +53,8 @@ import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat
 import { createAnalogyFlag, seedAnalogyDemo } from './fakeAnalogy.mjs'
 import { createReminderFlag, seedReminderDemo } from './fakeReminder.mjs'
 import {
+  DEFAULT_ACCOUNT_LINKED_NOTES,
+  DEFAULT_BATCH_MAX_WAITING,
   DEFAULT_SYNC_LIMITS,
   createConnectionFlags,
   createConnections,
@@ -70,8 +74,8 @@ import { HttpError, invalid, notFound } from './httpError.mjs'
  * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, termYear?: number, term?: TermName, createdAt: string }} Topic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number, createdAt: string, updatedAt: string }} Note
  * stream이 있으면 본문 대신 SSE 이벤트를 차례로 보낸다 (추천 챗봇).
- * raw가 있으면 JSON 대신 파일을 보낸다 (내보내기 zip, 내려받기).
- * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[], raw?: { contentType: string, body: Buffer, headers: Record<string, string> } }} Reply
+ * raw가 있으면 JSON 대신 파일을 보낸다 (내보내기 zip, 내려받기). raw.cut이면 앞부분만 보내고 연결을 끊는다 (--cut-export).
+ * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[], raw?: { contentType: string, body: Buffer, headers: Record<string, string>, cut?: boolean } }} Reply
  */
 
 const NAME_MAX = 50
@@ -633,6 +637,9 @@ export function createStore(
       conn.noteDeleted(id)
     },
 
+    /** --cut-export: 내보내기를 보내는 도중 끊는다 */
+    cutExport: () => analysisOptions?.cutExport === true,
+
     /** --fail-export·--fail-account-delete: 내보내기·탈퇴를 서버 오류로 끝낸다 @param {'export' | 'delete'} kind */
     failAccount(kind) {
       if (kind === 'export' && analysisOptions?.failExport)
@@ -1148,6 +1155,9 @@ function route(
   const connected =
     store.connections.route({ method, parts, params, body }) ??
     store.connections.routeSync({ method, parts, body })
+  // --cut-export: zip을 쓰는 도중 실패한 것처럼 앞부분만 보내고 연결을 끊는다 (오류 본문 없음, docs "내보내기")
+  if (connected?.raw && resource === 'account' && store.cutExport())
+    return { ...connected, raw: { ...connected.raw, cut: true } }
   if (connected) return connected
 
   // 가져오기 변환 (계약 /source-files, /conversions). --conversion이 아니면 경로가 없다(404)
@@ -1316,8 +1326,9 @@ async function readBody(req, multipart = false) {
  * analogy: --analogy (비슷한 개념 추천, fakeAnalogy.mjs). 없으면 이 기능이 생기기 전과 응답이 같다
  * reminder: --reminder (전에 배운 내용 알림, fakeReminder.mjs). 없으면 이 기능이 생기기 전과 응답이 같다. 있으면 돌려 주는 서버에 reminderEvents()(쌓인 열람 기록)가 붙는다
  * connectionsHome·folderLink·noteCardLimit·conversion·syncLimits: 연결한 노트 (docs #63, fakeConnections.mjs·fakeConversion.mjs). 없으면 만드는 경로가 404라 이 기능이 생기기 전과 응답이 같다.
- *   syncLimits는 동기화 한도(NoteLinkSyncLimits)를 줄여 쓸 때다 (테스트)
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS> }} [options]
+ *   syncLimits는 동기화 한도(NoteLinkSyncLimits)를 줄여 쓸 때다 (테스트). accountLinkedNotes는 계정의 연결된 노트 수 한도,
+ *   batchMaxWaiting은 계정의 일괄 분석 대기 상한이다 (docs #65)
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1333,6 +1344,8 @@ export function createMockServer({
   noteCardLimit = 1,
   conversion: conversionOn = false,
   syncLimits,
+  accountLinkedNotes = DEFAULT_ACCOUNT_LINKED_NOTES,
+  batchMaxWaiting = DEFAULT_BATCH_MAX_WAITING,
 } = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
@@ -1342,6 +1355,8 @@ export function createMockServer({
     ...createConnectionFlags(now, { home: connectionsHome, folder: folderLink }),
     noteCardLimit,
     syncLimits: { ...DEFAULT_SYNC_LIMITS, ...syncLimits },
+    accountLinkedNotes,
+    batchMaxWaiting,
     conversion: conversionOn,
   }
   const store = createStore(analysis, analogy, connections)
@@ -1452,8 +1467,20 @@ export function createMockServer({
       return
     }
     if (reply.raw) {
-      res.writeHead(reply.status, { 'Content-Type': reply.raw.contentType, ...reply.raw.headers })
-      res.end(reply.raw.body)
+      const { contentType, headers, body, cut } = reply.raw
+      if (cut) {
+        // 길이를 알린 뒤 절반만 보내고 끊는다. 받는 쪽은 본문을 끝까지 읽지 못한다
+        res.writeHead(reply.status, {
+          'Content-Type': contentType,
+          'Content-Length': String(body.length + 1),
+          ...headers,
+        })
+        res.write(body.subarray(0, Math.floor(body.length / 2)))
+        setTimeout(() => res.destroy(), 10).unref?.()
+        return
+      }
+      res.writeHead(reply.status, { 'Content-Type': contentType, ...headers })
+      res.end(body)
       return
     }
     if (reply.body === undefined) {
@@ -1491,6 +1518,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     failFeedback: argv.includes('--fail-feedback'),
     failNoteSave: argv.includes('--fail-note-save'),
     failExport: argv.includes('--fail-export'),
+    cutExport: argv.includes('--cut-export'),
     failAccountDelete: argv.includes('--fail-account-delete'),
   }
   const graphV2At = argv.indexOf('--graph-v2-demo')
@@ -1525,6 +1553,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     folderLink: argv.includes('--folder-link'),
     noteCardLimit: cardLimit,
     conversion: argv.includes('--conversion'),
+    batchMaxWaiting: numberArg(argv, 'batch-max-waiting', DEFAULT_BATCH_MAX_WAITING),
     developer: argv.includes('--developer-empty')
       ? 'empty'
       : argv.includes('--developer-demo')

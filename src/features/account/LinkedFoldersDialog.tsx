@@ -22,6 +22,7 @@ export function LinkedFoldersDialog({ onClose }: { onClose: () => void }) {
   const list = links.data ?? []
   return (
     <ConfirmDialog
+      className="keep-all"
       title="연결한 폴더"
       description="연결을 끊으면 그 연결에서 온 노트와 분석 결과를 남길지 지울지 고를 수 있습니다."
       onCancel={onClose}

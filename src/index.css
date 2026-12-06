@@ -234,6 +234,12 @@ a {
   color: var(--color-accent-link);
 }
 
+/* 좁은 화면에서 한국어 낱말 가운데서 줄이 바뀌지 않게 하는 안내 상자용. 긴 영문 경로는 넘칠 때만 끊는다 */
+.keep-all {
+  overflow-wrap: break-word;
+  word-break: keep-all;
+}
+
 /*
  * 화면 낭독기만 읽는 숨김 글자. position: absolute라 가장 가까운 기준 요소(position이 있는 조상) 안에 놓인다.
  * 스크롤 영역 안에 쓸 때는 그 영역에 position: relative를 주어야 문서 높이가 늘지 않는다 (#135).

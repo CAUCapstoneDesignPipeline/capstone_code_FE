@@ -62,6 +62,8 @@
   - `--fail-feedback`: 추천 카드의 답(feedback)이 모두 500 `INTERNAL` (노트에 끌어다 놓은 뒤 '이해함'을 못 보낸 경우)
   - `--fail-note-save`: 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL` (카드를 넣은 뒤 저장이 실패한 경우)
   - `--fail-export` · `--fail-account-delete`: 내보내기(`GET /account/export`)·탈퇴(`POST /account/delete`)가 모두 500 `INTERNAL` (내보내기 창의 실패 안내, 탈퇴 실패 뒤 계정이 그대로인지)
+  - `--cut-export`: 내보내기가 받기 시작한 뒤 중간에 끊김 (서버가 zip을 쓰다 실패한 경우, 끊긴 받기 안내)
+  - `--batch-max-waiting <n>`: 계정의 일괄 분석 대기 상한(기본 1000). 줄이면 일괄 접수가 일부만 받는다
   - `--delay <ms>`: 모든 응답을 늦춤 (저장 중·요청 겹침 확인)
 - 끝내기 전에 반드시: `npm run typecheck && npm test && npm run lint`
 - 실제 BE(`be` main)에는 그래프·추천·변환 API가 없다(분석도 항상 503, Galaxy는 아래 예외). 그래서 "실제 BE에서 동작 확인"이라고 보고하지 않는다. mock에서 확인한 시나리오를 적는다.

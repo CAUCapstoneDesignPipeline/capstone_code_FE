@@ -20,7 +20,7 @@ describe('노트 삭제 확인 문구', () => {
     expect(noteDeleteDescription(true)).toBe(
       '삭제한 노트는 되돌릴 수 없습니다. 이 노트는 추천의 근거로 쓰였습니다. 삭제하면 그 추천은 근거를 잃습니다.',
     )
-    expect(noteDeleteDescription(false)).toContain('추천의 근거로 쓰였다면')
+    expect(noteDeleteDescription(false)).toContain('추천의 근거로 쓰인 노트라면')
     expect(noteDeleteDescription(false)).toContain('근거를 잃습니다')
   })
 })

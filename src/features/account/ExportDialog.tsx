@@ -33,6 +33,7 @@ export function ExportDialogView(props: ViewProps) {
   const { includeLinked, onIncludeLinkedChange, pending, error, onConfirm, onCancel } = props
   return (
     <ConfirmDialog
+      className="keep-all"
       title={EXPORT_TITLE}
       description={EXPORT_DESCRIPTION}
       confirmLabel={error ? '다시 내려받기' : '내려받기'}

@@ -20,6 +20,7 @@ export function NoteDeleteDialog({
 }: DialogProps) {
   return (
     <ConfirmDialog
+      className="keep-all"
       title={`'${title}' 노트를 삭제할까요?`}
       description={noteDeleteDescription(usedAsEvidence)}
       confirmLabel="삭제"

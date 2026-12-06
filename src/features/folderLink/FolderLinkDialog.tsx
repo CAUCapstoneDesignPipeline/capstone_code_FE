@@ -25,7 +25,9 @@ import {
   LINK_NAME_MAX,
   linkMeta,
   NOTE_LINK_LIMIT,
+  retriedAnalysis,
   syncErrorMessage,
+  type AnalysisOutcome,
 } from './folderLinkText'
 import {
   ANALYSIS_BATCH_MAX,
@@ -55,13 +57,6 @@ type Step =
   | { kind: 'running'; name: string; progress: SyncProgress | { phase: 'reading'; done: number } }
   | { kind: 'done'; name: string; summary: SyncSummary; analysis: AnalysisOutcome }
 
-/** 끝난 뒤 일괄 분석 접수의 결과 */
-type AnalysisOutcome =
-  | { kind: 'none' }
-  | { kind: 'accepted'; count: number }
-  | { kind: 'unavailable' }
-  | { kind: 'failed'; message: string }
-
 interface Props {
   onClose: () => void
   /** 폴더를 읽을 수 없는 브라우저에서 여러 파일 가져오기를 연다 */
@@ -87,7 +82,7 @@ export function FolderLinkDialog({ onClose, onOpenImport }: Props) {
   return (
     <dialog
       ref={ref}
-      className={importStyles.dialog}
+      className={`${importStyles.dialog} keep-all`}
       aria-labelledby="folder-link-title"
       onCancel={(e) => {
         e.preventDefault()
@@ -128,7 +123,7 @@ function FolderLinkSteps({
       for (const ids of chunk(noteIds, ANALYSIS_BATCH_MAX)) {
         count += (await analysisBatch.mutateAsync(ids)).accepted
       }
-      return { kind: 'accepted', count }
+      return { kind: 'accepted', count, requested: noteIds.length }
     } catch (e) {
       if (isApiError(e, 'AI_UNAVAILABLE')) return { kind: 'unavailable' }
       return { kind: 'failed', message: e instanceof Error ? e.message : '' }
@@ -201,6 +196,12 @@ function FolderLinkSteps({
         summary={step.summary}
         analysis={step.analysis}
         onDone={onClose}
+        retrying={analysisBatch.isPending}
+        onRetryAnalysis={() =>
+          void requestAnalysis(step.summary.analyzeNoteIds).then((again) =>
+            setStep({ ...step, analysis: retriedAnalysis(step.analysis, again) }),
+          )
+        }
       />
     )
   if (step.kind === 'confirmName') {
@@ -357,6 +358,8 @@ function analysisLine(analysis: AnalysisOutcome): string | null {
     case 'none':
       return null
     case 'accepted':
+      if (analysis.count < analysis.requested)
+        return `노트 ${analysis.requested}개 가운데 ${analysis.count}개만 분석에 맡겼습니다. 기다리는 분석이 많아 나머지는 맡기지 못했습니다. 앞의 분석이 끝난 뒤 다시 맡겨 주세요.`
       return analysis.count > 0
         ? `노트 ${analysis.count}개를 분석에 맡겼습니다. 끝나면 찾은 연결이 추천으로 옵니다.`
         : '분석할 새 노트가 없습니다.'
@@ -373,11 +376,17 @@ export function ResultStep({
   summary,
   analysis,
   onDone,
+  retrying = false,
+  onRetryAnalysis,
 }: {
   name: string
   summary: SyncSummary
   analysis: AnalysisOutcome
   onDone: () => void
+  /** 나머지를 다시 맡기는 중 */
+  retrying?: boolean
+  /** 대기 상한 때문에 일부만 맡겼을 때 같은 노트를 다시 보낸다 (이미 기다리는 노트는 서버가 넘긴다) */
+  onRetryAnalysis?: () => void
 }) {
   const counts: [string, number][] = [
     ['새로 들어온 노트', summary.created.length],
@@ -387,6 +396,9 @@ export function ResultStep({
   ]
   if (summary.missingCount !== null) counts.push(['바깥에서 사라진 노트', summary.missingCount])
   const line = analysisLine(analysis)
+  const partial = analysis.kind === 'accepted' && analysis.count < analysis.requested
+  const tooDeep = summary.skipped.filter((s) => s.reason === 'too_deep').length
+  const unstorable = summary.skipped.filter((s) => s.reason === 'unsupported_type').length
   return (
     <>
       <h2 id="folder-link-title" className={importStyles.title}>
@@ -419,6 +431,18 @@ export function ResultStep({
           사라진 노트는 지우지 않고 표시만 해 둡니다. 노트와 분석 결과는 그대로입니다.
         </p>
       )}
+      {tooDeep > 0 && (
+        <p className={importStyles.caption}>
+          폴더가 너무 깊은 파일 {tooDeep}개는 받지 않았습니다. 그 파일이 든 하위 폴더를 따로
+          연결하면 들어옵니다.
+        </p>
+      )}
+      {unstorable > 0 && (
+        <p className={importStyles.caption}>
+          본문에 저장할 수 없는 글자가 있는 파일 {unstorable}개는 넘겼습니다. UTF-8로 다시 저장한 뒤
+          다시 연결하면 들어옵니다.
+        </p>
+      )}
       {summary.ignoredCount > 0 && (
         <p className={importStyles.caption}>
           형식이 맞지 않는 파일 {summary.ignoredCount}개는 읽지 않았습니다.
@@ -441,6 +465,11 @@ export function ResultStep({
         </section>
       )}
       <div className={importStyles.actions}>
+        {partial && onRetryAnalysis && (
+          <Button variant="secondary" disabled={retrying} onClick={onRetryAnalysis}>
+            나머지 다시 맡기기
+          </Button>
+        )}
         <Button onClick={onDone} autoFocus>
           확인
         </Button>
