@@ -57,6 +57,7 @@
   - `--chat-off`: 추천 챗봇 503. 챗봇 질문에 `끊김`을 넣으면 답 중간에 `CHAT_INTERRUPTED`
   - `--galaxy-demo`: Galaxy 그래프(`GET /graph/topics`, 계약 `TopicGraph` · BE #143)·검색(`GET /graph/search`, 계약 `GraphSearch` · BE #144)과 데모 주제·노트("이해 안 됨" 키워드 포함). 없으면 이 경로는 404라 그래프 화면이 페이지 그래프로 돌아간다
   - `--analogy`: 비슷한 개념 추천(docs #55 제안). `analogyEnabled: true`, 추천에 `kind=analogy` 카드 3장(가짜 노트 5개 자동 생성), 그래프 v2 연결의 `kind`·`analogy`, 플래그 `analogy`(`audience`), `--developer-demo`의 실행 기록. 플래그를 끄면 옵션이 없을 때와 같다 (`mock/fakeAnalogy.mjs`)
+  - `--reminder`: 전에 배운 내용 알림(docs #59 제안). `reminderEnabled: true`, 가짜 노트 6개(알림이 있는 노트 둘), `GET /notes/{id}/reminders`·`POST /reminders/dismissals`·`POST /reminders/events`(열람 기록은 메모리에 쌓임), 플래그 `reminder`(`audience`). 플래그를 끄면 조회는 빈 목록, 나머지 둘은 404이고 옵션이 없으면 새 경로 셋은 404다 (`mock/fakeReminder.mjs`)
   - `--fail-feedback`: 추천 카드의 답(feedback)이 모두 500 `INTERNAL` (노트에 끌어다 놓은 뒤 '이해함'을 못 보낸 경우)
   - `--fail-note-save`: 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL` (카드를 넣은 뒤 저장이 실패한 경우)
   - `--delay <ms>`: 모든 응답을 늦춤 (저장 중·요청 겹침 확인)

@@ -34,6 +34,15 @@ describe('기능 플래그를 바꾼 뒤 다시 받는 것', () => {
     ).toEqual([feature('graph_v2', true), feature('analogy', false)])
   })
 
+  it('전에 배운 내용 알림을 바꾸면 노트의 알림만 더 다시 받는다 (추천·그래프는 그대로)', () => {
+    qc.setQueryData(keys.noteReminders('n1'), { noteId: 'n1', noteVersion: null, items: [] })
+    afterDeveloperFeatureSet(qc, 'dev', feature('reminder', true))
+    expect(stale(keys.features)).toBe(true)
+    expect(stale(keys.noteReminders('n1'))).toBe(true)
+    expect(stale(keys.openRecommendations)).toBe(false)
+    expect(stale(keys.bridges)).toBe(false)
+  })
+
   it.each(['graph_v2', 'graph_v2_sand', 'graph_v2_starfield'])(
     '%s를 바꾸면 기능 플래그만 다시 받는다',
     (key) => {

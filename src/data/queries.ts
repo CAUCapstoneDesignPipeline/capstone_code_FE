@@ -12,10 +12,12 @@ import {
   createTopic,
   deleteNote,
   deleteTopic,
+  dismissReminderKeyword,
   getNote,
   getBridgeGraph,
   getCapabilities,
   getFeatures,
+  isReminderEnabled,
   getGraph,
   getNoteAnalysis,
   requestNoteAnalysis,
@@ -25,12 +27,14 @@ import {
   isApiError,
   listDeveloperFeatures,
   searchGraph,
+  listNoteReminders,
   listNotes,
   listTopics,
   moveNote,
   onSessionChange,
   moveTopic,
   orderConflictCurrent,
+  recordReminderEvent,
   reorderTopics,
   requestRecommendationJob,
   sendRecommendationFeedback,
@@ -46,6 +50,7 @@ import {
   type NoteSummary,
   type Recommendation,
   type RecommendationJob,
+  type ReminderEventRequest,
   type Topic,
   type TopicCreate,
   type TopicList,
@@ -100,8 +105,11 @@ export const keys = {
   /** 아직 전송 중인 답의 추천 id (추천 id → 전송 중인 요청 수) */
   recommendationSending: ['recommendationSending'] as const,
   capabilities: ['capabilities'] as const,
-  /** 기능 플래그 (GET /features). 모든 사용자에게 같은 값이다 */
+  /** 기능 플래그 (GET /features). analogyEnabled·reminderEnabled는 계정에 따라 다르다 */
   features: ['features'] as const,
+  /** 노트의 전에 배운 내용 알림 (GET /notes/{noteId}/reminders). 그만 보기는 모든 노트에 걸리므로 이 접두로 한꺼번에 무효화한다 */
+  reminders: ['reminders'] as const,
+  noteReminders: (noteId: string) => ['reminders', noteId] as const,
   /** 전체 그래프 v2의 연결 (GET /graph/bridges) */
   bridges: ['bridges'] as const,
   /** 개발자 대시보드의 기능 플래그 목록 (사용자별) */
@@ -373,6 +381,37 @@ export function useBridgeGraph(enabled: boolean) {
   })
 }
 
+/**
+ * 노트의 전에 배운 내용 알림 (GET /notes/{noteId}/reminders — src/api/reminders.ts). 이 계정에 reminderEnabled가 켜져 있을 때만 요청한다.
+ * 꺼져 있거나 아직 받지 못했으면(useFeatures가 받는 중이거나 실패) 요청을 보내지 않는다. 서버가 요청마다 계산하므로 캐시를 오래 두지 않는다.
+ */
+export function useNoteReminders(noteId: string | null) {
+  const enabled = isReminderEnabled(useFeatures().data)
+  return useQuery({
+    queryKey: keys.noteReminders(noteId ?? ''),
+    queryFn: ({ signal }) => listNoteReminders(noteId!, signal),
+    enabled: enabled && noteId !== null,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/** "이 키워드는 그만 보기". 성공하면 모든 노트의 알림 조회를 다시 받는다 (그만 보기는 사용자 단위라 다른 노트에서도 빠진다) */
+export function useDismissReminderKeyword() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (keywordKey: string) => dismissReminderKeyword(keywordKey),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.reminders }),
+  })
+}
+
+/** 열람 기록 (opened · navigated). 어떤 응답에도 영향을 주지 않으므로 아무것도 다시 받지 않는다. 실패해도 화면은 알리지 않는다 */
+export function useRecordReminderEvent() {
+  return useMutation({
+    mutationFn: (event: ReminderEventRequest) => recordReminderEvent(event),
+  })
+}
+
 /** 개발자 대시보드의 기능 플래그 목록. 항상 새로 받는다 */
 export function useDeveloperFeatures(userId: string) {
   return useQuery({
@@ -398,7 +437,7 @@ export function useSetDeveloperFeature(userId: string) {
     }: {
       key: DeveloperFeatureKey
       enabled: boolean
-      /** analogy에만. 켤 때 보내지 않으면 서버가 저장된 값을 둔다 */
+      /** analogy·reminder에만. 켤 때 보내지 않으면 서버가 저장된 값을 둔다 */
       audience?: FeatureAudience
     }) => setDeveloperFeature(key, enabled, audience),
     onSuccess: (feature: DeveloperFeature) => afterDeveloperFeatureSet(qc, userId, feature),
@@ -421,6 +460,8 @@ export function afterDeveloperFeatureSet(
     void qc.invalidateQueries({ queryKey: keys.openRecommendations })
     void qc.invalidateQueries({ queryKey: keys.bridges })
   }
+  // 전에 배운 내용 알림을 켜고 끄거나 범위를 바꾸면 노트의 알림이 들고 난다. 추천·그래프에는 영향이 없다
+  if (feature.key === 'reminder') void qc.invalidateQueries({ queryKey: keys.reminders })
 }
 
 /** 추천 작업 polling 간격 (FE 선호안: 작업 ID + polling) */
