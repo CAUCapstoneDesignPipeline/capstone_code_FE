@@ -29,7 +29,7 @@ function render(features: Features | 'pending' | 'error', graphMode: null | 'v1'
   }
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
-      <AuthContext.Provider value={{ user, logout: async () => {} }}>
+      <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
         <Sidebar
           selectedNoteId={null}
           onSelectNote={() => {}}
@@ -130,7 +130,7 @@ describe('사이드바의 찾은 연결 항목 (connections_home, docs #63)', ()
     qc.setQueryData(keys.openRecommendations, { recommendations: [] })
     return renderToStaticMarkup(
       <QueryClientProvider client={qc}>
-        <AuthContext.Provider value={{ user, logout: async () => {} }}>
+        <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
           <Sidebar
             selectedNoteId={null}
             onSelectNote={() => {}}

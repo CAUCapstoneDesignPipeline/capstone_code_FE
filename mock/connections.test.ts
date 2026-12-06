@@ -793,6 +793,15 @@ describe('내보내기', () => {
     await start()
     expect((await call('GET', '/account/export', undefined, false)).status).toBe(401)
   })
+
+  it('--fail-export면 500 INTERNAL이고 노트는 그대로다', async () => {
+    await start({ analysis: { failExport: true } })
+    await call('POST', '/notes', { title: '메모' })
+    const failed = await call('GET', '/account/export')
+    expect([failed.status, code(failed)]).toEqual([500, 'INTERNAL'])
+    expect((await call('GET', '/account/export', undefined, false)).status).toBe(401)
+    expect((await call('GET', '/notes')).data.notes).toHaveLength(1)
+  })
 })
 
 describe('탈퇴', () => {
@@ -828,6 +837,17 @@ describe('탈퇴', () => {
     expect((await call('GET', '/topics')).data).toEqual({ topics: [], unassignedNoteCount: 0 })
     expect((await call('GET', '/note-links')).data.links).toEqual([])
     expect((await call('GET', '/analysis/progress')).data.noteCount).toBe(0)
+  })
+})
+
+describe('탈퇴가 실패하는 서버 (--fail-account-delete)', () => {
+  it('확인 문구가 맞아도 500 INTERNAL이고 계정과 토큰이 그대로 남는다', async () => {
+    await start({ analysis: { failAccountDelete: true } })
+    await call('POST', '/notes', { title: '메모' })
+    const failed = await call('POST', '/account/delete', { confirm: '계정 삭제' })
+    expect([failed.status, code(failed)]).toEqual([500, 'INTERNAL'])
+    expect(failed.headers.get('Set-Cookie')).toBeNull()
+    expect((await call('GET', '/notes')).data.notes).toHaveLength(1)
   })
 })
 

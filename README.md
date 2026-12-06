@@ -48,6 +48,7 @@ API 주소는 `.env.local`의 `VITE_API_BASE_URL`로 정한다.
   - `npm run mock -- --connections-home --folder-link --conversion`이면 연결한 노트(제안 단계, docs #63)가 켜진다. 세 옵션은 따로 쓸 수 있다. `--connections-home`은 예시 노트(`POST /example-notes`), 분석 진행 현황·일괄 접수(`GET /analysis/progress`, `POST /analysis/batch`), 추천 목록의 `noteCardLimit`(`--note-card-limit`으로 1~5, 기본 1)·`checkRank`를 주고, `--folder-link`는 폴더 연결과 동기화(`/note-links`)를, `--conversion`은 `conversionEnabled`와 PDF 가져오기 변환을 준다. 연결된 노트는 읽기 전용이라 고치기·옮기기가 409 `NOTE_READ_ONLY`다. 연결 목록·끊기, 예시 노트 지우기, 내보내기(`GET /account/export`), 탈퇴(`POST /account/delete`)는 옵션 없이도 있다. 플래그는 `PUT /developer/features/{connections_home|folder_link}`로 끄고 켜며, 끄면 만드는 요청은 404다. 일괄 접수한 노트는 한 번에 하나씩 분석한다. 자세한 내용은 `mock/fakeConnections.mjs`·`mock/fakeConversion.mjs` 맨 위 주석.
   - `npm run mock -- --fail-feedback`면 추천 카드의 답(feedback)이 모두 500 `INTERNAL`이다. 카드를 노트에 끌어다 놓은 뒤 '이해함'을 보내지 못하는 경우(다시 보내기 → 카드 위 안내)를 본다.
   - `npm run mock -- --fail-note-save`면 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL`이다. 카드를 넣은 뒤 저장이 실패하는 경우(카드 위 "아직 저장되지 않았어요" → 다시 시도)를 본다.
+  - `npm run mock -- --fail-export`·`--fail-account-delete`면 내보내기·탈퇴가 모두 500 `INTERNAL`이다. 내보내기 창의 실패 안내와 다시 내려받기, 탈퇴가 실패해도 계정이 그대로인지를 본다.
   - `npm run mock -- --ai-off`: 지금 BE(AI-off)와 같게 `GET /capabilities`가 모두 `false`이고, 분석 요청은 503 `AI_UNAVAILABLE`, 그래프 경로는 404다. 앱은 이때 분석 상태를 조회하지 않고 패널·그래프 화면에 "아직 사용할 수 없습니다"를 보인다.
 - `npm run mock:prism`: Prism. 계약의 예시 응답만 돌려주고 데이터를 저장하지 않는다. 응답 모양만 확인할 때 쓰고, 오류 응답은 요청 헤더 `Prefer: code=409`처럼 상태 코드를 지정해 받아 본다.
 

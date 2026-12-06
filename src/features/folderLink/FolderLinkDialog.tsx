@@ -17,12 +17,13 @@ import {
   useNoteLinks,
   useRequestAnalysisBatch,
 } from '../../data/queries'
-import { relativeDay } from '../../lib/relativeDate'
+import { DisconnectLinkDialog } from '../account/DisconnectLinkDialog'
 import importStyles from '../import/ImportDialog.module.css'
 import styles from './FolderLinkDialog.module.css'
 import {
   FOLDER_LINK_NOTICE,
   LINK_NAME_MAX,
+  linkMeta,
   NOTE_LINK_LIMIT,
   syncErrorMessage,
 } from './folderLinkText'
@@ -117,6 +118,8 @@ function FolderLinkSteps({
   const links = useNoteLinks(supported)
   const createLink = useCreateNoteLink()
   const analysisBatch = useRequestAnalysisBatch()
+  /** 연결 끊기 확인을 열어 둔 연결 */
+  const [leaving, setLeaving] = useState<NoteLink | null>(null)
 
   async function requestAnalysis(noteIds: string[]): Promise<AnalysisOutcome> {
     if (noteIds.length === 0) return { kind: 'none' }
@@ -253,6 +256,9 @@ function FolderLinkSteps({
                     <span className={importStyles.fileName}>{link.name}</span>
                     <span className={importStyles.fileMeta}>{linkMeta(link)}</span>
                   </div>
+                  <Button variant="ghost" onClick={() => setLeaving(link)}>
+                    연결 끊기
+                  </Button>
                   <Button variant="secondary" onClick={() => void choose(link)}>
                     다시 연결
                   </Button>
@@ -280,17 +286,9 @@ function FolderLinkSteps({
           </Button>
         )}
       </div>
+      {leaving && <DisconnectLinkDialog link={leaving} onClose={() => setLeaving(null)} />}
     </>
   )
-}
-
-function linkMeta(link: NoteLink): string {
-  const parts = [`노트 ${link.noteCount}개`]
-  if (link.missingCount > 0) parts.push(`사라짐 ${link.missingCount}개`)
-  parts.push(
-    link.lastSyncedAt ? `${relativeDay(link.lastSyncedAt)} 동기화` : '동기화를 끝내지 못함',
-  )
-  return parts.join(' · ')
 }
 
 const PHASE_LABEL: Record<SyncProgress['phase'] | 'reading', string> = {

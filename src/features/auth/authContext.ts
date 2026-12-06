@@ -4,6 +4,11 @@ import type { Me } from '../../api'
 export interface AuthContextValue {
   user: Me
   logout: () => Promise<void>
+  /**
+   * 탈퇴가 끝났다 (POST /account/delete 204). 서버가 이미 세션을 없앴으므로 로그아웃 요청 없이
+   * 메모리의 토큰과 캐시를 지우고 로그인 전 화면으로 간다. "로그인이 만료되었습니다"는 띄우지 않는다
+   */
+  accountDeleted: () => void
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

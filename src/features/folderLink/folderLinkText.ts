@@ -1,5 +1,6 @@
 // 폴더 연결 화면의 문구와 오류 문구 (docs #63, 팀 확인 전 제안)
-import { isApiError } from '../../api'
+import { isApiError, type NoteLink } from '../../api'
+import { relativeDay } from '../../lib/relativeDate'
 
 /** 연결은 계정당 10개까지다 (409 NOTE_LINK_LIMIT_EXCEEDED) */
 export const NOTE_LINK_LIMIT = 10
@@ -22,4 +23,14 @@ export function syncErrorMessage(e: unknown): string {
     return `폴더는 ${NOTE_LINK_LIMIT}개까지 연결할 수 있습니다.`
   if (isApiError(e, 'NOT_FOUND')) return '폴더 연결을 지금 쓸 수 없습니다.'
   return `폴더를 연결하지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
+}
+
+/** 연결 목록 줄의 설명: 노트 수, 사라진 노트 수, 마지막 동기화 */
+export function linkMeta(link: NoteLink): string {
+  const parts = [`노트 ${link.noteCount}개`]
+  if (link.missingCount > 0) parts.push(`사라짐 ${link.missingCount}개`)
+  parts.push(
+    link.lastSyncedAt ? `${relativeDay(link.lastSyncedAt)} 동기화` : '동기화를 끝내지 못함',
+  )
+  return parts.join(' · ')
 }

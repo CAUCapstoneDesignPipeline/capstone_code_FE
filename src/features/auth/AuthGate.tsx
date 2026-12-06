@@ -16,6 +16,7 @@ import {
   refreshSession,
   type Me,
 } from '../../api'
+import { afterAccountDeleted } from '../../data/queries'
 import { shouldShowLanding } from '../landing/landingRoute'
 import { AuthContext, type AuthContextValue } from './authContext'
 import { LOGIN_DONE_MESSAGE, loginErrorMessage, safeReturnTo } from './loginMessages'
@@ -116,10 +117,21 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
     }
   }, [qc])
 
+  const accountDeleted = useCallback(() => {
+    // 세션이 끊기는 것을 만료로 읽지 않게 한다 (setSession(null)이 구독자에게 알린다)
+    loggingOut.current = true
+    try {
+      afterAccountDeleted(qc)
+      setState({ kind: 'signedOut', error: null })
+    } finally {
+      loggingOut.current = false
+    }
+  }, [qc])
+
   const user = state.kind === 'signedIn' ? state.user : null
   const value = useMemo<AuthContextValue | null>(
-    () => (user ? { user, logout } : null),
-    [user, logout],
+    () => (user ? { user, logout, accountDeleted } : null),
+    [user, logout, accountDeleted],
   )
 
   if (state.kind === 'loading') return null

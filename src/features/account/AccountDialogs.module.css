@@ -1,0 +1,196 @@
+/* 내보내기·탈퇴·연결 끊기 확인 창의 안쪽. 바깥 틀은 ConfirmDialog */
+
+.detail {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+/* 내보내기의 선택: 체크 칸 + 글자 두 줄 */
+.checkRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  font: var(--text-ui-body-sm);
+}
+
+.checkRow input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--color-ink);
+}
+
+.checkText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.checkHint {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-body-sm);
+}
+
+/* 탈퇴 확인 문구 입력칸: 사이드바 입력칸과 같은 모양 */
+.field {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--layout-row-height) + 2px);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+.field:focus-within {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -1px;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: var(--text-ui-body-sm);
+}
+
+.input:focus {
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--color-ink-muted);
+}
+
+/* 연결 끊기의 고르기: MoveTopicDialog의 옵션 목록과 같은 모양, 글자 두 줄 */
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  list-style: none;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  width: 100%;
+  padding: var(--space-8);
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+  text-align: left;
+}
+
+.choice:hover:not(:disabled) {
+  background: var(--color-surface-emphasis);
+}
+
+.choice[aria-checked='true'] {
+  background: var(--color-surface-selected);
+}
+
+.choice:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+.choice:disabled {
+  color: var(--color-ink-muted);
+}
+
+.choiceText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.choiceDetail {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+/* 연결한 폴더 목록 창 */
+.linkList {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.linkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 54px;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-control);
+}
+
+.linkText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.linkName {
+  overflow: hidden;
+  font: var(--text-ui-body-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linkMeta {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

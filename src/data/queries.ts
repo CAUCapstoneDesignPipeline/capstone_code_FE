@@ -1456,19 +1456,20 @@ export function useExportAccountNotes() {
   })
 }
 
-/** 탈퇴가 끝난 뒤: 서버가 쿠키를 만료시켰으므로 메모리의 토큰과 캐시를 지운다. 앱은 로그인 화면으로 간다 */
+/** 탈퇴가 끝난 뒤: 서버가 쿠키를 만료시켰으므로 메모리의 토큰과 캐시를 지운다 (AuthGate의 accountDeleted가 부르고 로그인 화면으로 보낸다) */
 export function afterAccountDeleted(qc: QueryClient) {
   setSession(null)
   qc.clear()
 }
 
-/** 탈퇴. confirm은 사용자가 확인 창에 직접 입력한 값이다 (되돌릴 수 없다) */
+/**
+ * 탈퇴 요청. confirm은 사용자가 확인 창에 직접 입력한 값이다 (되돌릴 수 없다).
+ * 성공한 뒤 세션 정리는 부른 쪽이 useAuth().accountDeleted()로 한다
+ */
 export function useDeleteAccount() {
-  const qc = useQueryClient()
   return useMutation<void, Error, string>({
     mutationFn: (confirm) => deleteAccount(confirm),
     retry: false,
-    onSuccess: () => afterAccountDeleted(qc),
   })
 }
 

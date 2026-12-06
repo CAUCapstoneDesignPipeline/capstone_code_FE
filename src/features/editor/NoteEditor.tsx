@@ -15,12 +15,12 @@ import {
   updateNote,
   type AnalysisJob,
   type Note,
+  type OpenRecommendationList,
   type Reminder,
   type ReminderSource,
 } from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button, IconButton } from '../../components/Button'
-import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ContextMenu } from '../../components/ContextMenu'
 import { FieldError } from '../../components/FieldError'
 import { useToast } from '../../components/toastContext'
@@ -41,6 +41,8 @@ import { AnalysisStatusIndicator } from './AnalysisStatusIndicator'
 import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
 import styles from './NoteEditor.module.css'
 import { NoteSaver, type Draft, type SaveStatus } from './noteSaver'
+import { NoteDeleteDialog } from './NoteDeleteDialog'
+import { isEvidenceOfOpenRecommendation } from './noteDelete'
 import { routeBodyChange } from './recommendDrop'
 import { analysisNewlySucceeded, reminderEvent, reminderItemsToDraw } from './reminderFlow'
 import type { ReminderAnchor } from './reminderMarks'
@@ -295,7 +297,7 @@ export function NoteEditor({
       },
       onError: (e) => {
         setConfirmingDelete(false)
-        // NOTE_DELETE_BLOCKED: AI 근거가 연결된 노트. 서버 문구를 그대로 보이고 노트는 둔다.
+        // 서버는 근거로 쓰인 노트도 지우게 한다. 아직 NOTE_DELETE_BLOCKED(409)를 내는 서버면 그 문구를 그대로 보이고 노트는 둔다.
         toast('error', `노트를 삭제하지 못했습니다. ${e.message}`)
       },
     })
@@ -447,10 +449,12 @@ export function NoteEditor({
       </div>
 
       {confirmingDelete && (
-        <ConfirmDialog
-          title={`'${savedTitle}' 노트를 삭제할까요?`}
-          description="삭제한 노트는 되돌릴 수 없습니다."
-          confirmLabel="삭제"
+        <NoteDeleteDialog
+          title={savedTitle}
+          usedAsEvidence={isEvidenceOfOpenRecommendation(
+            qc.getQueryData<OpenRecommendationList>(keys.openRecommendations)?.recommendations,
+            note.id,
+          )}
           pending={remove.isPending}
           onCancel={() => setConfirmingDelete(false)}
           onConfirm={deleteNote}

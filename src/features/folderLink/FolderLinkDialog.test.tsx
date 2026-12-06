@@ -56,7 +56,15 @@ describe('폴더 연결 대화 상자', () => {
     expect(html).toContain('강의 노트')
     expect(html).toContain('노트 12개 · 사라짐 2개 · 동기화를 끝내지 못함')
     expect(html).toContain('다시 연결</button>')
+    expect(html).toContain('연결 끊기</button>')
     expect(html).toMatch(/<button[^>]*>폴더 고르기<\/button>/)
+  })
+
+  it('연결 끊기는 누르기 전에는 확인 창을 열지 않는다', () => {
+    g.showDirectoryPicker = async () => null
+    const html = render([link])
+    expect(html).not.toContain('연결을 끊을까요?')
+    expect(html).not.toContain('노트와 분석 결과 지우기')
   })
 
   it('연결이 10개면 새 폴더를 고를 수 없다', () => {

@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --note-card-limit 1 --conversion]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --fail-account-delete --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --note-card-limit 1 --conversion]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -14,6 +14,8 @@
 //   '이해함'을 보내지 못하는 경우(다시 보내기 → 카드 위 안내)를 볼 때 쓴다 (Issue #43).
 //   --fail-note-save: 노트 저장(PUT /notes/{id})이 모두 500 INTERNAL. 카드를 넣은 뒤 저장이 실패하는 경우
 //   (카드 위 "아직 저장되지 않았어요" → 다시 시도)를 볼 때 쓴다 (Issue #43).
+//   --fail-export: 내보내기(GET /account/export)가 모두 500 INTERNAL (내보내기 창의 실패 안내와 다시 내려받기를 볼 때 쓴다, docs #63).
+//   --fail-account-delete: 탈퇴(POST /account/delete)가 모두 500 INTERNAL. 확인 문구를 맞게 넣어도 계정은 그대로 남는다.
 //   --chat-off: 추천 챗봇이 503 AI_UNAVAILABLE. 챗봇에 '끊김'이 든 질문을 보내면 답 중간에 CHAT_INTERRUPTED로 끊긴다.
 //   챗봇 413(CHAT_INPUT_TOO_LARGE)은 카드와 대화가 60,000자를 넘을 때다.
 //   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
@@ -631,6 +633,14 @@ export function createStore(
       conn.noteDeleted(id)
     },
 
+    /** --fail-export·--fail-account-delete: 내보내기·탈퇴를 서버 오류로 끝낸다 @param {'export' | 'delete'} kind */
+    failAccount(kind) {
+      if (kind === 'export' && analysisOptions?.failExport)
+        throw new HttpError(500, 'INTERNAL', '노트를 묶지 못했습니다. (--fail-export)')
+      if (kind === 'delete' && analysisOptions?.failAccountDelete)
+        throw new HttpError(500, 'INTERNAL', '계정을 지우지 못했습니다. (--fail-account-delete)')
+    },
+
     /** 탈퇴: 이 사용자의 노트·주제·분석·추천 답·연결을 모두 지운다 (사용자는 한 명이다) */
     reset() {
       for (const id of [...notes.keys()]) analysis.forget(id)
@@ -1124,6 +1134,7 @@ function route(
   // 탈퇴 (계약 POST /account/delete). 플래그가 없다. 확인 문구가 맞으면 계정과 모든 자료를 지우고 토큰을 모두 무효로 한다.
   // 이 가짜 서버는 사용자가 한 명이라 다시 로그인하면 빈 계정이다
   if (resource === 'account' && id === 'delete' && !sub && method === 'POST') {
+    store.failAccount('delete')
     store.connections.checkDeleteConfirm(body)
     store.reset()
     conversions?.reset()
@@ -1132,6 +1143,8 @@ function route(
 
   // 연결한 노트 (docs #63): 분석 진행 현황·일괄 접수, 예시 노트, 폴더 연결과 동기화, 내보내기.
   // 만드는 요청은 플래그가 꺼져 있으면 404, 치우는 요청(연결 목록·끊기, 예시 노트 지우기)과 내보내기는 플래그를 보지 않는다
+  if (resource === 'account' && id === 'export' && !sub && method === 'GET')
+    store.failAccount('export')
   const connected =
     store.connections.route({ method, parts, params, body }) ??
     store.connections.routeSync({ method, parts, body })
@@ -1477,6 +1490,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     galaxyDemo: argv.includes('--galaxy-demo'),
     failFeedback: argv.includes('--fail-feedback'),
     failNoteSave: argv.includes('--fail-note-save'),
+    failExport: argv.includes('--fail-export'),
+    failAccountDelete: argv.includes('--fail-account-delete'),
   }
   const graphV2At = argv.indexOf('--graph-v2-demo')
   const graphV2Value = graphV2At >= 0 ? argv[graphV2At + 1] : undefined
