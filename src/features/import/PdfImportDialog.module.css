@@ -71,3 +71,253 @@
 .titleInput:disabled {
   color: var(--color-ink-muted);
 }
+
+/* 필기 결과의 확인 단계: 원본 쪽과 초안을 나란히 두려고 대화 상자를 넓히고 창 높이까지 쓴다 (다른 단계는 480 그대로) */
+.wide {
+  width: min(1120px, calc(100vw - var(--space-32)));
+  height: calc(100vh - var(--space-64));
+}
+
+/* 내용 폭으로 나란히 둘지 쌓을지 정한다 */
+.reviewBody {
+  container-type: inline-size;
+}
+
+/* 안내·쪽 상태·읽지 못한 곳은 줄어들지 않는다 (남는 높이는 원본과 초안이 쓴다) */
+.reviewBody > * {
+  flex: none;
+}
+
+/* 원본 | 초안. 남는 높이를 채우고, 모자라면 본문 영역이 스크롤된다 */
+.reviewBody > .compare {
+  flex: 1 0 400px;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-16);
+  min-height: 0;
+}
+
+.compare[data-source='none'] {
+  grid-template-columns: 1fr;
+}
+
+/* 좁으면 원본 위, 초안 아래 */
+@container (max-width: 720px) {
+  .reviewBody > .compare {
+    flex: none;
+  }
+
+  .compare {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(360px, auto) minmax(280px, auto);
+  }
+
+  .compare[data-source='none'] {
+    grid-template-rows: minmax(280px, auto);
+  }
+}
+
+/* 칸 제목 줄: 왼쪽에 제목, 오른쪽에 쪽 넘기기나 버튼 */
+.paneHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-height: var(--layout-row-height);
+}
+
+/* 원본을 그리는 자리: 옅은 면에 가는 테두리 */
+.frame {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  overflow: hidden;
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-card);
+}
+
+.sourceView {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  object-fit: contain;
+}
+
+/* 초안: 원본 옆에서 칸 높이를 채운다 */
+.draft {
+  flex: 1;
+  min-height: 240px;
+  resize: none;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.pagerLabel {
+  min-width: 64px;
+  font: var(--text-ui-body-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* 이전 쪽: 오른쪽 꺾쇠를 뒤집어 쓴다 */
+.previous > span {
+  transform: scaleX(-1);
+}
+
+/* 넘길 수 있는 버튼은 가는 테두리가 있고, 끝에 닿은 버튼은 테두리 없이 흐리다 (색만으로 구분하지 않는다) */
+.pager button {
+  box-shadow: inset 0 0 0 1px var(--color-border-ghost);
+}
+
+.pager [aria-disabled='true'] {
+  box-shadow: none;
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+/* 읽지 못한 곳: 쪽 상태와 같은 옅은 면의 목록. 많으면 이 목록만 스크롤한다 */
+.unknown {
+  flex: none;
+}
+
+.unknownList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 168px;
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  list-style: none;
+}
+
+.unknownItem {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  width: 100%;
+  padding: var(--space-4) var(--space-8);
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+  text-align: left;
+}
+
+button.unknownItem:hover {
+  background: var(--color-surface-emphasis);
+}
+
+/* 원본이 지금 보이는 쪽의 항목: 옅은 면에 가는 테두리와 굵은 쪽 번호 (색만으로 구분하지 않는다) */
+.unknownItem[aria-current='page'] {
+  background: var(--color-surface-selected);
+  box-shadow: inset 0 0 0 1px var(--color-border-ghost);
+}
+
+.unknownItem[aria-current='page'] .pageRange {
+  font-weight: 600;
+}
+
+.unknownItem:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+.unknownText {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-8);
+  min-width: 0;
+}
+
+/* 올리기 단계의 "손으로 쓴 내용이 있나요?": 연결 끊기의 고르기(DisconnectLinkDialog, AccountDialogs.module.css)와 같은 모양. 선택은 체크 아이콘과 옅은 면으로 보이고 색 글자나 점은 쓰지 않는다 */
+/* 질문이 붙어 내용이 길어져도 고른 파일 줄이 눌려 사라지지 않게 한다 (넘치면 본문 영역이 스크롤된다) */
+.keepSize {
+  flex: none;
+}
+
+/* 안내가 붙어도 대화 상자 높이에 눌려 겹치지 않게 줄어들지 않는다 (넘치면 본문 영역이 스크롤된다) */
+.ask {
+  flex: none;
+}
+
+.question {
+  margin: 0;
+  font: var(--text-ui-label);
+}
+
+/* 두 답을 한 줄에 나란히 둬 높이를 줄인다 */
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  list-style: none;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  width: 100%;
+  height: 100%;
+  padding: var(--space-8);
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+  text-align: left;
+}
+
+.choice:hover {
+  background: var(--color-surface-emphasis);
+}
+
+.choice[aria-checked='true'] {
+  background: var(--color-surface-selected);
+}
+
+.choice:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+/* 고르지 않은 칸: 체크 자리에 빈 동그라미 */
+.choiceEmpty {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--layout-icon);
+  height: var(--layout-icon);
+  border: 1px solid var(--color-ink-muted);
+  border-radius: 50%;
+}
+
+.choiceText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.choiceDetail {
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}

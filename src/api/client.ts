@@ -1,7 +1,7 @@
 import { ApiError, isApiError, isErrorBody } from './errors'
 import type { TokenResponse } from './types'
 
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 /** 이 시간 안에 응답이 끝나지 않으면 NETWORK_ERROR로 본다 (서버가 멈춰도 화면이 계속 기다리지 않게) */
 export const REQUEST_TIMEOUT_MS = 10_000
@@ -94,6 +94,34 @@ function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   return locks ? locks.request('capstone-auth-refresh', fn) : fn()
 }
 
+// --- 가로채기 (로그인 튜토리얼의 예시 작업 공간) ---
+
+/** 가로채기 처리기가 보는 요청 */
+export interface InterceptedRequest {
+  method: Method
+  path: string
+  query?: RequestOptions['query']
+  body?: unknown
+  /** 호출한 쪽의 취소. 처리기가 만든 스트림도 이것으로 끊는다 */
+  signal?: AbortSignal
+}
+
+/** 맡을 요청이면 fetch 대신 쓸 응답을, 아니면 null을 돌려준다 */
+export type RequestInterceptor = (request: InterceptedRequest) => Promise<Response> | null
+
+let interceptor: RequestInterceptor | null = null
+
+/**
+ * 가로채기 처리기를 등록하고, 푸는 함수를 돌려준다. 하나만 둔다. 등록된 것이 없으면 모든 요청이 fetch로 나간다.
+ * 튜토리얼 처리기는 한 번 등록하면 풀지 않는다 (닫힌 뒤 남은 예시 요청도 서버로 보내지 않게)
+ */
+export function registerRequestInterceptor(next: RequestInterceptor): () => void {
+  interceptor = next
+  return () => {
+    if (interceptor === next) interceptor = null
+  }
+}
+
 // --- 요청 ---
 
 function baseUrl(): string {
@@ -151,7 +179,9 @@ async function send<T>(
   token: string | null,
 ): Promise<T> {
   const headers: Record<string, string> = {
-    Accept: blob ? 'application/zip, application/json' : 'application/json',
+    Accept: blob
+      ? 'application/zip, application/octet-stream, application/json'
+      : 'application/json',
   }
   // FormData(파일 올리기)는 브라우저가 boundary를 붙인 Content-Type을 정하게 둔다
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData
@@ -163,14 +193,15 @@ async function send<T>(
   let res: Response
   let data: unknown
   try {
-    res = await fetch(buildUrl(path, query), {
-      method,
-      headers,
-      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      // refresh 쿠키(Path=/api/auth)는 /auth/* 요청에만 필요하다.
-      credentials: path.startsWith('/auth/') ? 'include' : 'same-origin',
-    })
+    res = await (interceptor?.({ method, path, query, body, signal }) ??
+      fetch(buildUrl(path, query), {
+        method,
+        headers,
+        body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        // refresh 쿠키(Path=/api/auth)는 /auth/* 요청에만 필요하다.
+        credentials: path.startsWith('/auth/') ? 'include' : 'same-origin',
+      }))
     if (res.status === 204) return undefined as T
     if (blob && res.ok) {
       const file: BlobResponse = {
@@ -249,13 +280,14 @@ async function sendStream(
   if (token) headers.Authorization = `Bearer ${token}`
   let res: Response
   try {
-    res = await fetch(buildUrl(path), {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-      credentials: 'same-origin',
-    })
+    res = await (interceptor?.({ method, path, body, signal }) ??
+      fetch(buildUrl(path), {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+        credentials: 'same-origin',
+      }))
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     throw new ApiError('NETWORK_ERROR', '서버에 연결할 수 없습니다.', 0)

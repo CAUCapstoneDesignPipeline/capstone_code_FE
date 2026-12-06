@@ -84,11 +84,14 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
       reminder={controlsFor('reminder')}
       connectionsHome={controlsFor('connections_home')}
       folderLink={controlsFor('folder_link')}
+      loginTutorial={controlsFor('login_tutorial')}
+      inNoteFind={controlsFor('in_note_find')}
+      convertHandwriting={controlsFor('convert_handwriting')}
     />
   )
 }
 
-/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림·찾은 연결 첫 화면·폴더 연결)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
+/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림·찾은 연결 첫 화면·폴더 연결·로그인 튜토리얼·노트 안에서 찾기·필기 PDF 변환)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
 export interface AudienceControls {
   state: AudienceLevelState
   onRequest: (level: AudienceLevel) => void
@@ -116,6 +119,9 @@ export function DeveloperFeaturesView({
   reminder,
   connectionsHome,
   folderLink,
+  loginTutorial,
+  inNoteFind,
+  convertHandwriting,
 }: {
   features: DeveloperFeature[] | undefined
   loading: boolean
@@ -132,6 +138,12 @@ export function DeveloperFeaturesView({
   connectionsHome?: AudienceControls
   /** 없으면 폴더 연결 줄을 그리지 않는다 */
   folderLink?: AudienceControls
+  /** 없으면 로그인 튜토리얼 줄을 그리지 않는다 */
+  loginTutorial?: AudienceControls
+  /** 없으면 노트 안에서 찾기 줄을 그리지 않는다 */
+  inNoteFind?: AudienceControls
+  /** 없으면 필기 PDF 변환 줄을 그리지 않는다 */
+  convertHandwriting?: AudienceControls
 }) {
   const asking = DEVELOPER_FEATURE_KEYS.find((key) => states[key].confirming !== null)
   const audienceControls: Record<AudienceFeatureKey, AudienceControls | undefined> = {
@@ -139,6 +151,9 @@ export function DeveloperFeaturesView({
     reminder,
     connections_home: connectionsHome,
     folder_link: folderLink,
+    login_tutorial: loginTutorial,
+    in_note_find: inNoteFind,
+    convert_handwriting: convertHandwriting,
   }
   return (
     <section className={`${styles.card} ${styles.features}`} aria-labelledby="developer-features">

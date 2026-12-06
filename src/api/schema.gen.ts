@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * uploadSourceFile (개발 계약 채택)
-         * @description PNG/JPEG/PDF 실제내용 검증. 파일10MiB/20페이지/25MP. PDF는300DPI×UserUnit(누락1) 기준 raw inherited MediaBox와CropBox 각각의 width/height를ceil한 픽셀곱으로검사한다. 무한/음수/뒤집힌기하와초과는거부하고 내부이미지픽셀도별도검사한다. geometry정책은development/ocr-contract-review.md를따른다. 실제OCR품질보장아님.
+         * @description PNG/JPEG/PDF 실제내용 검증. 파일30MiB/60페이지/25MP. PDF는300DPI×UserUnit(누락1) 기준 raw inherited MediaBox와CropBox 각각의 width/height를ceil한 픽셀곱으로검사한다. 무한/음수/뒤집힌기하와초과는거부하고 내부이미지픽셀도별도검사한다. geometry정책은development/ocr-contract-review.md를따른다. 실제OCR품질보장아님.
          *
          *     TBD: 가져오기 지원 포맷. 현재 구현은 PNG/JPEG/PDF(OCR)이다. Markdown·텍스트·DOCX·HTML 같은 문서 파일을 받을지는 BE 결정이 필요하다.
          *
@@ -57,7 +57,20 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** startConversion (개발 계약 채택) */
+        /**
+         * startConversion (개발 계약 채택)
+         * @description 필기 변환(docs #73, 제안)은 선택 필드 handwritten 하나를 더한다. 보내지 않거나 false면 이전과 같이 글자 층만 읽는다. 앱은 true일 때만 이 필드를 보낸다.
+         *     handwritten=true는 "손으로 쓴 내용이 있다"는 사용자의 답이다. 기능 플래그 convert_handwriting이 이 계정에 켜져 있으면 모든 쪽을 이미지로 그려 외부 멀티모달 모델로 옮긴다.
+         *     판정 순서는 이렇다(api/rules.md "필기 변환"의 "길을 고르는 규칙").
+         *     1) 400 VALIDATION_FAILED: 본문 형식. 플래그가 이 계정에 꺼져 있는데 handwritten=true(field=handwritten, reason=invalid). 글자 층 변환으로 바꿔 받아 주지 않고, 켜져 있을 때 보낸 요청의 재전송도 같다.
+         *     2) 404 NOT_FOUND: 없는·남의·지워진·만료된 파일.
+         *     3) 503 CONVERSION_UNAVAILABLE: 파일 변환이 갖춰지지 않음. handwritten=true인데 서버에 필기의 길(AI 서버 호출 설정, 외부 모델 회사 식별자, 쪽당 추정 비용과 한 달 예산)이 갖춰지지 않음.
+         *     4) 같은 멱등 키의 앞 요청이 있으면 fileId나 handwritten이 다를 때 409 CONVERSION_CONFLICT, 같을 때 앞 작업을 그대로 돌려준다.
+         *     5) 다른 멱등 키인데 같은 파일에 진행 중인 작업이 있으면 handwritten이 다를 때 409 CONVERSION_CONFLICT, 같을 때 그 작업을 돌려준다.
+         *     6) 새 필기 변환 작업인데 서버 전체의 이번 달 예산을 다 썼으면 503 CONVERSION_UNAVAILABLE.
+         *     7) 새 필기 변환 작업인데 이 파일의 쪽 수를 더하면 이번 달 쪽 수 한도를 넘게 되면 409 CONVERSION_PAGE_LIMIT_EXCEEDED(details는 Error 참고). 한도가 0이면 막지 않는다.
+         *     4·5로 기존 작업을 돌려줄 때는 쪽을 다시 잡아 두지 않고 한도와 예산도 따지지 않는다. 어느 거절이든 작업을 만들지 않는다. 글자 층 변환은 한도·예산과 무관하고 판정이 이전과 같다.
+         */
         post: operations["startConversion"];
         delete?: never;
         options?: never;
@@ -78,6 +91,9 @@ export interface paths {
          * getConversion (개발 계약 채택)
          * @description PDF 텍스트 변환(docs #63, 제안)은 스키마를 바꾸지 않고 errorCode 값 둘을 더 쓴다. 글자를 읽을 수 없는 파일은 status=failed, errorCode=NO_TEXT다.
          *     글을 읽은 쪽이 하나도 없이 변환 결과 한도를 넘는 파일은 status=failed, errorCode=TEXT_LIMIT다(api/rules.md "PDF 텍스트 변환").
+         *     필기 변환(docs #73, 제안)의 작업에는 선택 필드 handwritten=true와 progress(전체 쪽 수와 끝난 쪽 수)가 온다. 글자 층 변환의 작업에는 두 필드가 없다.
+         *     필기 변환에서 옮긴 쪽이 하나도 없으면 status=failed이고 errorCode는 지금 쓰는 값(NO_TEXT, UNAVAILABLE, TIMEOUT, INVALID_OUTPUT, CONVERSION_FAILED) 가운데 하나다(api/rules.md "필기 변환").
+         *     필기 변환 작업은 글자 층 변환과 다른 실행 자리에서 돌고 마감도 따로다. 마감에 닿으면 그때까지 옮긴 쪽으로 status=succeeded가 되고 옮기지 못한 쪽은 결과의 pages에 failed·TIMEOUT으로 남는다.
          */
         get: operations["getConversion"];
         put?: never;
@@ -104,6 +120,8 @@ export interface paths {
          *     0.4.0-draft: 응답을 BE↔AI 내부 모양(DraftConversionResponse)에서 공개용 ConversionResult로 바꿨다.
          *     ownerId·attemptId·contractRevision·engineRevision·costMicrounits·sourceSha256·mappings는 FE가 쓰지 않으므로 빼 달라는 요청이다.
          *     PDF 텍스트 변환(docs #63, 제안)의 결과도 이 모양 그대로다. markdown은 쪽 순서대로 이어 붙인 글이고, 글자가 없는 쪽은 pages에서 status=unreadable, errorCode=NO_TEXT다(api/rules.md "PDF 텍스트 변환").
+         *     필기 변환(docs #73, 제안)의 결과에는 선택 필드 둘이 더 온다. pages의 route=handwriting은 외부 멀티모달 모델이 옮긴 쪽이라는 표시이고, unknownRegions는 읽지 못한 곳의 목록이다.
+         *     읽지 못한 곳은 markdown 안에 [읽지 못함]으로 적혀 있고 서버가 채우지 않는다. 글자 층 변환의 결과에는 route가 없고 unknownRegions는 지금처럼 빈 배열이다(api/rules.md "필기 변환").
          */
         get: operations["getConversionResult"];
         put?: never;
@@ -130,9 +148,37 @@ export interface paths {
          * @description 변환 결과로 페이지(노트)를 만든다. 응답의 noteId가 새 페이지다.
          *     0.4.0-draft: 확정이 성공하면 FE가 POST /notes/{noteId}/recommendation-jobs로 추천 작업을 요청한다(가져오기 트리거).
          *     confirm 자체는 추천 작업을 만들지 않는다.
+         *     필기 변환(docs #73, 제안)의 결과를 확정하면 mappingStatus는 본문을 고쳤든 아니든 unverified다. 모델이 옮긴 글이 원본과 같다는 것을 서버가 확인하지 못하기 때문이다.
          *     나중으로 미룬 기능: OCR 가져오기와 함께 미뤘다. 지금 가져오기는 POST /notes를 쓴다(api/fe-draft-notes.md 8장 "나중에 할 일" 참고).
          */
         post: operations["confirmConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conversion-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이번 달 필기 변환 쪽 수 (제안)
+         * @description 로그인한 계정이 이번 달에 필기 변환으로 쓴 쪽 수와 한도를 준다 (docs #73, 제안). 앱은 파일을 올리기 전에 남은 쪽 수를 보이는 데 쓴다.
+         *     남은 쪽 수는 limitPages - usedPages - pendingPages이고 0보다 작으면 0으로 본다. limitPages가 0이면 한도가 없다.
+         *     한 달은 Asia/Seoul 기준 매달 1일 00:00에 바뀐다. resetAt은 다음 달이 시작하는 그 시각이다(UTC로 적는다).
+         *     필기의 길로 옮긴 쪽만 센다. 글자 층에서 뽑은 쪽과 실패한 쪽은 세지 않는다(api/rules.md "필기 변환"의 "쪽 수 사용량").
+         *     기능 플래그 convert_handwriting이 이 계정에 꺼져 있으면 이 operation이 생기기 전과 같게 404 NOT_FOUND다.
+         *     서버는 답하기 전에 이 계정의 마감 지난 변환 작업을 끝내고 잡아 둔 쪽을 돌려준다. 그래서 pendingPages에는 실제로 진행 중인 작업의 쪽만 남는다.
+         *     externalProvider가 없으면 서버가 필기 변환 요청을 받지 않는 상태(503)다. 앱은 그때 필기 여부를 묻지 않는다.
+         *     응답은 Cache-Control: no-store다.
+         */
+        get: operations["getConversionUsage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -592,6 +638,8 @@ export interface paths {
          *     앱은 시작할 때와 창에 다시 초점이 올 때 읽는다. 공개 GET /capabilities와는 별개다.
          *     선택 필드 analogyEnabled(비슷한 개념 추천, docs #55, 제안)와 reminderEnabled(전에 배운 내용 알림, docs #59, 제안)만 계정에 따라 다르다. 각각 기능 플래그 analogy·reminder가 이 계정에 켜져 있을 때만 오고, 꺼져 있으면 응답은 이전과 같다.
          *     선택 필드 connectionsHomeEnabled·folderLinkEnabled(docs #63, 제안)도 같은 방식이다. 기능 플래그 connections_home·folder_link가 이 계정에 켜져 있을 때만 온다.
+         *     선택 필드 loginTutorialEnabled(로그인 튜토리얼, docs #71, 제안)도 같은 방식이다. 기능 플래그 login_tutorial이 이 계정에 켜져 있을 때만 온다.
+         *     선택 필드 inNoteFindEnabled(노트 안에서 찾기)와 convertHandwritingEnabled(필기 변환)도 같은 방식이다(docs #73, 제안). 기능 플래그 in_note_find·convert_handwriting이 이 계정에 켜져 있을 때만 온다.
          *     선택 필드 conversionEnabled(docs #63, 제안)는 계정이 아니라 서버 설정을 따른다. 파일 변환을 시작할 수 있는 서버에서만 온다.
          */
         get: operations["getFeatures"];
@@ -1499,7 +1547,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting) */
                 key: string;
             };
             cookie?: never;
@@ -1515,6 +1563,8 @@ export interface paths {
          *     그래서 enabled만 보내 켜면 언제나 개발자 계정에만 켜지고, 전체로 넓히려면 켤 때마다 audience=all을 함께 보낸다.
          *     audience가 허용 값이 아니거나 analogy·reminder가 아닌 key에 audience를 보내면 400(field=audience, reason=invalid)이다. 없는 key는 audience를 함께 보내도 404가 먼저다.
          *     connections_home과 folder_link(연결한 노트, docs #63 제안)도 analogy·reminder와 같은 규칙으로 audience를 받는다.
+         *     login_tutorial(로그인 튜토리얼, docs #71 제안)도 같은 규칙으로 audience를 받는다.
+         *     in_note_find(노트 안에서 찾기)와 convert_handwriting(필기 변환)도 같은 규칙으로 audience를 받는다(docs #73 제안).
          */
         put: operations["setDeveloperFeature"];
         post?: never;
@@ -1574,6 +1624,13 @@ export interface components {
             /** @enum {string} */
             status: "converted" | "failed" | "unreadable";
             errorCode: string | null;
+            /**
+             * @description 선택 (docs #73, 팀 확인 전 제안). 이 쪽을 옮긴 길이다. handwriting은 쪽 이미지를 외부 멀티모달 모델이 옮긴 쪽이고 앱은 확인 화면에서 따로 표시한다.
+             *     text_layer는 PDF의 글자 층에서 뽑은 쪽이다. 필드가 없으면 text_layer로 본다. 필기 변환의 결과에만 오고 실패한 쪽에도 온다.
+             *     값은 뒤에 늘 수 있다. 앱은 모르는 값을 handwriting처럼(사람이 확인해야 하는 쪽으로) 다룬다
+             * @enum {string}
+             */
+            route?: "text_layer" | "handwriting";
         };
         DraftConversionResponse: {
             /** @constant */
@@ -1609,11 +1666,29 @@ export interface components {
             conversionRevision: number;
             resultRevision: number | null;
             errorCode: string | null;
+            /** @description 선택 (docs */
+            handwritten?: boolean;
+            /**
+             * @description 선택 (docs #73, 팀 확인 전 제안). 필기 변환의 작업에만 온다. 앱은 "20쪽 중 7쪽 변환함"처럼 보인다.
+             *     finishedPages는 이번 시도에서 성공이든 실패든 처리가 끝난 쪽의 수다. 작업이 다시 시도되면 0부터 다시 오를 수 있고, 작업이 끝난 뒤에는 마지막 값이 남는다
+             */
+            progress?: {
+                totalPages: number;
+                finishedPages: number;
+            };
         };
         DraftConversionStart: {
             /** Format: uuid */
             fileId: string;
             idempotencyKey: string;
+            /**
+             * @description 선택 (docs #73, 팀 확인 전 제안). 손으로 쓴 내용이 있다는 사용자의 답이다. 보내지 않으면 false이고 이전과 같다.
+             *     앱은 true일 때만 이 필드를 보낸다. false를 실어 보내지 않는다(이 필드를 모르는 서버는 필드가 있으면 400이다).
+             *     true면 모든 쪽을 이미지로 그려 외부 멀티모달 모델로 옮긴다. 앱은 Features.convertHandwritingEnabled가 true인 계정에서, 쪽 이미지가 외부 모델 회사로 전송된다는 안내를 보인 뒤에만 true를 보낸다.
+             *     기능 플래그 convert_handwriting이 이 계정에 꺼져 있으면 true는 400 VALIDATION_FAILED(field=handwritten, reason=invalid)다
+             * @default false
+             */
+            handwritten?: boolean;
         };
         DraftConversionConfirmation: {
             expectedResultRevision: number;
@@ -2209,7 +2284,7 @@ export interface components {
                  * @description AI_UNAVAILABLE는 승인된 AI-off 공개 계약의 코드다.
                  * @enum {string}
                  */
-                code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "TOPIC_NAME_TAKEN" | "TOPIC_ORDER_CONFLICT" | "NOTE_TITLE_TAKEN" | "NOTE_CONFLICT" | "NOTE_READ_ONLY" | "NOTE_LINK_SYNC_CONFLICT" | "NOTE_LINK_LIMIT_EXCEEDED" | "CANDIDATE_CLOSED" | "REVIEW_CONFLICT" | "RECOMMENDATION_STALE" | "UPLOAD_LIMIT_EXCEEDED" | "CHAT_INPUT_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" | "CONVERSION_UNAVAILABLE" | "CONVERSION_CONFLICT" | "AI_UNAVAILABLE" | "INTERNAL";
+                code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "TOPIC_NAME_TAKEN" | "TOPIC_ORDER_CONFLICT" | "NOTE_TITLE_TAKEN" | "NOTE_CONFLICT" | "NOTE_READ_ONLY" | "NOTE_LINK_SYNC_CONFLICT" | "NOTE_LINK_LIMIT_EXCEEDED" | "CANDIDATE_CLOSED" | "REVIEW_CONFLICT" | "RECOMMENDATION_STALE" | "UPLOAD_LIMIT_EXCEEDED" | "CHAT_INPUT_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" | "CONVERSION_UNAVAILABLE" | "CONVERSION_CONFLICT" | "CONVERSION_PAGE_LIMIT_EXCEEDED" | "AI_UNAVAILABLE" | "INTERNAL";
                 /** @description 사용자에게 그대로 보여줄 한국어 문장. 문구는 기능명세서 7.1 */
                 message: string;
                 /**
@@ -2220,6 +2295,7 @@ export interface components {
                  *     TOPIC_ORDER_CONFLICT - current: TopicList
                  *     AI_UNAVAILABLE (approved AI-off) - reason: NOT_DEPLOYED. 내부 오류나 비밀값은 포함하지 않음.
                  *     NOTE_READ_ONLY · NOTE_LINK_SYNC_CONFLICT · NOTE_LINK_LIMIT_EXCEEDED (docs #63, 제안) - details 없음.
+                 *     CONVERSION_PAGE_LIMIT_EXCEEDED (docs #73, 제안) - usedPages, pendingPages, limitPages, requestedPages(이 파일의 쪽 수), resetAt. 뜻은 ConversionUsage와 같다.
                  */
                 details?: {
                     fields?: components["schemas"]["FieldError"][];
@@ -2763,6 +2839,54 @@ export interface components {
             markdownSha256: string;
             /** @description 원본 쪽별 변환 상태. 실패한 쪽이 있으면 FE가 알린다 */
             pages: components["schemas"]["DraftConversionPage"][];
+            /**
+             * @description 선택 (docs #73, 팀 확인 전 제안). 필기 변환에서 읽지 못한 곳이다. 쪽 순서, 쪽 안에서는 markdown에 나온 순서다. 읽지 못한 곳이 없으면 빈 배열이다.
+             *     글자 층 변환의 결과에서는 지금처럼 빈 배열이다. 상한은 60쪽에 쪽당 200개다. 자리는 좌표가 아니라 markdown 안의 [읽지 못함] 표시가 알려 준다.
+             *     모델이 낸 목록이라 한 쪽의 항목 수가 그 쪽의 [읽지 못함] 수와 다를 수 있다. 앱은 표시를 기준으로 강조하고 이 목록은 쪽별 이유를 보이는 데 쓴다
+             */
+            unknownRegions?: components["schemas"]["ConversionUnknownRegion"][];
+        };
+        /**
+         * @description 필기 변환에서 읽지 못한 곳 하나 (docs
+         * @example {
+         *       "page": 3,
+         *       "reason": "흐림",
+         *       "hint": "오른쪽 여백 필기의 첫 줄"
+         *     }
+         */
+        ConversionUnknownRegion: {
+            /** @description 원본의 쪽 번호 */
+            page: number;
+            /** @description 짧은 이유(예: 흘려 씀, 겹쳐 씀, 가려짐, 흐림, 잘림). 모델이 쓴 글이라 정해진 값 목록이 아니다 */
+            reason: string;
+            /** @description 선택. 그 자리가 쪽의 어디쯤인지 한 구절(예: 오른쪽 여백 필기의 둘째 줄). 없거나 비어 있을 수 있다 */
+            hint?: string;
+        };
+        /**
+         * @description 이번 달 필기 변환 쪽 수 (docs #73, 팀 확인 전 제안). 한 달은 Asia/Seoul 기준 매달 1일 00:00에 바뀐다.
+         *     남은 쪽 수는 limitPages - usedPages - pendingPages이고 0보다 작으면 0으로 본다. limitPages가 0이면 한도가 없다.
+         * @example {
+         *       "usedPages": 37,
+         *       "pendingPages": 20,
+         *       "limitPages": 200,
+         *       "resetAt": "2026-12-31T15:00:00Z",
+         *       "externalProvider": "google"
+         *     }
+         */
+        ConversionUsage: {
+            /** @description 이번 달에 필기의 길로 옮긴 쪽 수. 끝난 작업에서 옮기는 데 성공한 쪽만 센다 */
+            usedPages: number;
+            /** @description 진행 중인 필기 변환 작업이 잡아 둔 쪽 수. 작업이 끝나면 성공한 쪽만 usedPages로 옮기고 나머지는 돌려준다 */
+            pendingPages: number;
+            /** @description 계정 하나가 한 달에 쓸 수 있는 쪽 수(서버 설정). 0이면 한도가 없다 */
+            limitPages: number;
+            /**
+             * Format: date-time
+             * @description 다음 달이 시작하는 시각(Asia/Seoul 기준 1일 00:00을 UTC로 적은 값). 이때부터 usedPages를 0부터 다시 센다
+             */
+            resetAt: string;
+            /** @description 선택. 쪽 이미지를 받는 외부 모델 회사의 식별자(예: google). 서버 설정에 값이 있을 때만 온다. 앱은 올리기 전 안내에 이 회사 이름을 보인다. 없으면 서버가 필기 변환 요청을 받지 않는 상태(503)이므로 앱은 필기 여부를 묻지 않는다 */
+            externalProvider?: string;
         };
         /** @description DB 테이블 candidate */
         CandidateSummary: {
@@ -3077,6 +3201,26 @@ export interface components {
              */
             folderLinkEnabled?: boolean;
             /**
+             * @description 로그인 튜토리얼(기능 플래그 login_tutorial, docs #71, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다:
+             *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. 서버는 이 값으로 다른 응답을 바꾸지 않는다
+             */
+            loginTutorialEnabled?: boolean;
+            /**
+             * @description 노트 안에서 찾기(기능 플래그 in_note_find, docs #73, 팀 확인 전 제안)가 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다:
+             *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. 서버는 이 값으로 다른 응답을 바꾸지 않는다
+             */
+            inNoteFindEnabled?: boolean;
+            /**
+             * @description 필기 변환(기능 플래그 convert_handwriting, docs #73, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다.
+             *     true인 계정에만 POST /conversions의 handwritten=true와 GET /conversion-usage가 열린다. 앱은 true가 아니면 "손으로 쓴 내용이 있나요?"를 묻지 않는다.
+             *     true여도 GET /conversion-usage에 externalProvider가 없으면 서버가 필기 변환을 받지 않는 상태라 묻지 않는다.
+             *     파일 변환 자체가 꺼진 서버(conversionEnabled 없음)에서는 이 값이 true여도 변환을 시작할 수 없다
+             */
+            convertHandwritingEnabled?: boolean;
+            /**
              * @description 이 서버에서 파일 변환(POST /source-files → POST /conversions)을 시작할 수 있다 (docs #63, 팀 확인 전 제안).
              *     서버 설정이 켜져 있고 저장소·한도·변환 엔진이 갖춰졌을 때만 true로 오고, 아니면 필드가 없다(앱은 없으면 false로 보고 PDF 가져오기 입구를 숨긴다).
              *     POST /conversions가 503 CONVERSION_UNAVAILABLE을 내지 않는 조건과 같다. 기능 플래그가 아니라 서버 설정이며 모든 계정에 같다. 운영 서버는 꺼져 있다
@@ -3113,7 +3257,7 @@ export interface components {
             enabled: boolean;
             /**
              * @description 켜졌을 때 적용되는 범위 (docs #55, 팀 확인 전 제안). developers는 개발자 계정만, all은 모든 사용자다.
-             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
+             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link, docs #71 제안의 login_tutorial, docs #73 제안의 in_note_find·convert_handwriting)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
              *     enabled=false면 꺼짐, enabled=true + developers면 개발자 계정만, enabled=true + all이면 전체다. 꺼져 있는 동안의 값은 늘 developers다(끌 때 되돌린다)
              * @enum {string}
              */
@@ -3135,7 +3279,7 @@ export interface components {
         DeveloperFeatureUpdate: {
             enabled: boolean;
             /**
-             * @description 선택. analogy·reminder·connections_home·folder_link에만 보낼 수 있다(docs #55·#59·#63, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
+             * @description 선택. analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting에만 보낼 수 있다(docs #55·#59·#63·#71·#73, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
              * @enum {string}
              */
             audience?: "all" | "developers";
@@ -4547,6 +4691,37 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    getConversionUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 이번 달 사용량과 한도 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversionUsage"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description 기능 플래그 convert_handwriting이 이 계정에 꺼져 있음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
         };
     };
     getCapabilities: {
@@ -6537,7 +6712,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting) */
                 key: string;
             };
             cookie?: never;

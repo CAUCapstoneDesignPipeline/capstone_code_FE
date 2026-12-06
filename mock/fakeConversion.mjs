@@ -1,10 +1,10 @@
 // @ts-check
-// 가져오기 변환(PDF 텍스트, docs #63 제안)의 가짜 서버. `npm run mock -- --conversion`일 때만 쓴다.
-// 계약은 docs `api/openapi.yaml`의 /source-files, /conversions, 규칙은 `api/rules.md`의 "PDF 텍스트 변환"이다.
+// 가져오기 변환(PDF 텍스트, docs #63 제안)과 필기 변환(docs #73 제안)의 가짜 서버. `npm run mock -- --conversion`(필기 변환은 `--convert-handwriting`)일 때만 쓴다.
+// 계약은 docs `api/openapi.yaml`의 /source-files, /conversions, /conversion-usage, 규칙은 `api/rules.md`의 "PDF 텍스트 변환"과 "필기 변환"이다.
 //
 // 이 옵션이 없으면 이 경로들은 404이고(지금의 가짜 서버와 같다) GET /features에 conversionEnabled도 없다.
 // 옵션이 있으면 GET /features에 conversionEnabled: true가 오고 아래처럼 동작한다.
-//   - 올리기: PNG·JPEG·PDF만 받는다(파일 첫 바이트로 가린다. 아니면 415 UNSUPPORTED_FILE_TYPE). 10MiB·20쪽을 넘으면 413 UPLOAD_LIMIT_EXCEEDED.
+//   - 올리기: PNG·JPEG·PDF만 받는다(파일 첫 바이트로 가린다. 아니면 415 UNSUPPORTED_FILE_TYPE). 30MiB(31,457,280바이트)·60쪽을 넘으면 413 UPLOAD_LIMIT_EXCEEDED.
 //     쪽 수는 PDF 안의 `/Type /Page` 개수다(없으면 1쪽).
 //   - 쪽 객체가 압축 안에 있는 실제 PDF는 쪽 트리의 `/Count`로 쪽 수를 센다. 글은 읽지 못해 아래 예시 글을 쓴다.
 //   - 실패: 파일 이름에 "실패"·"fail"이 있으면 작업이 CONVERSION_FAILED로, "시간초과"·"timeout"이 있으면 TIMEOUT으로 실패한다(결과 없음).
@@ -13,18 +13,33 @@
 //   - 공백을 뺀 글자의 쪽당 평균이 80자 미만이면 작업이 failed + errorCode NO_TEXT이고 결과가 없다. 글이 없는 쪽은 pages에서 unreadable + NO_TEXT다.
 //     글이 50,000자를 넘으면 넘치는 쪽부터 failed + TEXT_LIMIT이고 그 앞 쪽까지만 markdown에 넣는다.
 //   - 작업은 runMs 동안 queued → running을 거쳐 끝난다(조회할 때 시각으로 정한다). 같은 idempotencyKey·같은 파일이면 같은 작업이다.
-//   - 확정: 응답의 noteId가 직접 쓴 노트다. 본문을 고쳤으면 mappingStatus가 unverified다. 같은 idempotencyKey로 다시 보내면 같은 응답이다.
+//   - 필기 변환(--convert-handwriting, 기능 플래그 convert_handwriting): `handwritten: true`로 시작한 작업은 모든 쪽을 필기의 길로 옮긴다.
+//     작업에 handwritten·progress(totalPages, finishedPages: 시간에 따라 쪽마다 오른다. 길이는 runMs × (1 + 쪽 수 / 2))가 온다.
+//     결과는 모든 쪽이 route handwriting이고, 1·4·7쪽처럼 (쪽 번호 - 1)이 3의 배수인 쪽 글에 `[읽지 못함]` 표시가 들어 있으며(unknownRegions는 그 쪽마다 하나),
+//     쪽이 셋 이상이면 3쪽(둘이면 2쪽)이 failed + UNAVAILABLE이다(한 쪽짜리 파일은 모두 성공한다). 글은 지어낸 짧은 예시다. 이름에 "실패"·"시간초과"가 있으면 작업이 실패한다.
+//     판정 순서는 rules.md "길을 고르는 규칙"과 같다: 400(본문 형식, 플래그가 꺼진 채 handwritten: true) → 404(파일) → 503(externalProvider 없음, 곧 서버가 필기의 길을 못 받음)
+//     → 같은 멱등 키(fileId·handwritten이 다르면 409 CONVERSION_CONFLICT) → 같은 파일의 진행 중 작업(handwritten이 다르면 409, 같으면 그 작업. 필기 변환이 끼었을 때만)
+//     → 쪽 수 한도(409 CONVERSION_PAGE_LIMIT_EXCEEDED, 한도 0이면 없음) → 202. 기존 작업을 돌려줄 때는 한도를 따지지 않는다.
+//     GET /conversion-usage는 이번 달 쓴 쪽(옵션의 시작값 + 끝난 필기 작업에서 옮긴 쪽)·진행 중 작업이 잡아 둔 쪽·한도·resetAt·externalProvider를 준다. 플래그가 꺼져 있으면 404다.
+//   - 확정: 응답의 noteId가 직접 쓴 노트다. 필기 변환 작업은 본문을 고치지 않아도 mappingStatus가 unverified다. 본문을 고쳤으면 mappingStatus가 unverified다. 같은 idempotencyKey로 다시 보내면 같은 응답이다.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { sha256Hex } from './fakeConnections.mjs'
 import { HttpError, invalid, notFound } from './httpError.mjs'
 
-const FILE_MAX_BYTES = 10 * 1024 * 1024
-const PAGE_MAX = 20
+/** 올리는 파일의 한도 (docs #73에서 10MiB·20쪽에서 올렸다) */
+const FILE_MAX_BYTES = 30 * 1024 * 1024
+const PAGE_MAX = 60
 const TEXT_MAX_CHARS = 50_000
 /** 공백을 뺀 글자의 쪽당 평균이 이보다 적으면 글자를 읽을 수 없는 파일이다 */
 const MIN_AVERAGE_CHARS = 80
 const KEY_MAX = 80
+const READ_FAIL_MARK = '[읽지 못함]'
+/** 읽지 못한 곳의 이유와 자리 설명 (모델이 쓴 짧은 글이라 값 목록이 없다) */
+const UNKNOWN_REASONS = ['흘려 씀', '겹쳐 씀', '흐림', '가려짐', '잘림']
+const UNKNOWN_HINTS = ['오른쪽 여백 필기의 첫 줄', '둘째 식의 분모', '', '아래쪽 표의 마지막 칸']
+/** Asia/Seoul은 UTC+9이고 서머타임이 없다 */
+const SEOUL_OFFSET_MS = 9 * 60 * 60 * 1000
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** @typedef {'image/png' | 'image/jpeg' | 'application/pdf'} MediaType */
@@ -94,18 +109,24 @@ export function parseMultipartFile(body, contentType) {
 }
 
 /**
+ * handwriting는 --convert-handwriting일 때만 있다: flag(기능 플래그 convert_handwriting), pageLimit(계정의 한 달 한도, 0이면 없음),
+ * usedPages(이번 달에 이미 쓴 쪽의 시작값), provider(externalProvider, null이면 서버가 필기의 길을 받지 않는다)
  * @param {{
  *   now: () => string,
  *   runMs: number,
  *   createNote: (input: unknown) => { id: string, version: number },
+ *   handwriting?: { flag: { on: () => boolean }, pageLimit: number, usedPages: number, provider: string | null } | null,
  * }} deps
  */
 export function createConversions(deps) {
+  const handwriting = deps.handwriting ?? null
   /** @type {Map<string, { id: string, name: string, mediaType: MediaType, sha256: string, byteSize: number, pageCount: number, data: Buffer }>} */
   const files = new Map()
   /**
-   * @typedef {{ markdown: string, pages: { page: number, status: 'converted' | 'failed' | 'unreadable', errorCode: string | null }[] } | { errorCode: string }} Outcome
-   * @type {Map<string, { id: string, fileId: string, key: string, startedAt: number, cancelled: boolean, outcome: Outcome }>}
+   * @typedef {{ page: number, status: 'converted' | 'failed' | 'unreadable', errorCode: string | null, route?: 'handwriting' }} PageRow
+   * @typedef {{ page: number, reason: string, hint?: string }} UnknownRegion
+   * @typedef {{ markdown: string, pages: PageRow[], unknownRegions?: UnknownRegion[] } | { errorCode: string }} Outcome
+   * @type {Map<string, { id: string, fileId: string, key: string, startedAt: number, cancelled: boolean, cancelledAt: number, handwritten: boolean, pageCount: number, outcome: Outcome }>}
    */
   const jobs = new Map()
   /** 확정 응답: 멱등 키 → { 요청, 응답, 변환 id } @type {Map<string, { request: string, response: unknown, jobId: string }>} */
@@ -159,10 +180,57 @@ export function createConversions(deps) {
     return { markdown: kept.join('\n\n').normalize('NFC'), pages }
   }
 
+  /**
+   * 필기의 길로 옮긴 결과 (모든 쪽이 handwriting). 글은 지어낸 짧은 예시다
+   * @param {{ name: string, pageCount: number }} file @returns {Outcome}
+   */
+  function convertHandwritten(file) {
+    if (/실패|fail/i.test(file.name)) return { errorCode: 'CONVERSION_FAILED' }
+    if (/시간초과|timeout/i.test(file.name)) return { errorCode: 'TIMEOUT' }
+    const stem = file.name.replace(/\.[^.]*$/, '') || '파일'
+    const failedPage = file.pageCount >= 3 ? 3 : file.pageCount === 2 ? 2 : 0
+    /** @type {PageRow[]} */
+    const pages = []
+    /** @type {UnknownRegion[]} */
+    const unknownRegions = []
+    /** @type {string[]} */
+    const kept = []
+    for (let page = 1; page <= file.pageCount; page++) {
+      if (page === failedPage) {
+        pages.push({ page, status: 'failed', errorCode: 'UNAVAILABLE', route: 'handwriting' })
+        continue
+      }
+      const lines = [
+        `${stem} ${page}쪽 필기 예시입니다. 가짜 서버가 지어낸 글이며 실제 필기를 읽지 않았습니다.`,
+      ]
+      if ((page - 1) % 3 === 0) {
+        const at = Math.floor((page - 1) / 3)
+        lines.push(
+          `오른쪽 여백의 메모는 ${READ_FAIL_MARK}.`,
+          `$f(x) = \\text{${READ_FAIL_MARK}} + 3x$`,
+        )
+        const hint = UNKNOWN_HINTS[at % UNKNOWN_HINTS.length]
+        unknownRegions.push({
+          page,
+          reason: UNKNOWN_REASONS[at % UNKNOWN_REASONS.length],
+          ...(hint && { hint }),
+        })
+      }
+      kept.push(lines.join('\n\n'))
+      pages.push({ page, status: 'converted', errorCode: null, route: 'handwriting' })
+    }
+    return { markdown: kept.join('\n\n').normalize('NFC'), pages, unknownRegions }
+  }
+
+  /** 필기 변환 작업이 도는 시간. 쪽이 많을수록 길다 @param {{ handwritten: boolean, pageCount: number }} job */
+  const durationOf = (job) =>
+    job.handwritten ? Math.round(deps.runMs * (1 + job.pageCount / 2)) : deps.runMs
+
   /** @param {NonNullable<ReturnType<typeof jobs.get>>} job */
   function jobView(job) {
     const elapsed = Date.now() - job.startedAt
-    const done = elapsed >= deps.runMs
+    const duration = durationOf(job)
+    const done = elapsed >= duration
     /** @type {'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'} */
     let status
     if (job.cancelled) status = 'cancelled'
@@ -176,6 +244,46 @@ export function createConversions(deps) {
       resultRevision: status === 'succeeded' ? 1 : null,
       errorCode:
         status === 'failed' ? /** @type {{ errorCode: string }} */ (job.outcome).errorCode : null,
+      ...(job.handwritten && { handwritten: true, progress: progressOf(job, elapsed, duration) }),
+    }
+  }
+
+  /**
+   * 쪽마다 조금씩 오른다: 줄 서 있는 동안(runMs의 3분의 1)은 0이고, 그 뒤 끝날 때까지 쪽 수만큼 고르게 오른다. 취소하면 그 시점에서 멈춘다
+   * @param {{ cancelled: boolean, cancelledAt: number, startedAt: number, pageCount: number }} job @param {number} elapsed @param {number} duration
+   */
+  function progressOf(job, elapsed, duration) {
+    const total = job.pageCount
+    const queueMs = deps.runMs / 3
+    const at = job.cancelled ? Math.min(elapsed, job.cancelledAt - job.startedAt) : elapsed
+    const ratio = Math.max(0, Math.min(1, (at - queueMs) / Math.max(1, duration - queueMs)))
+    return { totalPages: total, finishedPages: Math.floor(total * ratio) }
+  }
+
+  /** 다음 달이 시작하는 시각: Asia/Seoul 기준 1일 00:00을 UTC로 적은 값 */
+  function nextResetAt() {
+    const seoul = new Date(Date.now() + SEOUL_OFFSET_MS)
+    const start = Date.UTC(seoul.getUTCFullYear(), seoul.getUTCMonth() + 1, 1) - SEOUL_OFFSET_MS
+    return new Date(start).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  }
+
+  /** 이번 달 필기 변환 쪽 수. 끝난 작업에서는 옮긴 쪽만 세고, 진행 중인 작업은 쪽 전부를 잡아 둔다. 취소한 작업은 세지 않는다 */
+  function usageView() {
+    let usedPages = handwriting?.usedPages ?? 0
+    let pendingPages = 0
+    for (const job of jobs.values()) {
+      if (!job.handwritten) continue
+      const status = jobView(job).status
+      if (status === 'queued' || status === 'running') pendingPages += job.pageCount
+      else if (status === 'succeeded' && 'pages' in job.outcome)
+        usedPages += job.outcome.pages.filter((p) => p.status === 'converted').length
+    }
+    return {
+      usedPages,
+      pendingPages,
+      limitPages: handwriting?.pageLimit ?? 0,
+      resetAt: nextResetAt(),
+      ...(handwriting?.provider && { externalProvider: handwriting.provider }),
     }
   }
 
@@ -184,13 +292,13 @@ export function createConversions(deps) {
     upload(upload) {
       if (!upload) throw invalid('file', 'required', '파일이 필요합니다.')
       if (upload.data.length > FILE_MAX_BYTES)
-        throw new HttpError(413, 'UPLOAD_LIMIT_EXCEEDED', '파일이 10MiB를 넘습니다.')
+        throw new HttpError(413, 'UPLOAD_LIMIT_EXCEEDED', '파일이 30MiB를 넘습니다.')
       const mediaType = sniff(upload.data)
       if (!mediaType)
         throw new HttpError(415, 'UNSUPPORTED_FILE_TYPE', 'PNG, JPEG, PDF만 올릴 수 있습니다.')
       const pageCount = mediaType === 'application/pdf' ? pdfPages(upload.data).length : 1
       if (pageCount > PAGE_MAX)
-        throw new HttpError(413, 'UPLOAD_LIMIT_EXCEEDED', '20쪽을 넘는 파일은 올릴 수 없습니다.')
+        throw new HttpError(413, 'UPLOAD_LIMIT_EXCEEDED', '60쪽을 넘는 파일은 올릴 수 없습니다.')
       const file = {
         id: randomUUID(),
         name: upload.filename,
@@ -233,7 +341,16 @@ export function createConversions(deps) {
         input.idempotencyKey.length > KEY_MAX
       )
         throw invalid('idempotencyKey', 'invalid', 'idempotencyKey는 1~80자입니다.')
+      if (input.handwritten !== undefined && typeof input.handwritten !== 'boolean')
+        throw invalid('handwritten', 'invalid', 'handwritten은 true 또는 false입니다.')
+      const handwritten = input.handwritten === true
+      // 플래그가 이 계정에 꺼져 있으면 글자 층 변환으로 바꿔 받아 주지 않는다
+      if (handwritten && !handwriting?.flag.on())
+        throw invalid('handwritten', 'invalid', '필기 변환을 쓸 수 없습니다.')
       const file = fileOr404(input.fileId)
+      // 서버에 필기의 길이 갖춰지지 않음 (외부 모델 회사의 식별자가 없다)
+      if (handwritten && !handwriting?.provider)
+        throw new HttpError(503, 'CONVERSION_UNAVAILABLE', '필기 변환을 받을 수 없는 서버입니다.')
       const same = [...jobs.values()].find((j) => j.key === input.idempotencyKey)
       if (same) {
         if (same.fileId !== file.id)
@@ -242,7 +359,45 @@ export function createConversions(deps) {
             'CONVERSION_CONFLICT',
             '같은 키로 다른 파일을 변환할 수 없습니다.',
           )
+        if (same.handwritten !== handwritten)
+          throw new HttpError(
+            409,
+            'CONVERSION_CONFLICT',
+            '같은 키로 다른 길의 변환을 시작할 수 없습니다.',
+          )
         return jobView(same)
+      }
+      // 같은 파일에 진행 중인 필기 변환이 있으면 길이 같을 때만 그 작업에 붙는다 (글자 층끼리는 지금처럼 새 작업이다)
+      const running = [...jobs.values()].find(
+        (j) =>
+          j.fileId === file.id &&
+          (j.handwritten || handwritten) &&
+          ['queued', 'running'].includes(jobView(j).status),
+      )
+      if (running) {
+        if (running.handwritten !== handwritten)
+          throw new HttpError(
+            409,
+            'CONVERSION_CONFLICT',
+            '이 파일에 다른 길의 변환이 진행 중입니다.',
+          )
+        return jobView(running)
+      }
+      if (handwritten && handwriting && handwriting.pageLimit > 0) {
+        const usage = usageView()
+        if (usage.usedPages + usage.pendingPages + file.pageCount > handwriting.pageLimit)
+          throw new HttpError(
+            409,
+            'CONVERSION_PAGE_LIMIT_EXCEEDED',
+            '이번 달 필기 변환 쪽 수 한도를 넘게 됩니다.',
+            {
+              usedPages: usage.usedPages,
+              pendingPages: usage.pendingPages,
+              limitPages: usage.limitPages,
+              requestedPages: file.pageCount,
+              resetAt: usage.resetAt,
+            },
+          )
       }
       const job = {
         id: randomUUID(),
@@ -250,7 +405,10 @@ export function createConversions(deps) {
         key: input.idempotencyKey,
         startedAt: Date.now(),
         cancelled: false,
-        outcome: convert(file),
+        cancelledAt: 0,
+        handwritten,
+        pageCount: file.pageCount,
+        outcome: handwritten ? convertHandwritten(file) : convert(file),
       }
       jobs.set(job.id, job)
       return jobView(job)
@@ -268,6 +426,7 @@ export function createConversions(deps) {
       if (status === 'succeeded' || status === 'failed')
         throw new HttpError(409, 'CONVERSION_CONFLICT', '이미 끝난 변환은 취소할 수 없습니다.')
       job.cancelled = true
+      job.cancelledAt = Date.now()
     },
 
     /** @param {string} id */
@@ -281,7 +440,14 @@ export function createConversions(deps) {
         markdown: job.outcome.markdown,
         markdownSha256: sha256Hex(job.outcome.markdown),
         pages: job.outcome.pages,
+        ...(job.outcome.unknownRegions && { unknownRegions: job.outcome.unknownRegions }),
       }
+    },
+
+    /** 이번 달 필기 변환 쪽 수 (GET /conversion-usage). 플래그가 꺼져 있으면 404다 */
+    usage() {
+      if (!handwriting?.flag.on()) throw notFound()
+      return usageView()
     },
 
     /** @param {string} id @param {unknown} body */
@@ -336,7 +502,8 @@ export function createConversions(deps) {
         conversionJobId: job.id,
         resultRevision: 1,
         noteVersion: note.version,
-        mappingStatus: markdown === job.outcome.markdown ? 'verified' : 'unverified',
+        mappingStatus:
+          !job.handwritten && markdown === job.outcome.markdown ? 'verified' : 'unverified',
       }
       confirmed.set(input.idempotencyKey, { request, response, jobId: id })
       return response

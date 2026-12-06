@@ -9,7 +9,7 @@ import { syntaxTree } from '@codemirror/language'
 import { StateField, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { currentTheme, subscribeTheme, type Theme } from '../../lib/theme'
-import { focusedField, focusTracking, selectionTouches } from './editorFocus'
+import { blockOpen, focusedField, focusTracking } from './editorFocus'
 
 type Mermaid = (typeof import('mermaid'))['default']
 
@@ -199,7 +199,7 @@ function computeMermaid(state: EditorState, focused: boolean): MermaidState {
       }
       blocks.push(block)
       const widget = new MermaidWidget(source)
-      if (block.ownsLines && !selectionTouches(state.selection, focused, block)) {
+      if (block.ownsLines && !blockOpen(state, focused, block)) {
         decos.push(Decoration.replace({ widget, block: true }).range(block.from, block.to))
       } else {
         decos.push(Decoration.widget({ widget, block: true, side: 1 }).range(block.to))
@@ -226,9 +226,7 @@ const mermaidField = StateField.define<MermaidState>({
     const wasFocused = tr.startState.field(focusedField)
     const changed = value.blocks.some(
       (b) =>
-        b.ownsLines &&
-        selectionTouches(tr.startState.selection, wasFocused, b) !==
-          selectionTouches(tr.state.selection, focused, b),
+        b.ownsLines && blockOpen(tr.startState, wasFocused, b) !== blockOpen(tr.state, focused, b),
     )
     return changed ? computeMermaid(tr.state, focused) : value
   },

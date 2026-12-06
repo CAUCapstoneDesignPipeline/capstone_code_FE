@@ -50,6 +50,11 @@ interface Props {
   /** 마지막으로 연 노트. 그래프를 보는 동안에도 새 노트를 그 주제에 만든다. */
   selectedNoteId: string | null
   onSelectNote: (noteId: string) => void
+  /**
+   * 검색 결과를 눌렀을 때 (노트 안에서 찾기가 켜진 계정, FE #171): 노트를 열고 그 검색어로 첫 일치로 간다.
+   * 없으면 검색 결과도 onSelectNote로 노트만 연다
+   */
+  onOpenFound?: (noteId: string, query: string) => void
   /** 보고 있는 전체 그래프 (v1, v2). 그래프가 아니면 null */
   graphMode: null | 'v1' | 'v2'
   onOpenGraph: () => void
@@ -361,6 +366,7 @@ export function Sidebar(props: Props) {
             topicNames={topicNames}
             selectedNoteId={currentNoteId}
             onSelectNote={onSelectNote}
+            onOpenFound={props.onOpenFound}
           />
         ) : (
           <>

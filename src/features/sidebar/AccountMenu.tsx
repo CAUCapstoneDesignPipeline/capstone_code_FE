@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { IconButton } from '../../components/Button'
 import menuStyles from '../../components/ContextMenu.module.css'
 import { Icon, type IconName } from '../../components/Icon'
@@ -10,7 +10,8 @@ import { usePopover } from '../../lib/usePopover'
 import { DeleteAccountDialog } from '../account/DeleteAccountDialog'
 import { ExportDialog } from '../account/ExportDialog'
 import { LinkedFoldersDialog } from '../account/LinkedFoldersDialog'
-import { MENU_DELETE_ACCOUNT, MENU_EXPORT, MENU_LINKS } from '../account/accountText'
+import { MENU_DELETE_ACCOUNT, MENU_EXPORT, MENU_LINKS, MENU_TUTORIAL } from '../account/accountText'
+import { TutorialReplayContext } from '../tutorial/tutorialGate'
 import styles from './Sidebar.module.css'
 
 const PROVIDER_NAMES: Record<string, string> = { google: 'Google', dev: '개발용 계정' }
@@ -29,6 +30,7 @@ type AccountDialog = 'export' | 'links' | 'delete'
  * 로그아웃은 이 기기의 refresh 토큰만 폐기한다. 다른 기기는 로그인 상태로 남는다.
  * 노트 내보내기, 연결한 폴더(연결 끊기), 탈퇴는 docs #63 제안이고 기능 플래그 없이 늘 있다.
  * 연결한 폴더는 연결이 하나라도 있을 때만 보인다. 확인 창은 메뉴를 닫은 뒤에도 남는다.
+ * "튜토리얼 다시 보기"는 로그인 튜토리얼(login_tutorial, FE #168)이 켜진 계정에만 있다.
  */
 export function AccountMenu() {
   const { user, logout } = useAuth()
@@ -38,6 +40,8 @@ export function AccountMenu() {
   const [dialog, setDialog] = useState<AccountDialog | null>(null)
   // 메뉴를 연 동안만 연결 목록을 받는다 (연결이 없으면 항목을 내지 않는다)
   const hasLinks = (useNoteLinks(open).data?.length ?? 0) > 0
+  // 플래그가 꺼진 계정은 App이 값을 주지 않는다
+  const replayTutorial = useContext(TutorialReplayContext)
 
   function openDialog(next: AccountDialog) {
     setOpen(false)
@@ -109,6 +113,22 @@ export function AccountMenu() {
               >
                 <Icon name="topic" />
                 {MENU_LINKS}
+              </button>
+            </li>
+          )}
+          {replayTutorial && (
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                className={menuStyles.item}
+                onClick={() => {
+                  setOpen(false)
+                  replayTutorial()
+                }}
+              >
+                <Icon name="compass" />
+                {MENU_TUTORIAL}
               </button>
             </li>
           )}

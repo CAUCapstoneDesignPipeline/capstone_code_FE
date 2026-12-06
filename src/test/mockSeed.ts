@@ -7,9 +7,21 @@ import { keys } from '../data/queries'
 export interface MockOptions {
   connectionsHome?: boolean
   folderLink?: boolean
+  /** 로그인 튜토리얼(FE #168)을 켠다 */
+  loginTutorial?: boolean
+  /** 노트 안에서 찾기(FE #171, 기능 플래그 in_note_find)를 켠다 */
+  inNoteFind?: boolean
   noteCardLimit?: number
   /** 가져오기 변환(PDF 텍스트, docs #63)을 켠다 */
   conversion?: boolean
+  /** 필기 변환(docs #73, 기능 플래그 convert_handwriting)을 켠다. 가져오기 변환도 함께 켜진다 */
+  convertHandwriting?: boolean
+  /** 계정의 한 달 필기 변환 쪽 수 한도 (시작값 0, 한도 없음) */
+  conversionPageLimit?: number
+  /** 이번 달에 이미 쓴 필기 변환 쪽 수의 시작값 (시작값 0) */
+  conversionUsedPages?: number
+  /** 외부 모델 회사 식별자(externalProvider)를 비운다: 서버가 필기 변환 요청을 503으로 거절하는 상태 */
+  conversionNoProvider?: boolean
   /** 폴더 동기화 한도 (docs NoteLinkSyncLimits). 주지 않은 값은 시작값이다 */
   syncLimits?: Partial<
     Record<

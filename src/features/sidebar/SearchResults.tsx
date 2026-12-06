@@ -10,10 +10,12 @@ interface Props {
   topicNames: ReadonlyMap<string, string>
   selectedNoteId: string | null
   onSelectNote: (noteId: string) => void
+  /** 있으면 결과를 눌렀을 때 노트를 열고 이 검색어로 노트 안에서 찾는다 (FE #171). 없으면 노트만 연다 */
+  onOpenFound?: (noteId: string, query: string) => void
 }
 
 /** 검색 중에는 주제 트리 대신 결과 목록 (W1-14, W1-15). 항목은 Figma SearchResultItem */
-export function SearchResults({ q, topicNames, selectedNoteId, onSelectNote }: Props) {
+export function SearchResults({ q, topicNames, selectedNoteId, onSelectNote, onOpenFound }: Props) {
   const results = useSearchNotes(q)
   const done = q !== '' && results.isSuccess
 
@@ -46,7 +48,7 @@ export function SearchResults({ q, topicNames, selectedNoteId, onSelectNote }: P
                 type="button"
                 className={styles.result}
                 aria-current={n.id === selectedNoteId}
-                onClick={() => onSelectNote(n.id)}
+                onClick={() => (onOpenFound ? onOpenFound(n.id, q) : onSelectNote(n.id))}
               >
                 <span className={styles.resultTitleRow}>
                   <Icon name="note" />
