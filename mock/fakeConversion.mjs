@@ -6,6 +6,8 @@
 // 옵션이 있으면 GET /features에 conversionEnabled: true가 오고 아래처럼 동작한다.
 //   - 올리기: PNG·JPEG·PDF만 받는다(파일 첫 바이트로 가린다. 아니면 415 UNSUPPORTED_FILE_TYPE). 10MiB·20쪽을 넘으면 413 UPLOAD_LIMIT_EXCEEDED.
 //     쪽 수는 PDF 안의 `/Type /Page` 개수다(없으면 1쪽).
+//   - 쪽 객체가 압축 안에 있는 실제 PDF는 쪽 트리의 `/Count`로 쪽 수를 센다. 글은 읽지 못해 아래 예시 글을 쓴다.
+//   - 실패: 파일 이름에 "실패"·"fail"이 있으면 작업이 CONVERSION_FAILED로, "시간초과"·"timeout"이 있으면 TIMEOUT으로 실패한다(결과 없음).
 //   - 글: PNG·JPEG는 글자 층이 없어 늘 NO_TEXT다. PDF는 쪽마다 `(글) Tj`로 적힌 글을 읽는다. 하나도 없으면 파일 이름에 "스캔"·"scan"이 들어 있을 때만
 //     NO_TEXT이고 그 밖에는 쪽마다 예시 글을 만들어 쓴다(실제 PDF를 올려 흐름을 볼 수 있게).
 //   - 공백을 뺀 글자의 쪽당 평균이 80자 미만이면 작업이 failed + errorCode NO_TEXT이고 결과가 없다. 글이 없는 쪽은 pages에서 unreadable + NO_TEXT다.
@@ -43,7 +45,17 @@ function sniff(data) {
 function pdfPages(data) {
   const text = data.toString('utf8')
   const starts = [...text.matchAll(/\/Type\s*\/Page(?![s\w])/g)].map((m) => m.index ?? 0)
-  if (starts.length === 0) return [text]
+  if (starts.length === 0) {
+    // 쪽 객체가 압축 안에 있는 실제 PDF: 쪽 트리의 /Count로 쪽 수만 센다 (글은 읽지 못해 쪽마다 빈 글이다)
+    const counts = [
+      ...text.matchAll(
+        /\/Type\s*\/Pages[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages/g,
+      ),
+    ]
+      .map((m) => Number(m[1] ?? m[2]))
+      .filter((n) => n >= 1)
+    return counts.length > 0 ? Array.from({ length: Math.max(...counts) }, () => '') : [text]
+  }
   return starts.map((start, i) => text.slice(start, starts[i + 1] ?? text.length))
 }
 
@@ -96,7 +108,7 @@ export function createConversions(deps) {
    * @type {Map<string, { id: string, fileId: string, key: string, startedAt: number, cancelled: boolean, outcome: Outcome }>}
    */
   const jobs = new Map()
-  /** 확정 응답: 멱등 키 → { 요청, 응답 } @type {Map<string, { request: string, response: unknown }>} */
+  /** 확정 응답: 멱등 키 → { 요청, 응답, 변환 id } @type {Map<string, { request: string, response: unknown, jobId: string }>} */
   const confirmed = new Map()
 
   /** @param {string} id */
@@ -115,6 +127,9 @@ export function createConversions(deps) {
   /** @param {{ id: string, name: string, mediaType: MediaType, data: Buffer, pageCount: number }} file @returns {Outcome} */
   function convert(file) {
     if (file.mediaType !== 'application/pdf') return { errorCode: 'NO_TEXT' }
+    // 이름에 "실패"·"시간초과"가 든 파일은 변환이 그 이유로 실패한다 (화면의 실패 안내를 볼 수 있게)
+    if (/실패|fail/i.test(file.name)) return { errorCode: 'CONVERSION_FAILED' }
+    if (/시간초과|timeout/i.test(file.name)) return { errorCode: 'TIMEOUT' }
     let texts = pdfPages(file.data).map(textOf)
     if (texts.every((t) => t === '') && !/스캔|scan/i.test(file.name)) {
       const stem = file.name.replace(/\.[^.]*$/, '') || '파일'
@@ -305,6 +320,10 @@ export function createConversions(deps) {
           throw new HttpError(409, 'CONVERSION_CONFLICT', '같은 키로 다른 요청을 보냈습니다.')
         return replay.response
       }
+      // 이미 확정된 변환은 다른 키로 다시 확정할 수 없다 (실제 서버도 409)
+      for (const prior of confirmed.values())
+        if (prior.jobId === id)
+          throw new HttpError(409, 'CONVERSION_CONFLICT', '이미 확정된 변환입니다.')
       if (jobView(job).status !== 'succeeded' || 'errorCode' in job.outcome)
         throw new HttpError(409, 'CONVERSION_CONFLICT', '변환 결과가 아직 없습니다.')
       if (input.expectedResultRevision !== 1)
@@ -319,7 +338,7 @@ export function createConversions(deps) {
         noteVersion: note.version,
         mappingStatus: markdown === job.outcome.markdown ? 'verified' : 'unverified',
       }
-      confirmed.set(input.idempotencyKey, { request, response })
+      confirmed.set(input.idempotencyKey, { request, response, jobId: id })
       return response
     },
 

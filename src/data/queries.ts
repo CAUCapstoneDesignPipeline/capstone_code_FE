@@ -1484,6 +1484,22 @@ export function deleteAccountOptions(onDeleted: () => void): MutationOptions<voi
 
 /** 변환 작업을 다시 받는 간격 */
 export const CONVERSION_POLL_MS = 1500
+/** 상태 조회가 이만큼 연달아 실패하면 더 기다리지 않고 알린다 (한 번의 실패는 넘긴다) */
+export const CONVERSION_POLL_FAILURES = 3
+
+/** 상태 조회를 더 이어 봐야 소용없는가: 작업이 없거나(NOT_FOUND) 연달아 여러 번 실패했다 */
+export function conversionPollGaveUp(error: unknown, failures: number): boolean {
+  return error != null && (isApiError(error, 'NOT_FOUND') || failures >= CONVERSION_POLL_FAILURES)
+}
+
+/** 변환 작업 상태를 다시 받을 간격. 끝났거나 포기했으면 false */
+export function conversionRefetchInterval(query: {
+  state: { data: ConversionJob | undefined; error: unknown; fetchFailureCount: number }
+}): number | false {
+  const { data, error, fetchFailureCount } = query.state
+  if (data?.status !== 'queued' && data?.status !== 'running') return false
+  return conversionPollGaveUp(error, fetchFailureCount) ? false : CONVERSION_POLL_MS
+}
 
 /** 이 서버가 파일 변환을 시작할 수 있을 때만 입구를 낸다 (GET /features의 conversionEnabled) */
 export function canImportFiles(features: Features | undefined): boolean {
@@ -1511,30 +1527,36 @@ export function useStartConversionFromFile() {
   })
 }
 
-/** 변환 작업 상태. 끝나기(succeeded·failed·cancelled) 전까지 다시 받는다 */
-export function useConversion(conversionId: string | null) {
-  return useQuery<ConversionJob>({
+/** 변환 작업 상태 조회 설정. 끝나기(succeeded·failed·cancelled) 전까지 다시 받는다 */
+export function conversionQuery(conversionId: string | null) {
+  return {
     queryKey: keys.conversion(conversionId ?? ''),
-    queryFn: ({ signal }) => getConversion(conversionId as string, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) => getConversion(conversionId as string, signal),
     enabled: conversionId !== null,
     staleTime: 0,
-    retry: false,
-    refetchInterval: (query) => {
-      const status = query.state.data?.status
-      return status === 'queued' || status === 'running' ? CONVERSION_POLL_MS : false
-    },
-  })
+    retry: false as const,
+    refetchInterval: conversionRefetchInterval,
+  }
 }
 
-/** 끝난 변환의 결과. 작업이 succeeded일 때만 요청한다 */
-export function useConversionResult(conversionId: string | null, job: ConversionJob | undefined) {
-  return useQuery<ConversionResult>({
+export function useConversion(conversionId: string | null) {
+  return useQuery<ConversionJob>(conversionQuery(conversionId))
+}
+
+/** 끝난 변환의 결과 조회 설정. 작업이 succeeded일 때만 요청한다 */
+export function conversionResultQuery(conversionId: string | null, job: ConversionJob | undefined) {
+  return {
     queryKey: keys.conversionResult(conversionId ?? ''),
-    queryFn: ({ signal }) => getConversionResult(conversionId as string, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      getConversionResult(conversionId as string, signal),
     enabled: conversionId !== null && job?.status === 'succeeded',
     staleTime: Infinity,
-    retry: false,
-  })
+    retry: false as const,
+  }
+}
+
+export function useConversionResult(conversionId: string | null, job: ConversionJob | undefined) {
+  return useQuery<ConversionResult>(conversionResultQuery(conversionId, job))
 }
 
 /** 변환 결과로 노트를 만든다. 만든 노트는 직접 쓴 노트와 같고, 이어서 노트 목록과 주제를 다시 받는다 */

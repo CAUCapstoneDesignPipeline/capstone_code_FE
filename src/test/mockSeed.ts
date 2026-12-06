@@ -8,6 +8,8 @@ export interface MockOptions {
   connectionsHome?: boolean
   folderLink?: boolean
   noteCardLimit?: number
+  /** 가져오기 변환(PDF 텍스트, docs #63)을 켠다 */
+  conversion?: boolean
   /** 폴더 동기화 한도 (docs NoteLinkSyncLimits). 주지 않은 값은 시작값이다 */
   syncLimits?: Partial<
     Record<
@@ -36,6 +38,9 @@ interface MockServer {
 const SERVER_URL = new URL('../../mock/server.mjs', import.meta.url).href
 
 export interface MockApi {
+  /** 서버 주소와 개발용 액세스 토큰 (API 모듈을 이 서버에 직접 붙일 때) */
+  url: string
+  token: string
   call: <T = unknown>(method: string, path: string, body?: unknown) => Promise<T>
   /** 지금 서버 상태로 화면이 처음 받는 응답을 캐시에 넣은 QueryClient */
   seed: () => Promise<QueryClient>
@@ -87,6 +92,8 @@ export async function startMock(options: MockOptions = {}): Promise<MockApi> {
   }
 
   return {
+    url: base,
+    token,
     call,
     seed,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),

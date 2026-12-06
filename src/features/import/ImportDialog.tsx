@@ -5,7 +5,7 @@ import { TopicSelect } from '../../components/TopicSelect'
 import { TopicTermField } from '../../components/TopicTermField'
 import { canEditTopicTerm } from '../../lib/topicTerm'
 import { topicPathName } from '../../lib/topicTree'
-import { useFeatures, useTopics } from '../../data/queries'
+import { canImportFiles, useFeatures, useTopics } from '../../data/queries'
 import styles from './ImportDialog.module.css'
 import {
   ACCEPT,
@@ -24,6 +24,11 @@ interface Props {
   /** 넣을 주제 기본값 (W3-04: 지금 열린 노트의 주제). null이면 미분류 */
   defaultTopicId: string | null
   onStart: (files: PickedFile[], topicId: string | null, topicName: string) => void
+  /**
+   * PDF 올리기를 연다 (docs #63). 변환을 시작할 수 있는 서버(Features.conversionEnabled)에서만 입구가 보이고,
+   * 없거나 서버가 꺼져 있으면 이 화면은 입구가 생기기 전과 같다
+   */
+  onOpenPdf?: () => void
   /** 대화 상자만 닫는다. 진행 중이면 가져오기는 계속된다 */
   onClose: () => void
   /** 결과 화면의 확인: 결과를 지우고 닫는다 */
@@ -80,7 +85,7 @@ export function ImportDialog(props: Props) {
 }
 
 /** W3-04 가져오기 · 파일 선택 */
-function PickStep({ defaultTopicId, onStart, onClose }: Props) {
+function PickStep({ defaultTopicId, onStart, onOpenPdf, onClose }: Props) {
   const topics = useTopics()
   const features = useFeatures().data
   const inputRef = useRef<HTMLInputElement>(null)
@@ -94,6 +99,7 @@ function PickStep({ defaultTopicId, onStart, onClose }: Props) {
   // 고른 주제가 최상위 주제이고 알림이 켜진 계정이면 수강 학기를 적을 수 있다 (docs #61). 적지 않아도 가져오기는 그대로다
   const chosen = topics.data?.topics.find((t) => t.id === topicId)
   const termTopic = canEditTopicTerm(chosen, features) ? chosen : undefined
+  const pdfEntrance = onOpenPdf !== undefined && canImportFiles(features)
 
   async function add(list: FileList | File[]) {
     const read = await Promise.all([...list].map(readFile))
@@ -145,6 +151,20 @@ function PickStep({ defaultTopicId, onStart, onClose }: Props) {
         </Button>
         <span className={styles.caption}>지원 형식: {FORMATS_LABEL} · 여러 개 선택 가능</span>
       </div>
+
+      {pdfEntrance && (
+        <div className={styles.pdfEntrance}>
+          <div className={styles.fileText}>
+            <span className={styles.fileName}>PDF에서 노트 만들기</span>
+            <span className={styles.fileMeta}>
+              글자가 들어 있는 PDF에서 쪽마다 글을 뽑아 노트로 만듭니다.
+            </span>
+          </div>
+          <Button variant="secondary" onClick={onOpenPdf}>
+            PDF 올리기
+          </Button>
+        </div>
+      )}
 
       {files.length > 0 && (
         <section className={styles.section}>

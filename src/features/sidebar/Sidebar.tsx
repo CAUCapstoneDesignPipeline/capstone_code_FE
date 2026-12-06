@@ -26,6 +26,7 @@ import {
 } from '../../lib/openRecommendations'
 import { FolderLinkDialog } from '../folderLink/FolderLinkDialog'
 import { ImportDialog } from '../import/ImportDialog'
+import { PdfImportDialog } from '../import/PdfImportDialog'
 import { summarize, useImportRunner } from '../import/useImportRunner'
 import { moveNoteErrorMessage } from '../../lib/errorMessages'
 import { withRo } from '../../lib/korean'
@@ -169,6 +170,8 @@ export function Sidebar(props: Props) {
     setImportOpenState(open)
   }
   const importer = useImportRunner()
+  // PDF 가져오기 (docs #63): 가져오기 창의 입구에서 연다
+  const [pdfOpen, setPdfOpen] = useState(false)
   const [query, setQuery] = useState('')
   const actionsRef = useRef<HTMLDivElement>(null)
   const iconOnly = useIconOnly(actionsRef, ACTIONS_TEXT_MIN)
@@ -579,11 +582,23 @@ export function Sidebar(props: Props) {
               importer.clear()
             })
           }
+          onOpenPdf={() => {
+            setImportOpen(false)
+            importer.clear()
+            setPdfOpen(true)
+          }}
           onClose={() => setImportOpen(false)}
           onDone={() => {
             importer.clear()
             setImportOpen(false)
           }}
+        />
+      )}
+      {pdfOpen && (
+        <PdfImportDialog
+          defaultTopicId={selectedTopicId ?? null}
+          onClose={() => setPdfOpen(false)}
+          onOpenNote={onSelectNote}
         />
       )}
     </nav>
