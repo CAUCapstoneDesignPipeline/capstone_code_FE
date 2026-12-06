@@ -1,0 +1,72 @@
+/*
+ * 전에 배운 내용 창 (design.md 5장, 제안): 면·테두리·그림자는 ContextMenu와 같다
+ * (surface-card, border-ghost 1px, 누르면 뜨는 창이라 --shadow-float). 여백 12, 줄 사이 8.
+ */
+.popover {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 320px;
+  max-width: calc(100vw - 2 * var(--space-8));
+  padding: var(--space-12);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-float);
+  color: var(--color-ink);
+}
+
+.heading {
+  margin: 0;
+  font: var(--text-ui-label-strong);
+}
+
+/* 예전 노트의 주제 표식·이름과 노트 제목. 길면 제목을 말줄임한다 */
+.source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.source > :first-child {
+  flex: none;
+  max-width: 50%;
+}
+
+.noteTitle {
+  min-width: 0;
+  overflow: hidden;
+  font: var(--text-ui-body-sm-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 예전 노트의 문장 그대로. 인용처럼 왼쪽 선으로 구분한다 (design.md 7장 인용) */
+.quote {
+  margin: 0;
+  padding-left: var(--space-8);
+  border-left: 2px solid var(--color-border-ghost);
+  font: var(--text-ui-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-16);
+}
+
+/* transitions.dev menu dropdown: 낱말 쪽에서 자라며 열린다 */
+@media (prefers-reduced-motion: no-preference) {
+  .popover {
+    transform-origin: top left;
+    animation: global(t-menu-in) var(--duration-open) var(--ease-out);
+  }
+
+  .popover[data-side='above'] {
+    transform-origin: bottom left;
+  }
+}

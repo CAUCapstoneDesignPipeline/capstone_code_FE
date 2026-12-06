@@ -1,26 +1,26 @@
 import { useReducer } from 'react'
 import { isApiError } from '../../api'
-import type { DeveloperFeature, FeatureKey } from '../../api/features'
+import type { AudienceFeatureKey, DeveloperFeature, FeatureKey } from '../../api/features'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { useDeveloperFeatures, useSetDeveloperFeature } from '../../data/queries'
 import {
-  ANALOGY_ALL_WARNING,
-  ANALOGY_CONFIRM_LABELS,
-  ANALOGY_FEATURE_LABEL,
-  ANALOGY_LEVELS,
+  AUDIENCE_CONFIRM_LABELS,
+  AUDIENCE_FEATURES,
+  AUDIENCE_LEVELS,
   DEVELOPER_FEATURE_KEYS,
   DEVELOPER_FEATURE_LABELS,
-  analogyConfirmText,
-  analogyLevelOf,
-  analogyLevelReducer,
-  analogyLevelRequest,
+  audienceConfirmText,
+  audienceLevelOf,
+  audienceLevelReducer,
+  audienceLevelRequest,
   featureConfirmText,
   featureSwitchesReducer,
-  initialAnalogyLevelState,
+  initialAudienceLevelState,
   initialFeatureSwitches,
   objectParticle,
-  type AnalogyLevel,
-  type AnalogyLevelState,
+  type AudienceLevel,
+  type AudienceLevelAction,
+  type AudienceLevelState,
   type FeatureSwitchState,
   type FeatureSwitchStates,
 } from './developerFeatures'
@@ -32,7 +32,14 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
   const list = useDeveloperFeatures(userId)
   const setFeature = useSetDeveloperFeature(userId)
   const [states, dispatch] = useReducer(featureSwitchesReducer, initialFeatureSwitches)
-  const [analogyState, analogyDispatch] = useReducer(analogyLevelReducer, initialAnalogyLevelState)
+  const [analogyState, analogyDispatch] = useReducer(
+    audienceLevelReducer,
+    initialAudienceLevelState,
+  )
+  const [reminderState, reminderDispatch] = useReducer(
+    audienceLevelReducer,
+    initialAudienceLevelState,
+  )
 
   function confirm(key: FeatureKey) {
     const enabled = states[key].confirming
@@ -47,15 +54,19 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
     )
   }
 
-  function confirmAnalogy() {
-    const level = analogyState.confirming
+  function confirmAudience(
+    key: AudienceFeatureKey,
+    state: AudienceLevelState,
+    audienceDispatch: (action: AudienceLevelAction) => void,
+  ) {
+    const level = state.confirming
     if (level === null) return
-    analogyDispatch({ type: 'confirm' })
+    audienceDispatch({ type: 'confirm' })
     setFeature.mutate(
-      { key: 'analogy', ...analogyLevelRequest(level) },
+      { key, ...audienceLevelRequest(level) },
       {
-        onSuccess: () => analogyDispatch({ type: 'saved' }),
-        onError: (e) => analogyDispatch({ type: 'failed', message: e.message }),
+        onSuccess: () => audienceDispatch({ type: 'saved' }),
+        onError: (e) => audienceDispatch({ type: 'failed', message: e.message }),
       },
     )
   }
@@ -72,20 +83,27 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
       analogy={{
         state: analogyState,
         onRequest: (level) => analogyDispatch({ type: 'request', level }),
-        onConfirm: confirmAnalogy,
+        onConfirm: () => confirmAudience('analogy', analogyState, analogyDispatch),
         onCancel: () => analogyDispatch({ type: 'cancel' }),
+      }}
+      reminder={{
+        state: reminderState,
+        onRequest: (level) => reminderDispatch({ type: 'request', level }),
+        onConfirm: () => confirmAudience('reminder', reminderState, reminderDispatch),
+        onCancel: () => reminderDispatch({ type: 'cancel' }),
       }}
     />
   )
 }
 
-/** 비슷한 개념 추천 줄의 흐름. 서버 목록에 analogy 행이 없으면(옛 서버) 줄을 그리지 않는다 */
-export interface AnalogyControls {
-  state: AnalogyLevelState
-  onRequest: (level: AnalogyLevel) => void
+/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
+export interface AudienceControls {
+  state: AudienceLevelState
+  onRequest: (level: AudienceLevel) => void
   onConfirm: () => void
   onCancel: () => void
 }
+export type AnalogyControls = AudienceControls
 
 /** 마지막으로 바꾼 계정과 시각. 모든 줄이 같은 문구를 쓴다 */
 function changedText(feature: DeveloperFeature) {
@@ -103,6 +121,7 @@ export function DeveloperFeaturesView({
   onConfirm,
   onCancel,
   analogy,
+  reminder,
 }: {
   features: DeveloperFeature[] | undefined
   loading: boolean
@@ -112,11 +131,13 @@ export function DeveloperFeaturesView({
   onConfirm: (key: FeatureKey) => void
   onCancel: (key: FeatureKey) => void
   /** 없으면 비슷한 개념 추천 줄을 그리지 않는다 */
-  analogy?: AnalogyControls
+  analogy?: AudienceControls
+  /** 없으면 전에 배운 내용 알림 줄을 그리지 않는다 */
+  reminder?: AudienceControls
 }) {
   const asking = DEVELOPER_FEATURE_KEYS.find((key) => states[key].confirming !== null)
   const analogyFeature = features?.find((f) => f.key === 'analogy')
-  const askingAnalogy = analogy?.state.confirming ?? null
+  const reminderFeature = features?.find((f) => f.key === 'reminder')
   return (
     <section className={`${styles.card} ${styles.features}`} aria-labelledby="developer-features">
       <h2 id="developer-features" className={styles.featuresTitle}>
@@ -144,7 +165,10 @@ export function DeveloperFeaturesView({
         ))
       )}
       {!loading && !loadError && analogy && analogyFeature && (
-        <AnalogyRow feature={analogyFeature} controls={analogy} />
+        <AudienceRow featureKey="analogy" feature={analogyFeature} controls={analogy} />
+      )}
+      {!loading && !loadError && reminder && reminderFeature && (
+        <AudienceRow featureKey="reminder" feature={reminderFeature} controls={reminder} />
       )}
       {asking && (
         <ConfirmDialog
@@ -155,15 +179,8 @@ export function DeveloperFeaturesView({
           onCancel={() => onCancel(asking)}
         />
       )}
-      {analogy && askingAnalogy !== null && (
-        <ConfirmDialog
-          title={`${ANALOGY_FEATURE_LABEL} ${ANALOGY_CONFIRM_LABELS[askingAnalogy]}`}
-          description={analogyConfirmText(askingAnalogy)}
-          confirmLabel={ANALOGY_CONFIRM_LABELS[askingAnalogy]}
-          onConfirm={analogy.onConfirm}
-          onCancel={analogy.onCancel}
-        />
-      )}
+      <AudienceDialog featureKey="analogy" controls={analogy} />
+      <AudienceDialog featureKey="reminder" controls={reminder} />
     </section>
   )
 }
@@ -225,27 +242,52 @@ function FeatureRow({
   )
 }
 
+/** 세 단계 줄의 확인 창. 고른 단계가 있을 때만 그린다 */
+function AudienceDialog({
+  featureKey,
+  controls,
+}: {
+  featureKey: AudienceFeatureKey
+  controls: AudienceControls | undefined
+}) {
+  const asking = controls?.state.confirming ?? null
+  if (!controls || asking === null) return null
+  return (
+    <ConfirmDialog
+      title={`${AUDIENCE_FEATURES[featureKey].label} ${AUDIENCE_CONFIRM_LABELS[asking]}`}
+      description={audienceConfirmText(featureKey, asking)}
+      confirmLabel={AUDIENCE_CONFIRM_LABELS[asking]}
+      onConfirm={controls.onConfirm}
+      onCancel={controls.onCancel}
+    />
+  )
+}
+
 /**
- * 비슷한 개념 추천(analogy): 꺼짐 · 개발자 계정만 · 전체 가운데 하나를 고른다. 고르면 확인 창을 거쳐 저장하고,
- * 서버가 준 단계가 늘 눌린 채로 보인다. 전체로 켜면 다른 사용자의 노트에 되돌릴 수 없는 블록이 남을 수 있어 그 설명을 늘 보인다.
+ * 비슷한 개념 추천(analogy)과 전에 배운 내용 알림(reminder): 꺼짐 · 개발자 계정만 · 전체 가운데 하나를 고른다.
+ * 고르면 확인 창을 거쳐 저장하고, 서버가 준 단계가 늘 눌린 채로 보인다.
+ * 비슷한 개념 추천은 전체로 켜면 다른 사용자의 노트에 되돌릴 수 없는 블록이 남을 수 있어 그 설명을 늘 보인다.
  */
-function AnalogyRow({
+function AudienceRow({
+  featureKey,
   feature,
   controls: { state, onRequest },
 }: {
+  featureKey: AudienceFeatureKey
   feature: DeveloperFeature
-  controls: AnalogyControls
+  controls: AudienceControls
 }) {
-  const current = analogyLevelOf(feature)
+  const { label: featureLabel, allWarning } = AUDIENCE_FEATURES[featureKey]
+  const current = audienceLevelOf(feature)
   const saving = state.saving !== null
-  const nameId = 'developer-feature-analogy'
-  const warningId = 'developer-feature-analogy-warning'
+  const nameId = `developer-feature-${featureKey}`
+  const warningId = `${nameId}-warning`
   return (
     <>
       <div className={styles.featureRow}>
         <div className={styles.featureText}>
           <span className={styles.featureName} id={nameId}>
-            {ANALOGY_FEATURE_LABEL}
+            {featureLabel}
           </span>
           <span className={styles.caption}>
             {saving
@@ -262,13 +304,13 @@ function AnalogyRow({
         </div>
         {/* 고르면 확인 창을 거치므로 화살표로 옮겨 다니는 radio가 아니라 눌림 상태를 가진 버튼 묶음이다 */}
         <div className={styles.levels} role="group" aria-labelledby={nameId}>
-          {ANALOGY_LEVELS.map(({ level, label }) => (
+          {AUDIENCE_LEVELS.map(({ level, label }) => (
             <button
               key={level}
               type="button"
               className={styles.level}
               aria-pressed={current === level}
-              aria-describedby={level === 'all' ? warningId : undefined}
+              aria-describedby={level === 'all' && allWarning ? warningId : undefined}
               disabled={saving}
               onClick={() => {
                 if (current !== level) onRequest(level)
@@ -279,12 +321,14 @@ function AnalogyRow({
           ))}
         </div>
       </div>
-      <span className={styles.caption} id={warningId}>
-        {ANALOGY_ALL_WARNING}
-      </span>
+      {allWarning && (
+        <span className={styles.caption} id={warningId}>
+          {allWarning}
+        </span>
+      )}
       {state.error && (
         <p className={styles.danger} role="alert">
-          {`${ANALOGY_FEATURE_LABEL}${objectParticle(ANALOGY_FEATURE_LABEL)} 바꾸지 못했습니다. ${state.error}`}
+          {`${featureLabel}${objectParticle(featureLabel)} 바꾸지 못했습니다. ${state.error}`}
         </p>
       )}
     </>

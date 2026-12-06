@@ -70,3 +70,11 @@
     animation: global(t-menu-in) var(--duration-open) var(--ease-out);
   }
 }
+
+/* 수강 학기 입력 (알림이 켜진 계정의 최상위 주제만): 색 칸 아래에 선으로 나눠 둔다 */
+.term {
+  width: calc(28px * 8);
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-border-ghost);
+}

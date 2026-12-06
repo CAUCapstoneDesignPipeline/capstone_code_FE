@@ -50,6 +50,8 @@ interface Props {
     usedBy: ReadonlyMap<number, readonly string[]>
     onPick: (slot: number) => void
   }
+  /** 색 고르기 창에 수강 학기 입력을 함께 보인다 (최상위 주제이고 알림이 켜진 계정만, canEditTopicTerm) */
+  termEditable?: boolean
   /** 이 주제와 하위 주제의 노트가 근거인 답 대기 추천 수. 접혀 있을 때만 줄에 보인다 (design.md 발견) */
   waiting?: number
   /** 노트 id → 그 노트가 근거인 답 대기 추천 수 (노트 줄의 candidate-count 배지) */
@@ -206,6 +208,7 @@ export function TopicNode(props: Props) {
           usedBy={props.colorChoice.usedBy}
           onPick={props.colorChoice.onPick}
           onClose={closePicker}
+          termTopic={props.termEditable ? topic : undefined}
         />
       )}
       {expanded && props.childTopics}

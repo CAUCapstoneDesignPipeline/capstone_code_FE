@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
   useEffect,
@@ -7,14 +8,32 @@ import {
   useSyncExternalStore,
   type Ref,
 } from 'react'
-import { getNote, onSessionChange, updateNote, type AnalysisJob, type Note } from '../../api'
+import {
+  getNote,
+  isApiError,
+  onSessionChange,
+  updateNote,
+  type AnalysisJob,
+  type Note,
+  type Reminder,
+  type ReminderSource,
+} from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button, IconButton } from '../../components/Button'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ContextMenu } from '../../components/ContextMenu'
 import { FieldError } from '../../components/FieldError'
 import { useToast } from '../../components/toastContext'
-import { useApplySavedNote, useDeleteNote, useNote, useRecommendTrigger } from '../../data/queries'
+import {
+  keys,
+  useApplySavedNote,
+  useDeleteNote,
+  useDismissReminderKeyword,
+  useNote,
+  useNoteReminders,
+  useRecommendTrigger,
+  useRecordReminderEvent,
+} from '../../data/queries'
 import { isAnalysisDebugEnabled } from '../../lib/debug'
 import { useInsertBridge, type InsertTarget } from '../recommend/insertBridge'
 import { AnalysisDebugButton } from './AnalysisDebugButton'
@@ -23,6 +42,9 @@ import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
 import styles from './NoteEditor.module.css'
 import { NoteSaver, type Draft, type SaveStatus } from './noteSaver'
 import { routeBodyChange } from './recommendDrop'
+import { analysisNewlySucceeded, reminderEvent, reminderItemsToDraw } from './reminderFlow'
+import type { ReminderAnchor } from './reminderMarks'
+import { REMINDER_DISMISS_FAILED, ReminderPopover } from './ReminderPopover'
 import { SaveStatusIndicator } from './SaveStatusIndicator'
 import { TopicDropdown } from './TopicDropdown'
 
@@ -48,6 +70,11 @@ interface Props {
   onDeleted: () => void
   /** 본문의 노트 링크를 ⌘/Ctrl+클릭했을 때 그 노트를 연다 */
   onOpenNote?: (noteId: string) => void
+  /**
+   * 전에 배운 내용 창의 "노트 열기": 예전 노트를 열고 그 문장을 강조한다 (근거로 이동과 같은 길).
+   * 없으면 onOpenNote로 노트만 연다
+   */
+  onOpenReminderSource?: (source: ReminderSource) => void
   /** 가장 최근 분석 작업. 불러오기 전이거나 분석한 적이 없으면 표시하지 않는다. */
   analysis?: AnalysisJob | null
   ref?: Ref<NoteEditorHandle>
@@ -58,6 +85,7 @@ export function NoteEditor({
   registerLeaveGuard,
   onDeleted,
   onOpenNote,
+  onOpenReminderSource,
   analysis,
   ref,
 }: Props) {
@@ -97,6 +125,72 @@ export function NoteEditor({
   const moreRef = useRef<HTMLButtonElement>(null)
   const remove = useDeleteNote()
   const toast = useToast()
+
+  // 전에 배운 내용 표시 (docs #59, 제안). 플래그가 켜진 계정만 조회하고(useNoteReminders), 목록이 비면 편집기를 건드리지 않는다.
+  const reminders = useNoteReminders(note.id)
+  const reminderData = reminders.data
+  const recordReminderEvent = useRecordReminderEvent()
+  const dismissReminder = useDismissReminderKeyword()
+  /** 이 화면에서 그만 보기를 누른 키워드. 서버가 반영한 목록을 다시 받기 전에도 그리지 않는다 */
+  const dismissedKeys = useRef(new Set<string>())
+  /** 그만 보기가 실패해 표시를 되돌릴 때 올린다 */
+  const [reminderRedraw, setReminderRedraw] = useState(0)
+  const [openReminder, setOpenReminder] = useState<{
+    reminder: Reminder
+    anchor: ReminderAnchor
+  } | null>(null)
+  const closeReminder = useCallback(() => setOpenReminder(null), [])
+  // 받은 목록이 바뀌거나 편집기를 새로 만들면 지금 본문에서 위치를 다시 찾는다
+  useEffect(() => {
+    const items = reminderItemsToDraw(reminderData, dismissedKeys.current)
+    bodyRef.current?.showReminders(items, reminderData?.noteVersion ?? null, saver.getVersion())
+  }, [reminderData, saver, bodyDoc.key, reminderRedraw])
+  // 저장 뒤 분석이 끝나면(가장 최근 분석 작업이 새로 성공하면) 다시 조회한다. 노트를 열 때와 창 포커스 복귀 때는 쿼리가 받는다
+  const qc = useQueryClient()
+  const succeededJob = analysis?.status === 'succeeded' ? analysis.id : null
+  const seenJob = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (analysis === undefined) return
+    const previous = seenJob.current
+    seenJob.current = succeededJob
+    if (analysisNewlySucceeded(previous, succeededJob)) {
+      void qc.invalidateQueries({ queryKey: keys.noteReminders(note.id) })
+    }
+  }, [analysis, succeededJob, qc, note.id])
+
+  function openReminderAt(keywordKey: string, anchor: ReminderAnchor) {
+    const reminder = reminderData?.items.find((r) => r.keywordKey === keywordKey)
+    if (!reminder) return
+    setOpenReminder({ reminder, anchor })
+    // 열람 기록은 실패해도 알리지 않는다
+    recordReminderEvent.mutate(reminderEvent(note.id, reminder, 'opened'))
+  }
+
+  function openReminderSource(reminder: Reminder) {
+    closeReminder()
+    recordReminderEvent.mutate(reminderEvent(note.id, reminder, 'navigated'))
+    if (onOpenReminderSource) onOpenReminderSource(reminder.source)
+    else onOpenNote?.(reminder.source.noteId)
+  }
+
+  /**
+   * "이 키워드는 그만 보기": 표시를 바로 지우고 보낸다. 실패하면 알리고 표시를 되돌린다.
+   * 404 NOT_FOUND는 이 계정에 플래그가 꺼진 것이라 되돌리지 않는다 (기능 플래그를 다시 받으면 남은 표시도 사라진다)
+   */
+  function dismissReminderKeyword(reminder: Reminder) {
+    const key = reminder.keywordKey
+    closeReminder()
+    dismissedKeys.current.add(key)
+    bodyRef.current?.hideReminder(key)
+    dismissReminder.mutate(key, {
+      onError: (e) => {
+        dismissedKeys.current.delete(key)
+        if (isApiError(e, 'NOT_FOUND')) return
+        toast('error', `${REMINDER_DISMISS_FAILED} ${e.message}`)
+        setReminderRedraw((n) => n + 1)
+      },
+    })
+  }
 
   // 추천 카드를 끌어다 놓을 곳으로 등록한다 (Issue #43). 넣은 블록은 바로 저장한다.
   // 넣기는 입력이 아니므로 추천(분석) 트리거에 알리지 않는다 (onChange의 inserted).
@@ -296,19 +390,36 @@ export function NoteEditor({
             key={bodyDoc.key}
             ref={bodyRef}
             initialValue={bodyDoc.text}
-            onChange={(text, inserted) =>
+            onChange={(text, inserted) => {
+              // 본문이 바뀌면 전에 배운 내용 창을 닫는다
+              closeReminder()
               routeBodyChange(text, inserted, {
                 input: (body) => edit({ body }),
                 save: (body) => saver.edit({ body }),
               })
-            }
+            }}
             onRecommendationDrop={(id, pos) => bridge?.drop(id, pos)}
             acceptsRecommendationDrop={() => bridge?.acceptsDrop(note.id) ?? false}
             onOpenNote={onOpenNote}
+            onOpenReminder={(mark, anchor) => openReminderAt(mark.keywordKey, anchor)}
             placeholder="내용을 입력하세요"
             ariaLabel="본문"
             autoFocus={!isNew}
           />
+          {openReminder && (
+            <ReminderPopover
+              key={openReminder.reminder.keywordKey}
+              reminder={openReminder.reminder}
+              anchor={openReminder.anchor}
+              onOpenNote={() => openReminderSource(openReminder.reminder)}
+              onDismiss={() => dismissReminderKeyword(openReminder.reminder)}
+              onClose={closeReminder}
+              editor={{
+                hasFocus: () => bodyRef.current?.hasFocus() ?? false,
+                restoreFocus: () => bodyRef.current?.restoreFocus(),
+              }}
+            />
+          )}
         </div>
       </div>
 

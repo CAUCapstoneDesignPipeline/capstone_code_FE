@@ -370,6 +370,18 @@
 }
 
 /*
+ * 전에 배운 내용 표시 (design.md 7장, 제안): 점선 밑줄만. 글자색과 배경은 본문 그대로라 근거 강조(배경 + 아래 실선)와
+ * 겹쳐도 둘 다 읽힌다. 점선은 근거 강조의 아래 실선보다 밑에 그려져 서로 덮지 않는다
+ */
+.editor :global(.cm-reminder) {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--color-ink-muted);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+/*
  * 추천 카드를 놓을 자리 (W3-22b DropIndicator): 점 8 · 선 2 · "여기에 넣기" 11 Medium, accent-link.
  * 본문 위에 겹쳐 그려 본문을 밀지 않는다. 자리의 세로 위치가 선의 가운데다.
  */

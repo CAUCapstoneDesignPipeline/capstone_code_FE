@@ -18,6 +18,16 @@ import { mermaidPreview } from './mermaidPreview'
 import { openNoteHandler } from './noteLinks'
 import { pasteMarkdown } from './pasteMarkdown'
 import {
+  locateReminders,
+  reminderMarking,
+  reminderMarks,
+  removeReminderMark,
+  setReminderMarks,
+  type ReminderAnchor,
+  type ReminderMark,
+  type ReminderMarkInput,
+} from './reminderMarks'
+import {
   blockBefore,
   blockBoundaries,
   insertedRecommendation,
@@ -45,6 +55,22 @@ export interface MarkdownEditorHandle {
   showInsertIndicator: (pos: number | null, scroll?: boolean) => void
   /** 블록 사이 자리에 마크다운 블록을 넣는다. onChange는 inserted로 불린다 */
   insertBlock: (pos: number, markdown: string) => void
+  /**
+   * 전에 배운 내용 표시를 지금 본문에서 찾아 다시 그린다 (reminderMarks.ts의 위치 규칙).
+   * noteVersion은 알림 위치가 기준으로 삼은 version, docVersion은 지금 노트의 저장된 version이다.
+   * 그릴 것도 그린 것도 없으면 편집기를 건드리지 않는다
+   */
+  showReminders: (
+    items: readonly ReminderMarkInput[],
+    noteVersion: number | null,
+    docVersion: number | undefined,
+  ) => void
+  /** 표시 하나를 지운다 */
+  hideReminder: (keywordKey: string) => void
+  /** 편집기에 포커스가 있는지 */
+  hasFocus: () => boolean
+  /** 커서를 옮기지 않고 편집기에 포커스를 돌려준다 */
+  restoreFocus: () => void
 }
 
 interface Props {
@@ -58,6 +84,8 @@ interface Props {
   acceptsRecommendationDrop?: () => boolean
   /** 노트 링크(`capsnote:note/<id>`)를 ⌘/Ctrl+클릭했을 때. 없으면 노트 링크는 열리지 않는다 */
   onOpenNote?: (noteId: string) => void
+  /** 전에 배운 내용 표시를 눌렀을 때 */
+  onOpenReminder?: (mark: ReminderMark, anchor: ReminderAnchor) => void
   placeholder: string
   ariaLabel: string
   autoFocus?: boolean
@@ -72,11 +100,13 @@ export function MarkdownEditor(props: Props) {
   const onDropRef = useRef(props.onRecommendationDrop)
   const acceptsDropRef = useRef(props.acceptsRecommendationDrop)
   const openNoteRef = useRef(props.onOpenNote)
+  const openReminderRef = useRef(props.onOpenReminder)
   useLayoutEffect(() => {
     onChangeRef.current = props.onChange
     onDropRef.current = props.onRecommendationDrop
     acceptsDropRef.current = props.acceptsRecommendationDrop
     openNoteRef.current = props.onOpenNote
+    openReminderRef.current = props.onOpenReminder
   })
 
   useImperativeHandle(props.ref, () => ({
@@ -133,6 +163,18 @@ export function MarkdownEditor(props: Props) {
         annotations: insertedRecommendation.of(true),
       })
     },
+    showReminders: (items, noteVersion, docVersion) => {
+      const view = viewRef.current
+      if (!view) return
+      if (items.length === 0 && reminderMarks(view.state).length === 0) return
+      const marks = locateReminders(view.state, items, noteVersion, docVersion)
+      view.dispatch({ effects: setReminderMarks.of(marks) })
+    },
+    hideReminder: (keywordKey) => {
+      viewRef.current?.dispatch({ effects: removeReminderMark.of(keywordKey) })
+    },
+    hasFocus: () => viewRef.current?.hasFocus ?? false,
+    restoreFocus: () => viewRef.current?.focus(),
   }))
 
   // 처음 한 번만 만든다. 원문을 바꿔야 하면(다른 곳의 내용 불러오기) 부모가 key를 바꿔 새로 만든다.
@@ -161,6 +203,7 @@ export function MarkdownEditor(props: Props) {
           openNoteHandler.of((noteId) => openNoteRef.current?.(noteId)),
           pasteMarkdown,
           evidenceHighlight,
+          reminderMarking((mark, anchor) => openReminderRef.current?.(mark, anchor)),
           recommendDrop({
             onDrop: (id, pos) => onDropRef.current?.(id, pos),
             accepts: () => acceptsDropRef.current?.() ?? false,

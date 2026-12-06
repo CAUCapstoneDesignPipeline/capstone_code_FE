@@ -1,5 +1,10 @@
 // 개발자 대시보드의 "기능 설정" (전체 그래프 v2 설계서 5.4). 스위치를 누르고 확인하고 저장하는 흐름을 순수 함수로 둔다.
-import type { DeveloperFeature, FeatureAudience, FeatureKey } from '../../api/features'
+import type {
+  AudienceFeatureKey,
+  DeveloperFeature,
+  FeatureAudience,
+  FeatureKey,
+} from '../../api/features'
 
 /** 스위치 흐름. 스위치 자체는 언제나 서버 값을 보인다 (낙관적 갱신을 하지 않는다) */
 export interface FeatureSwitchState {
@@ -94,17 +99,20 @@ export function featureSwitchesReducer(
   return next === states[key] ? states : { ...states, [key]: next }
 }
 
-// 비슷한 개념 추천(analogy, docs #55 제안)은 켜고 끄는 스위치가 아니라 꺼짐 · 개발자 계정만 · 전체의 세 단계다.
-// 단계를 고르면 스위치처럼 확인 창을 거쳐 저장하고, 화면은 서버 값을 그대로 보인다 (낙관적 갱신 없음).
+// 비슷한 개념 추천(analogy, docs #55 제안)과 전에 배운 내용 알림(reminder, docs #59 제안)은 켜고 끄는 스위치가 아니라
+// 꺼짐 · 개발자 계정만 · 전체의 세 단계다. 단계를 고르면 스위치처럼 확인 창을 거쳐 저장하고,
+// 화면은 서버 값을 그대로 보인다 (낙관적 갱신 없음). 두 플래그는 같은 흐름을 쓰고 따로 켜고 끈다.
 
 /** 꺼짐 · 개발자 계정만 · 전체. 서버는 enabled와 audience 둘로 저장한다 */
-export type AnalogyLevel = 'off' | 'developers' | 'all'
+export type AudienceLevel = 'off' | 'developers' | 'all'
+export type AnalogyLevel = AudienceLevel
 
-/** 화면 이름 (기존 "전체 그래프 v2"처럼 기능 이름 하나) */
+/** 세 단계를 가진 플래그 둘의 화면 이름 (기존 "전체 그래프 v2"처럼 기능 이름 하나) */
 export const ANALOGY_FEATURE_LABEL = '비슷한 개념 추천'
+export const REMINDER_FEATURE_LABEL = '전에 배운 내용 알림'
 
 /** 단계를 고르는 버튼의 글. 이 순서로 보인다 */
-export const ANALOGY_LEVELS: readonly { level: AnalogyLevel; label: string }[] = [
+export const AUDIENCE_LEVELS: readonly { level: AudienceLevel; label: string }[] = [
   { level: 'off', label: '꺼짐' },
   { level: 'developers', label: '개발자 계정만' },
   { level: 'all', label: '전체' },
@@ -115,52 +123,56 @@ export const ANALOGY_ALL_WARNING =
   '전체로 켜면 다른 사용자의 노트에 되돌릴 수 없는 인용 블록이 남을 수 있습니다.'
 
 /** 서버가 준 행의 단계. 켜져 있는데 audience가 없으면 가장 좁은 개발자 계정만으로 본다 */
-export function analogyLevelOf(
+export function audienceLevelOf(
   feature: Pick<DeveloperFeature, 'enabled' | 'audience'>,
-): AnalogyLevel {
+): AudienceLevel {
   if (!feature.enabled) return 'off'
   return feature.audience === 'all' ? 'all' : 'developers'
 }
+export const analogyLevelOf = audienceLevelOf
 
 /**
- * 단계를 PUT /developer/features/analogy에 보낼 본문으로 바꾼다.
+ * 단계를 PUT /developer/features/{analogy|reminder}에 보낼 본문으로 바꾼다.
  * 끄면 audience를 보내지 않는다(서버가 developers로 되돌린다). 켜는 쪽은 audience를 늘 함께 보낸다:
  * 보내지 않으면 서버가 저장된 값을 두므로, 전체에서 개발자 계정만으로 좁힐 때 값이 남아 있으면 안 된다
  */
-export function analogyLevelRequest(level: AnalogyLevel): {
+export function audienceLevelRequest(level: AudienceLevel): {
   enabled: boolean
   audience?: FeatureAudience
 } {
   return level === 'off' ? { enabled: false } : { enabled: true, audience: level }
 }
+export const analogyLevelRequest = audienceLevelRequest
 
 /** 세 단계 컨트롤의 흐름. FeatureSwitchState와 같지만 값이 켜짐 여부가 아니라 단계다 */
-export interface AnalogyLevelState {
+export interface AudienceLevelState {
   /** 확인 창을 띄운 바꿀 단계. 확인 창이 없으면 null */
-  confirming: AnalogyLevel | null
+  confirming: AudienceLevel | null
   /** 저장 요청 중인 단계 */
-  saving: AnalogyLevel | null
+  saving: AudienceLevel | null
   /** 마지막 저장 실패 문구 */
   error: string | null
 }
+export type AnalogyLevelState = AudienceLevelState
 
-export type AnalogyLevelAction =
-  | { type: 'request'; level: AnalogyLevel }
+export type AudienceLevelAction =
+  | { type: 'request'; level: AudienceLevel }
   | { type: 'cancel' }
   | { type: 'confirm' }
   | { type: 'saved' }
   | { type: 'failed'; message: string }
 
-export const initialAnalogyLevelState: AnalogyLevelState = {
+export const initialAudienceLevelState: AudienceLevelState = {
   confirming: null,
   saving: null,
   error: null,
 }
+export const initialAnalogyLevelState = initialAudienceLevelState
 
-export function analogyLevelReducer(
-  state: AnalogyLevelState,
-  action: AnalogyLevelAction,
-): AnalogyLevelState {
+export function audienceLevelReducer(
+  state: AudienceLevelState,
+  action: AudienceLevelAction,
+): AudienceLevelState {
   switch (action.type) {
     case 'request':
       // 저장 중에는 다시 묻지 않는다
@@ -172,21 +184,29 @@ export function analogyLevelReducer(
         ? state
         : { confirming: null, saving: state.confirming, error: null }
     case 'saved':
-      return initialAnalogyLevelState
+      return initialAudienceLevelState
     case 'failed':
       return { confirming: null, saving: null, error: action.message }
   }
 }
+export const analogyLevelReducer = audienceLevelReducer
 
 /** 확인 창의 제목과 실행 버튼 글 (제목은 "비슷한 개념 추천 끄기"처럼 기능 이름 뒤에 붙인다) */
-export const ANALOGY_CONFIRM_LABELS: Record<AnalogyLevel, string> = {
+export const AUDIENCE_CONFIRM_LABELS: Record<AudienceLevel, string> = {
   off: '끄기',
   developers: '개발자 계정만 켜기',
   all: '전체로 켜기',
 }
 
+/** 세 단계 줄이 다루는 플래그 key마다 다른 것: 화면 이름, 전체 단계 곁의 경고 */
+export const AUDIENCE_FEATURES: Record<AudienceFeatureKey, { label: string; allWarning?: string }> =
+  {
+    analogy: { label: ANALOGY_FEATURE_LABEL, allWarning: ANALOGY_ALL_WARNING },
+    reminder: { label: REMINDER_FEATURE_LABEL },
+  }
+
 /** 단계를 바꿀 때의 확인 문구 */
-export function analogyConfirmText(level: AnalogyLevel): string {
+export function analogyConfirmText(level: AudienceLevel): string {
   if (level === 'off') {
     return `모든 사용자에게서 ${ANALOGY_FEATURE_LABEL}과 그 연결이 사라집니다. 이미 노트에 넣은 인용 블록은 그대로 남습니다. 끌까요?`
   }
@@ -194,4 +214,18 @@ export function analogyConfirmText(level: AnalogyLevel): string {
     return `개발자 계정에만 ${ANALOGY_FEATURE_LABEL}이 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
   }
   return `모든 사용자에게 ${ANALOGY_FEATURE_LABEL}이 보입니다. ${ANALOGY_ALL_WARNING} 전체로 켤까요?`
+}
+
+export function reminderConfirmText(level: AudienceLevel): string {
+  if (level === 'off') {
+    return `모든 사용자에게서 ${REMINDER_FEATURE_LABEL}이 사라집니다. 저장된 그만 보기는 그대로 남습니다. 끌까요?`
+  }
+  if (level === 'developers') {
+    return `개발자 계정에만 ${REMINDER_FEATURE_LABEL}이 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
+  }
+  return `모든 사용자에게 ${REMINDER_FEATURE_LABEL}이 보입니다. 전체로 켤까요?`
+}
+
+export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLevel): string {
+  return key === 'analogy' ? analogyConfirmText(level) : reminderConfirmText(level)
 }

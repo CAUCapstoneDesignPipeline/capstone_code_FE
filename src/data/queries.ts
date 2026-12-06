@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type MutationOptions,
   type QueryClient,
+  type QueryObserverOptions,
 } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import {
@@ -12,10 +13,12 @@ import {
   createTopic,
   deleteNote,
   deleteTopic,
+  dismissReminderKeyword,
   getNote,
   getBridgeGraph,
   getCapabilities,
   getFeatures,
+  isReminderEnabled,
   getGraph,
   getNoteAnalysis,
   requestNoteAnalysis,
@@ -25,12 +28,14 @@ import {
   isApiError,
   listDeveloperFeatures,
   searchGraph,
+  listNoteReminders,
   listNotes,
   listTopics,
   moveNote,
   onSessionChange,
   moveTopic,
   orderConflictCurrent,
+  recordReminderEvent,
   reorderTopics,
   requestRecommendationJob,
   sendRecommendationFeedback,
@@ -41,11 +46,14 @@ import {
   type DeveloperFeature,
   type DeveloperFeatureKey,
   type FeatureAudience,
+  type Features,
   type Note,
   type NoteCreate,
+  type NoteReminders,
   type NoteSummary,
   type Recommendation,
   type RecommendationJob,
+  type ReminderEventRequest,
   type Topic,
   type TopicCreate,
   type TopicList,
@@ -56,6 +64,7 @@ import { analysisDebugLog } from '../lib/debug'
 import { createRecommendTrigger, type RecommendTrigger } from './recommendTrigger'
 import type { RecommendationAnswer } from '../lib/recommendations'
 import { nextUntitledTitle } from '../lib/names'
+import { withTerm, type TermUpdate } from '../lib/topicTerm'
 import { childrenOf, swappedSiblingIds, topicChildren } from '../lib/topicTree'
 
 /**
@@ -100,8 +109,11 @@ export const keys = {
   /** 아직 전송 중인 답의 추천 id (추천 id → 전송 중인 요청 수) */
   recommendationSending: ['recommendationSending'] as const,
   capabilities: ['capabilities'] as const,
-  /** 기능 플래그 (GET /features). 모든 사용자에게 같은 값이다 */
+  /** 기능 플래그 (GET /features). analogyEnabled·reminderEnabled는 계정에 따라 다르다 */
   features: ['features'] as const,
+  /** 노트의 전에 배운 내용 알림 (GET /notes/{noteId}/reminders). 그만 보기는 모든 노트에 걸리므로 이 접두로 한꺼번에 무효화한다 */
+  reminders: ['reminders'] as const,
+  noteReminders: (noteId: string) => ['reminders', noteId] as const,
   /** 전체 그래프 v2의 연결 (GET /graph/bridges) */
   bridges: ['bridges'] as const,
   /** 개발자 대시보드의 기능 플래그 목록 (사용자별) */
@@ -373,6 +385,83 @@ export function useBridgeGraph(enabled: boolean) {
   })
 }
 
+/** 꺼진 계정에서 캐시에 남은 알림을 가린다 (useNoteReminders) */
+const hideReminders = () => undefined
+
+/**
+ * 노트의 전에 배운 내용 알림 조회 옵션. features는 useFeatures의 data다.
+ * reminderEnabled가 켜져 있지 않으면(꺼짐·받는 중·실패) 요청을 보내지 않고, 캐시에 남은 목록도 data로 주지 않는다.
+ * 세션 중에 플래그가 꺼지면 그 전에 열어 본 노트의 목록이 캐시(gcTime)에 남아 있어서다.
+ */
+export function noteRemindersOptions(
+  noteId: string | null,
+  features: Features | undefined,
+): QueryObserverOptions<NoteReminders, Error, NoteReminders | undefined> {
+  const enabled = isReminderEnabled(features)
+  return {
+    queryKey: keys.noteReminders(noteId ?? ''),
+    queryFn: ({ signal }) => listNoteReminders(noteId!, signal),
+    enabled: enabled && noteId !== null,
+    select: enabled ? undefined : hideReminders,
+    staleTime: 0,
+    retry: false,
+  }
+}
+
+/**
+ * 노트의 전에 배운 내용 알림 (GET /notes/{noteId}/reminders — src/api/reminders.ts). 이 계정에 reminderEnabled가 켜져 있을 때만 요청한다.
+ * 꺼져 있거나 아직 받지 못했으면(useFeatures가 받는 중이거나 실패) 요청을 보내지 않고 data도 없다. 서버가 요청마다 계산하므로 캐시를 오래 두지 않는다.
+ */
+export function useNoteReminders(noteId: string | null) {
+  return useQuery(noteRemindersOptions(noteId, useFeatures().data))
+}
+
+/**
+ * 그만 보기·열람 기록이 404 NOT_FOUND면 이 계정에 플래그가 꺼졌을 수 있다(그만 보기는 꺼졌을 때만 404다).
+ * 기능 플래그와 알림을 다시 받아 꺼진 뒤 남은 표시를 지운다
+ */
+function afterReminderWriteFailed(qc: QueryClient, error: Error) {
+  if (!isApiError(error, 'NOT_FOUND')) return
+  void qc.invalidateQueries({ queryKey: keys.features })
+  void qc.invalidateQueries({ queryKey: keys.reminders })
+}
+
+/** "이 키워드는 그만 보기". 성공하면 모든 노트의 알림 조회를 다시 받는다 (그만 보기는 사용자 단위라 다른 노트에서도 빠진다) */
+export function dismissReminderKeywordOptions(
+  qc: QueryClient,
+): MutationOptions<void, Error, string> {
+  return {
+    mutationFn: (keywordKey) => dismissReminderKeyword(keywordKey),
+    retry: false,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.reminders }),
+    onError: (e) => afterReminderWriteFailed(qc, e),
+  }
+}
+
+export function useDismissReminderKeyword() {
+  const qc = useQueryClient()
+  return useMutation(dismissReminderKeywordOptions(qc))
+}
+
+/**
+ * 열람 기록 (opened · navigated). 어떤 응답에도 영향을 주지 않으므로 성공해도 아무것도 다시 받지 않는다.
+ * 실패해도 화면은 알리지 않는다 (404면 위처럼 플래그와 알림만 다시 받는다)
+ */
+export function recordReminderEventOptions(
+  qc: QueryClient,
+): MutationOptions<void, Error, ReminderEventRequest> {
+  return {
+    mutationFn: (event) => recordReminderEvent(event),
+    retry: false,
+    onError: (e) => afterReminderWriteFailed(qc, e),
+  }
+}
+
+export function useRecordReminderEvent() {
+  const qc = useQueryClient()
+  return useMutation(recordReminderEventOptions(qc))
+}
+
 /** 개발자 대시보드의 기능 플래그 목록. 항상 새로 받는다 */
 export function useDeveloperFeatures(userId: string) {
   return useQuery({
@@ -398,7 +487,7 @@ export function useSetDeveloperFeature(userId: string) {
     }: {
       key: DeveloperFeatureKey
       enabled: boolean
-      /** analogy에만. 켤 때 보내지 않으면 서버가 저장된 값을 둔다 */
+      /** analogy·reminder에만. 켤 때 보내지 않으면 서버가 저장된 값을 둔다 */
       audience?: FeatureAudience
     }) => setDeveloperFeature(key, enabled, audience),
     onSuccess: (feature: DeveloperFeature) => afterDeveloperFeatureSet(qc, userId, feature),
@@ -421,6 +510,8 @@ export function afterDeveloperFeatureSet(
     void qc.invalidateQueries({ queryKey: keys.openRecommendations })
     void qc.invalidateQueries({ queryKey: keys.bridges })
   }
+  // 전에 배운 내용 알림을 켜고 끄거나 범위를 바꾸면 노트의 알림이 들고 난다. 추천·그래프에는 영향이 없다
+  if (feature.key === 'reminder') void qc.invalidateQueries({ queryKey: keys.reminders })
 }
 
 /** 추천 작업 polling 간격 (FE 선호안: 작업 ID + polling) */
@@ -849,6 +940,51 @@ export function useSetTopicColor() {
   })
 }
 
+export interface SetTopicTermInput {
+  topicId: string
+  update: TermUpdate
+}
+
+/**
+ * 최상위 주제의 수강 학기를 적거나 비운다 (PATCH termYear·term, docs #61). 색 칸처럼 먼저 목록 캐시를 바꾸고 실패하면 되돌린다.
+ * 성공하면 주제 목록과 알림 조회를 다시 받는다. 학기가 바뀌면 이 과목의 노트뿐 아니라 이 과목의 노트를 가리키던
+ * 다른 과목 노트의 표시와 문구도 달라지므로 알림은 노트를 가리지 않고 모두 무효화한다 (보고 있는 노트만 다시 받는다)
+ */
+export function setTopicTermOptions(
+  qc: QueryClient,
+): MutationOptions<Topic, Error, SetTopicTermInput, { previous: TopicList | undefined }> {
+  return {
+    mutationFn: ({ topicId, update }) => updateTopic(topicId, update),
+    retry: false,
+    onMutate: async ({ topicId, update }) => {
+      await qc.cancelQueries({ queryKey: keys.topics })
+      const previous = qc.getQueryData<TopicList>(keys.topics)
+      qc.setQueryData<TopicList>(keys.topics, (data) =>
+        data
+          ? {
+              ...data,
+              topics: data.topics.map((t) => (t.id === topicId ? withTerm(t, update) : t)),
+            }
+          : data,
+      )
+      return { previous }
+    },
+    onError: (_e, _input, context) => {
+      if (context?.previous) qc.setQueryData(keys.topics, context.previous)
+    },
+    onSuccess: (topic) => {
+      replaceTopic(qc, topic)
+      void qc.invalidateQueries({ queryKey: keys.topics })
+      void qc.invalidateQueries({ queryKey: keys.reminders })
+    },
+  }
+}
+
+export function useSetTopicTerm() {
+  const qc = useQueryClient()
+  return useMutation(setTopicTermOptions(qc))
+}
+
 /** 이번 탭에서 이미 올려 보낸 주제. 사이드바·그래프가 같은 훅을 함께 써도 한 번만 보낸다 */
 const uploadedSlots = new Set<string>()
 
@@ -950,6 +1086,8 @@ export function afterTopicDeleted(qc: QueryClient, topic: Pick<Topic, 'id' | 'pa
   void qc.invalidateQueries({ queryKey: keys.topics })
   // 근거 노트의 주제가 바뀐다
   void qc.invalidateQueries({ queryKey: keys.graph })
+  // 최상위로 올라온 하위 주제는 학기가 없어 그 노트의 알림 선후가 바뀐다 (api/rules.md "시점 규칙")
+  void qc.invalidateQueries({ queryKey: keys.reminders })
   void refreshGalaxy(qc, 'topicDeleted')
 }
 
@@ -972,9 +1110,10 @@ export function useMoveTopic() {
   })
 }
 
-/** 주제를 옮긴 뒤 (사이드바 트리, Galaxy의 단계·색) */
+/** 주제를 옮긴 뒤 (사이드바 트리, Galaxy의 단계·색, 알림). 옮긴 주제의 노트는 새 최상위 주제의 학기를 따른다 */
 export function afterTopicMoved(qc: QueryClient) {
   void refreshGalaxy(qc, 'topicMoved')
+  void qc.invalidateQueries({ queryKey: keys.reminders })
   return qc.invalidateQueries({ queryKey: keys.topics })
 }
 
@@ -1009,6 +1148,8 @@ export function afterNoteMoved(qc: QueryClient, moved: Note) {
   // 추천의 근거 노트 주제가 바뀐다 ("발견"의 묶음, 그래프의 주제 쌍)
   void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   void qc.invalidateQueries({ queryKey: keys.bridges })
+  // 옮긴 노트는 새 최상위 주제의 수강 학기를 따른다 (알림의 문구와 표시가 달라진다)
+  void qc.invalidateQueries({ queryKey: keys.reminders })
   void refreshGalaxy(qc, 'noteMoved')
 }
 

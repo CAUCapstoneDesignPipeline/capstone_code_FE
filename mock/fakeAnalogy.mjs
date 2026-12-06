@@ -190,17 +190,17 @@ const CARDS = [
 
 /**
  * 기능 플래그 analogy 하나 (GET·PUT /developer/features/analogy). 가짜 서버의 사용자는 한 명이고 개발자로 보므로
- * 켜져 있으면(audience가 developers든 all이든) 이 사용자에게 켜져 있다.
- * @param {() => string} now
+ * 켜져 있으면(audience가 developers든 all이든) 이 사용자에게 켜져 있다. 같은 세 단계인 reminder(fakeReminder.mjs)도 key만 바꿔 쓴다.
+ * @param {() => string} now @param {string} [key]
  */
-export function createAnalogyFlag(now) {
+export function createAnalogyFlag(now, key = 'analogy') {
   /** @type {{ enabled: boolean, audience: 'all' | 'developers', updatedBy: { id: string, email: string | null } | null, updatedAt: string }} */
   const state = { enabled: true, audience: 'developers', updatedBy: null, updatedAt: now() }
   return {
     /** 이 사용자에게 켜져 있다 */
     on: () => state.enabled,
     /** DeveloperFeature 한 행. audience는 플래그 값과 무관하게 늘 온다 */
-    row: () => ({ key: 'analogy', ...state }),
+    row: () => ({ key, ...state }),
     /**
      * PUT 본문을 적용한다. 틀리면 { field, message }. 켤 때 audience가 없으면 저장된 값을 두고,
      * 끌 때는 요청에 audience가 있어도 developers로 되돌린다 (docs api/rules.md "기능 플래그 analogy")
@@ -224,7 +224,7 @@ export function createAnalogyFlag(now) {
       else if (input.audience !== undefined) state.audience = input.audience
       state.updatedBy = { id: user.id, email: user.email }
       state.updatedAt = now()
-      return { row: { key: 'analogy', ...state } }
+      return { row: { key, ...state } }
     },
   }
 }

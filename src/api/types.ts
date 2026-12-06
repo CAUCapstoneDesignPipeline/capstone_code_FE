@@ -63,6 +63,20 @@ export type RecommendationKind = NonNullable<Recommendation['kind']>
 export type RecommendationAnalogy = Schemas['RecommendationAnalogy']
 /** 대응 항목 하나. 양쪽 근거(evidenceA·evidenceB)는 기존 근거와 같은 방식으로 눌러 연다 */
 export type RecommendationAnalogyMapping = Schemas['RecommendationAnalogyMapping']
+/**
+ * 노트의 "전에 배운 내용" 알림 (GET /notes/{noteId}/reminders, docs #59, 팀 확인 전 제안).
+ * 플래그가 꺼져 있거나 분석된 적이 없으면 noteVersion은 null이고 items는 빈 배열이다
+ */
+export type NoteReminders = Schemas['NoteReminders']
+/** 알림 하나: 지금 노트의 키워드가 처음 나온 곳(위치는 noteVersion 본문 기준)과 그 키워드를 설명한 다른 주제의 예전 노트 */
+export type Reminder = Schemas['Reminder']
+/** earlier는 예전 노트가 먼저 쓰였고, unknown은 작성 시각으로 선후를 가릴 수 없다 */
+export type ReminderTiming = Reminder['timing']
+/** 알림이 가리키는 예전 노트와 보여 줄 문장. topicId·topicName은 미분류면 null */
+export type ReminderSource = Reminder['source']
+export type ReminderEventRequest = Schemas['ReminderEventRequest']
+/** 열람 기록의 종류. opened는 알림을 눌러 작은 창을 연 것, navigated는 그 창의 "노트 열기"로 예전 노트로 간 것 */
+export type ReminderEventType = ReminderEventRequest['type']
 export type ExternalKnowledge = Schemas['ExternalKnowledge']
 export type RecommendationFeedback = Schemas['RecommendationFeedback']
 /** 추천 챗봇 요청 (docs PR #22). 대화는 BE가 저장하지 않아 매번 지금까지의 messages를 모두 보낸다 */

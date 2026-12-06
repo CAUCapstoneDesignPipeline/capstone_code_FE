@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent } from 'react'
 import folder from '../../assets/icons/topic.svg'
 import { Tooltip } from '../../components/Tooltip'
+import { TopicTermField } from '../../components/TopicTermField'
+import type { Topic } from '../../api'
 import { josaIGa } from '../../lib/korean'
 import { TOPIC_SLOTS } from '../../lib/topicColors'
 import styles from './TopicColorPicker.module.css'
@@ -9,6 +11,11 @@ import styles from './TopicColorPicker.module.css'
 const ROW = 8
 /** 화면 가장자리에서 띄울 거리 */
 const EDGE = 8
+
+/** 색 칸 버튼만 (수강 학기 입력의 버튼은 화살표 이동에서 뺀다) */
+function swatchesIn(root: HTMLElement | null) {
+  return [...(root?.querySelectorAll<HTMLButtonElement>(`.${styles.row} button`) ?? [])]
+}
 
 interface Props {
   /** 화면 좌표 (고르기 창의 왼쪽 위) */
@@ -21,13 +28,17 @@ interface Props {
   usedBy: ReadonlyMap<number, readonly string[]>
   onPick: (slot: number) => void
   onClose: () => void
+  /** 수강 학기 입력을 함께 보일 주제 (최상위 주제이고 알림이 켜진 계정만, canEditTopicTerm). 없으면 색 칸만 */
+  termTopic?: Topic
 }
 
 /**
  * Figma ColorPicker (주제색·라벨 설계서 5장): 24칸을 8칸씩 세 줄로. 지금 색은 ink 테두리, 다른 주제가 쓰는 색은 작은 폴더.
  * 다른 주제가 쓰는 색도 고를 수 있다 (맞바꾸지 않는다). 바깥을 누르거나 Esc·스크롤이면 닫힌다. 화살표로 칸을 옮겨 다닌다.
+ * termTopic이 있으면 색 칸 아래에 수강 학기 입력을 둔다 (docs #61). 학기를 바꿔도 창은 닫히지 않는다.
  */
-export function TopicColorPicker({ x, y, topicName, current, usedBy, onPick, onClose }: Props) {
+export function TopicColorPicker(props: Props) {
+  const { x, y, topicName, current, usedBy, onPick, onClose, termTopic } = props
   const ref = useRef<HTMLDivElement>(null)
 
   // 화면 밖으로 나가지 않게 자리를 맞춘다
@@ -40,8 +51,7 @@ export function TopicColorPicker({ x, y, topicName, current, usedBy, onPick, onC
   }, [x, y])
 
   useEffect(() => {
-    const buttons = ref.current?.querySelectorAll<HTMLButtonElement>('button')
-    buttons?.[(current ?? 1) - 1]?.focus()
+    swatchesIn(ref.current)[(current ?? 1) - 1]?.focus()
     function onPointerDown(e: PointerEvent) {
       if (!ref.current?.contains(e.target as Node)) onClose()
     }
@@ -63,9 +73,10 @@ export function TopicColorPicker({ x, y, topicName, current, usedBy, onPick, onC
   function moveFocus(e: KeyboardEvent) {
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: ROW, ArrowUp: -ROW }[e.key]
     if (!step) return
-    e.preventDefault()
-    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+    const buttons = swatchesIn(ref.current)
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (i < 0) return
+    e.preventDefault()
     buttons[(i + step + TOPIC_SLOTS) % TOPIC_SLOTS]?.focus()
   }
 
@@ -123,6 +134,11 @@ export function TopicColorPicker({ x, y, topicName, current, usedBy, onPick, onC
           })}
         </div>
       ))}
+      {termTopic && (
+        <div className={styles.term}>
+          <TopicTermField topic={termTopic} />
+        </div>
+      )}
     </div>
   )
 }

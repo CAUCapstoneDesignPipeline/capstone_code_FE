@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many --analogy]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many --analogy --reminder]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -31,6 +31,11 @@
 //   kind=analogy 카드 3장(이더넷↔CPU 스케줄링, 버퍼 풀 교체↔가상 메모리, ARP 캐시↔TLB. 시작할 때 가짜 노트 5개를 만든다), 그래프 v2 연결의 kind·analogy,
 //   기능 플래그 analogy(GET·PUT /developer/features/analogy, audience), --developer-demo의 작업 상세에 실행 기록을 준다. 자세한 내용은 fakeAnalogy.mjs 맨 위 주석.
 //   플래그를 PUT으로 끄면 analogyEnabled와 모든 kind·analogy·카드가 사라지고 옵션이 없을 때와 같다. 없으면 이 옵션이 생기기 전과 응답이 같다.
+//   --reminder: 전에 배운 내용 알림(docs #59, 팀 확인 전 제안)을 켠다. GET /features에 reminderEnabled: true, 가짜 노트 6개(그 가운데 알림이 있는 노트 둘),
+//   GET /notes/{id}/reminders, POST /reminders/dismissals(그만 보기), POST /reminders/events(열람 기록, 메모리에 쌓임), 기능 플래그 reminder(GET·PUT
+//   /developer/features/reminder, audience). 플래그를 PUT으로 끄면 reminderEnabled가 없고 조회는 빈 목록, 나머지 둘은 404다. 없으면 이 옵션이 생기기 전과 응답이 같다
+//   (새 경로 셋은 404). 데모 주제 일부에 수강 학기(termYear·term, docs #61)가 들어 있고 알림의 timing은 그 학기로 가린다(앞이면 earlier, 같거나 한쪽이 없으면 unknown, 뒤면 뺀다).
+//   주제의 학기를 PATCH로 고치면 다음 조회에 바로 반영된다. 자세한 내용은 fakeReminder.mjs 맨 위 주석.
 
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -38,6 +43,7 @@ import { pathToFileURL } from 'node:url'
 import { createAnalysisQueue, createConceptRegistry } from './fakeAnalysis.mjs'
 import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat.mjs'
 import { createAnalogyFlag, seedAnalogyDemo } from './fakeAnalogy.mjs'
+import { createReminderFlag, seedReminderDemo } from './fakeReminder.mjs'
 import { createDeveloperDemo } from './fakeDeveloper.mjs'
 import { GRAPH_V2_VARIANTS, seedBridgesDemo } from './fakeBridges.mjs'
 import { seedGalaxyDemo } from './fakeGalaxy.mjs'
@@ -45,7 +51,9 @@ import { createRecommendationQueue } from './fakeRecommend.mjs'
 
 /**
  * colorSlot: 주제 색 칸 1~24 (docs api/rules.md "주제 색", BE #204). 최상위 주제만 값을 가진다.
- * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, createdAt: string }} Topic
+ * termYear·term: 수강 학기 (docs api/rules.md "수강 학기", docs #61). 학기를 적은 최상위 주제에만 두 필드가 함께 있고, 없으면 키가 없다(null로 두지 않는다).
+ * @typedef {'first' | 'summer' | 'second' | 'winter'} TermName
+ * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, termYear?: number, term?: TermName, createdAt: string }} Topic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number, createdAt: string, updatedAt: string }} Note
  * stream이 있으면 본문 대신 SSE 이벤트를 차례로 보낸다 (추천 챗봇).
  * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[] }} Reply
@@ -54,6 +62,10 @@ import { createRecommendationQueue } from './fakeRecommend.mjs'
 const NAME_MAX = 50
 /** 주제 색 칸 수 (앱 팔레트 --color-topic-1 ~ 24) */
 const COLOR_SLOTS = 24
+/** 수강 학기의 연도 범위와 학기 값 (docs Topic.termYear·term) */
+const TERM_YEAR_MIN = 2000
+const TERM_YEAR_MAX = 2100
+const TERM_NAMES = ['first', 'summer', 'second', 'winter']
 const TITLE_MAX = 200
 const BODY_MAX = 1_000_000
 const Q_MAX = 100
@@ -259,6 +271,61 @@ export function createStore(analysisOptions, analogy = null) {
     return null
   }
 
+  /**
+   * 요청 본문의 수강 학기(termYear·term)를 검사한다 (docs api/rules.md "수강 학기"). 둘 다 안 보내면 undefined(그대로 둔다).
+   * 둘 다 null이면 { clear: true }, 값이면 { termYear, term }. 하나만 보냈거나 한쪽만 null이면 400 (field는 빠졌거나 null인 쪽, reason invalid),
+   * 학기가 허용 값이 아니면 invalid, 연도가 2000~2100 밖이거나 정수가 아니면 out_of_range. 하위 주제에 값을 보내는 not_root는 부르는 쪽이 본다.
+   * 오류가 겹치면 형식 → 범위 → 주제 소유(404) → 최상위 여부 순이라 부르는 쪽은 주제를 찾기 전에 이것을 부른다
+   * @param {Record<string, unknown>} body
+   * @returns {{ clear: true } | { clear: false, termYear: number, term: TermName } | undefined}
+   */
+  function checkTerm(body) {
+    const { termYear, term } = body
+    if (termYear === undefined && term === undefined) return undefined
+    if (termYear === null && term === null) return { clear: true }
+    // field는 빠졌거나 null인 쪽이다. 한쪽이 빠지고 다른 쪽이 null이면 빠진 쪽을 가리킨다
+    const missing = termYear === undefined ? 'termYear' : term === undefined ? 'term' : null
+    if (missing) throw invalid(missing, 'invalid', '수강 학기는 연도와 학기를 함께 보내세요.')
+    if (termYear === null || term === null)
+      throw invalid(
+        termYear === null ? 'termYear' : 'term',
+        'invalid',
+        '수강 학기는 연도와 학기를 함께 보내세요.',
+      )
+    // 형식(invalid)이 범위(out_of_range)보다 먼저다
+    if (typeof term !== 'string' || !TERM_NAMES.includes(term))
+      throw invalid('term', 'invalid', '학기는 1학기, 여름, 2학기, 겨울 가운데 고르세요.')
+    if (
+      !Number.isInteger(termYear) ||
+      Number(termYear) < TERM_YEAR_MIN ||
+      Number(termYear) > TERM_YEAR_MAX
+    )
+      throw invalid(
+        'termYear',
+        'out_of_range',
+        `연도는 ${TERM_YEAR_MIN}년부터 ${TERM_YEAR_MAX}년 사이로 입력하세요.`,
+      )
+    return { clear: false, termYear: Number(termYear), term: /** @type {TermName} */ (term) }
+  }
+
+  /** 하위 주제에는 값이 있는 수강 학기를 받지 않는다. 둘 다 null은 받되 바꾸는 것이 없다 @param {ReturnType<typeof checkTerm>} t @param {string | null} parentId */
+  function assertTermAllowed(t, parentId) {
+    if (t && !t.clear && parentId !== null)
+      throw invalid('termYear', 'not_root', '수강 학기는 최상위 주제에만 적을 수 있습니다.')
+  }
+
+  /** @param {Topic} topic @param {ReturnType<typeof checkTerm>} t */
+  function applyTerm(topic, t) {
+    if (!t) return
+    if (t.clear) {
+      delete topic.termYear
+      delete topic.term
+    } else {
+      topic.termYear = t.termYear
+      topic.term = t.term
+    }
+  }
+
   return {
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
@@ -289,7 +356,9 @@ export function createStore(analysisOptions, analogy = null) {
     createTopic(input) {
       const body = asObject(input)
       const name = checkName(body.name, 'name', '주제 이름', NAME_MAX)
+      const term = checkTerm(body)
       const parentId = checkParentId(body.parentId)
+      assertTermAllowed(term, parentId)
       assertTopicNameFree(parentId, name)
       /** @type {Topic} */
       const topic = {
@@ -300,20 +369,23 @@ export function createStore(analysisOptions, analogy = null) {
         colorSlot: parentId === null ? freeColorSlot() : null,
         createdAt: now(),
       }
+      applyTerm(topic, term)
       topics.set(topic.id, topic)
       return topicView(topic)
     },
 
     /**
-     * 이름이나 색 칸을 바꾼다. 보낸 값만 바꾸고 둘 다 없으면 400 (body empty).
-     * 색은 1~24(out_of_range), 최상위 주제만(not_root). 다른 주제가 쓰는 칸도 고를 수 있다. 순서는 reorderTopics
+     * 이름이나 색 칸, 수강 학기를 바꾼다. 보낸 값만 바꾸고 모두 없으면 400 (body empty).
+     * 색은 1~24(out_of_range), 최상위 주제만(not_root). 다른 주제가 쓰는 칸도 고를 수 있다. 순서는 reorderTopics.
+     * 수강 학기는 둘을 함께 보낸다(checkTerm). 둘 다 null이면 비우고 둘 다 안 보내면 그대로 둔다
      * @param {string} id @param {unknown} input
      */
     updateTopic(id, input) {
       const body = asObject(input)
       const hasName = body.name !== undefined && body.name !== null
       const hasColor = body.colorSlot !== undefined && body.colorSlot !== null
-      if (!hasName && !hasColor) throw invalid('body', 'empty', '바꿀 내용을 보내세요.')
+      const term = checkTerm(body)
+      if (!hasName && !hasColor && !term) throw invalid('body', 'empty', '바꿀 내용을 보내세요.')
       const name = hasName ? checkName(body.name, 'name', '주제 이름', NAME_MAX) : null
       const slot = body.colorSlot
       if (hasColor && (!Number.isInteger(slot) || Number(slot) < 1 || Number(slot) > COLOR_SLOTS))
@@ -321,11 +393,13 @@ export function createStore(analysisOptions, analogy = null) {
       const topic = topicOr404(id)
       if (hasColor && topic.parentId !== null)
         throw invalid('colorSlot', 'not_root', '색은 최상위 주제만 바꿀 수 있습니다.')
+      assertTermAllowed(term, topic.parentId)
       if (name !== null) {
         assertTopicNameFree(topic.parentId, name, id)
         topic.name = name
       }
       if (hasColor) topic.colorSlot = Number(slot)
+      applyTerm(topic, term)
       return topicView(topic)
     },
 
@@ -353,6 +427,8 @@ export function createStore(analysisOptions, analogy = null) {
       const from = topic.parentId
       // 하위 주제는 색을 갖지 않고, 최상위로 올라오면 그때 빈 칸을 받는다
       topic.colorSlot = parentId === null ? freeColorSlot(id) : null
+      // 수강 학기는 아래로 옮기면 비우고, 다시 최상위가 되어도 채우지 않는다 (색 칸과 다르다)
+      if (parentId !== null) applyTerm(topic, { clear: true })
       topic.sortOrder = nextOrder(parentId)
       topic.parentId = parentId
       renumber(from)
@@ -815,6 +891,7 @@ function consentRoute(auth, req, parts, body) {
  * @param {ReturnType<typeof createDeveloperDemo> | null} [developer] 개발자 조회 합성 데이터
  * @param {ReturnType<typeof seedBridgesDemo> | null} [bridges] --graph-v2-demo일 때만 있다
  * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy] --analogy일 때만 있다
+ * @param {{ flag: ReturnType<typeof createReminderFlag>, demo: ReturnType<typeof seedReminderDemo> } | null} [reminder] --reminder일 때만 있다
  * @returns {Reply}
  */
 function route(
@@ -829,6 +906,7 @@ function route(
   developer = null,
   bridges = null,
   analogy = null,
+  reminder = null,
 ) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
@@ -865,23 +943,35 @@ function route(
     const features = bridges
       ? bridges.features()
       : { graphV2Enabled: false, graphV2StarfieldEnabled: false, graphV2SandEnabled: false }
-    // analogyEnabled는 비슷한 개념 추천이 켜져 있을 때만 온다 (꺼져 있으면 필드가 없다)
-    return { status: 200, body: analogy?.on() ? { ...features, analogyEnabled: true } : features }
+    // analogyEnabled·reminderEnabled는 그 기능이 켜져 있을 때만 온다 (꺼져 있으면 필드가 없다)
+    return {
+      status: 200,
+      body: {
+        ...features,
+        ...(analogy?.on() && { analogyEnabled: true }),
+        ...(reminder?.flag.on() && { reminderEnabled: true }),
+      },
+    }
   }
 
   // 개발자 기능 플래그 (계약 GET /developer/features, PUT /developer/features/{key}). --graph-v2-demo일 때만 있고,
   // 그때는 --developer-demo 없이도 개발 사용자를 개발자로 본다 (플래그를 켜 보려고 다른 옵션을 함께 줄 필요가 없게)
   // --analogy만 줘도 있다: 이때 목록은 analogy 행뿐이다 (다른 플래그의 상태는 --graph-v2-demo가 가진다)
-  if (resource === 'developer' && id === 'features' && (bridges || analogy)) {
-    if (!sub && method === 'GET')
+  // --reminder만 줘도 있다 (analogy와 같다). 세 단계 플래그의 행은 analogy, reminder, 나머지 순서다
+  if (resource === 'developer' && id === 'features' && (bridges || analogy || reminder)) {
+    if (!sub && method === 'GET') {
+      const rows = [analogy?.row(), reminder?.flag.row()].filter((r) => r !== undefined)
       return {
         status: 200,
-        body: analogy
-          ? { features: [analogy.row(), ...(bridges?.developerFeatures().features ?? [])] }
+        body: rows.length
+          ? { features: [...rows, ...(bridges?.developerFeatures().features ?? [])] }
           : bridges?.developerFeatures(),
       }
-    if (sub === 'analogy' && analogy && method === 'PUT') {
-      const result = analogy.update(body, user)
+    }
+    const audienceFlag =
+      sub === 'analogy' && analogy ? analogy : sub === 'reminder' && reminder ? reminder.flag : null
+    if (audienceFlag && method === 'PUT') {
+      const result = audienceFlag.update(body, user)
       if (result.row) return { status: 200, body: result.row }
       throw invalid(
         result.field ?? 'enabled',
@@ -890,14 +980,14 @@ function route(
       )
     }
     if (sub && method === 'PUT') {
-      // audience는 analogy에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
+      // audience는 analogy·reminder에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
       const hasAudience =
         typeof body === 'object' &&
         body !== null &&
         'audience' in body &&
         body.audience !== undefined
       if (
-        analogy &&
+        (analogy || reminder) &&
         hasAudience &&
         bridges?.developerFeatures().features.some((f) => f.key === sub)
       )
@@ -930,6 +1020,22 @@ function route(
       return { status: 200, body: job }
     }
     throw notFound()
+  }
+
+  // 전에 배운 내용 알림의 그만 보기·열람 기록 (계약 POST /reminders/dismissals·events). --reminder가 아니면 경로가 없다(404).
+  // 확인 순서는 인증 → 플래그 → 입력 검증 → (열람 기록만) 노트 소유다. 꺼져 있으면 본문이 틀려도 404다
+  if (
+    reminder &&
+    resource === 'reminders' &&
+    (id === 'dismissals' || id === 'events') &&
+    !sub &&
+    method === 'POST'
+  ) {
+    if (!reminder.flag.on()) throw notFound()
+    const result = id === 'dismissals' ? reminder.demo.dismiss(body) : reminder.demo.record(body)
+    if (result.field)
+      throw invalid(result.field, 'invalid', result.message ?? '요청이 올바르지 않습니다.')
+    return { status: 204 }
   }
 
   if (aiOff) {
@@ -1017,6 +1123,16 @@ function route(
       return { status: 202, body: store.requestNoteAnalysis(id) }
     if (id && sub === 'graph' && method === 'GET')
       return { status: 200, body: store.getNoteGraph(id) }
+    // 전에 배운 내용 알림 (계약 GET /notes/{noteId}/reminders). 확인 순서는 인증 → 노트 소유 → 플래그다. --reminder가 아니면 404
+    if (id && sub === 'reminders' && method === 'GET' && reminder) {
+      store.getNote(id)
+      return {
+        status: 200,
+        body: reminder.flag.on()
+          ? reminder.demo.list(id)
+          : { noteId: id, noteVersion: null, items: [] },
+      }
+    }
     if (id && sub === 'recommendation-jobs' && method === 'POST')
       return { status: 202, body: store.requestRecommendationJob(id) }
   }
@@ -1041,7 +1157,8 @@ async function readBody(req) {
 /**
  * graphV2: --graph-v2-demo의 변형 (fakeBridges.mjs). 없으면 전체 그래프 v2와 기능 플래그 API가 없다
  * analogy: --analogy (비슷한 개념 추천, fakeAnalogy.mjs). 없으면 이 기능이 생기기 전과 응답이 같다
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean }} [options]
+ * reminder: --reminder (전에 배운 내용 알림, fakeReminder.mjs). 없으면 이 기능이 생기기 전과 응답이 같다. 있으면 돌려 주는 서버에 reminderEvents()(쌓인 열람 기록)가 붙는다
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1051,6 +1168,7 @@ export function createMockServer({
   graphV2,
   legacyTopicColors = false,
   analogy: analogyOn = false,
+  reminder: reminderOn = false,
 } = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
@@ -1066,10 +1184,14 @@ export function createMockServer({
   const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now, analogy) : null
   // 비슷한 개념 추천 데모: 가짜 노트와 카드 3장 (위의 데모와 같은 이름의 주제·노트가 있으면 그것을 쓴다)
   if (analogy) seedAnalogyDemo(store)
+  // 전에 배운 내용 알림 데모: 가짜 노트 6개와 조회·그만 보기·열람 기록 (같은 주제의 같은 제목 노트가 있으면 그것을 쓴다)
+  const reminder = reminderOn
+    ? { flag: createReminderFlag(now), demo: seedReminderDemo(store) }
+    : null
   // 데모 주제를 색 칸이 생기기 전 주제처럼 둔다 (앱이 브라우저에 기억한 칸을 한 번 올려 보내는지 본다)
   if (legacyTopicColors) store.forgetTopicColors()
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin ?? '*')
     res.setHeader('Access-Control-Allow-Credentials', 'true')
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
@@ -1087,7 +1209,8 @@ export function createMockServer({
     if (
       parts[0] === 'developer' ||
       (parts[0] === 'graph' && parts[1] === 'bridges') ||
-      (parts[0] === 'recommendations' && parts.length === 1)
+      (parts[0] === 'recommendations' && parts.length === 1) ||
+      (reminderOn && parts[0] === 'notes' && parts[2] === 'reminders')
     )
       res.setHeader('Cache-Control', 'no-store')
 
@@ -1107,6 +1230,7 @@ export function createMockServer({
         developer,
         bridges,
         analogy,
+        reminder,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -1150,6 +1274,7 @@ export function createMockServer({
       res.end(JSON.stringify(reply.body))
     }
   })
+  return Object.assign(server, { reminderEvents: () => reminder?.demo.events() ?? [] })
 }
 
 /** @param {string[]} argv @param {string} name @param {number} fallback */
@@ -1195,12 +1320,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     graphV2,
     legacyTopicColors: argv.includes('--legacy-topic-colors'),
     analogy: argv.includes('--analogy'),
+    reminder: argv.includes('--reminder'),
     developer: argv.includes('--developer-empty')
       ? 'empty'
       : argv.includes('--developer-demo')
         ? 'demo'
-        : // --graph-v2-demo·--analogy만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
-          graphV2 || argv.includes('--analogy')
+        : // --graph-v2-demo·--analogy·--reminder만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
+          graphV2 || argv.includes('--analogy') || argv.includes('--reminder')
           ? 'empty'
           : undefined,
   }).listen(port, '127.0.0.1', () => {
@@ -1214,6 +1340,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (argv.includes('--analogy'))
       console.log(
         '비슷한 개념 추천 데모. 플래그 analogy는 켜져 있다: PUT /developer/features/analogy {"enabled":false}로 끈다.',
+      )
+    if (argv.includes('--reminder'))
+      console.log(
+        '전에 배운 내용 알림 데모. 플래그 reminder는 켜져 있다: PUT /developer/features/reminder {"enabled":false}로 끈다.',
       )
     console.log('데이터는 메모리에만 있다. 끄면 사라진다.')
   })

@@ -355,6 +355,10 @@ export interface paths {
          * @description parentId를 주면 그 주제의 하위 주제로 만든다. 깊이 제한은 없다. 생략하거나 null이면 최상위 주제다.
          *     이름 중복은 같은 부모 안에서만, 대소문자를 구분해 비교한다 ("DB"와 "db"는 다른 주제, erd.md E2).
          *     parentId가 없거나 다른 사용자의 주제면 404.
+         *     termYear·term(수강 학기, docs #61, 팀 확인 전 제안): 최상위 주제를 만들 때 함께 보낼 수 있는 선택 값이다. 보내지 않거나 둘 다 null이면 수강 학기가 없는 주제이고 동작은 이전과 같다.
+         *     하나만 보내거나 한쪽만 null이면 400(field는 빠졌거나 null인 쪽, reason=invalid), 하위 주제에 null이 아닌 값을 보내면 400(reason=not_root),
+         *     termYear가 2000~2100 밖이면 400(reason=out_of_range), term이 허용 값이 아니면 400(reason=invalid). 규칙은 api/rules.md "수강 학기".
+         *     오류가 겹치면 형식(하나만 보냄, 한쪽만 null, 허용 밖 값: invalid), 범위(out_of_range), 주제 소유(404), 최상위 여부(not_root) 순으로 먼저 걸린 것을 준다.
          */
         post: operations["createTopic"];
         delete?: never;
@@ -386,11 +390,15 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 주제 이름·색 변경
-         * @description 이름이나 색 칸(colorSlot)을 바꾼다. 보낸 필드만 바꾸고 둘 중 하나는 있어야 한다. 같은 부모 안에서 이름이 겹치면 409.
+         * 주제 이름·색·수강 학기 변경
+         * @description 이름이나 색 칸(colorSlot), 수강 학기(termYear·term)를 바꾼다. 보낸 필드만 바꾸고 하나 이상은 있어야 한다. 같은 부모 안에서 이름이 겹치면 409.
          *     순서 변경은 PUT /topics/order, 부모 변경은 PUT /topics/{topicId}/parent.
          *     colorSlot(BE #204, 팀 확인 전 제안): 최상위 주제만 바꿀 수 있다. 하위 주제에 보내면 400(reason=not_root), 1~24 밖이면 400(reason=out_of_range).
          *     다른 주제가 쓰는 칸도 고를 수 있다(맞바꾸지 않는다). 배정 규칙은 api/rules.md "주제 색".
+         *     termYear·term(수강 학기, docs #61, 팀 확인 전 제안): 둘을 함께 보낸다. 값을 보내면 그 학기로 바꾸고, 둘 다 null이면 비우고, 둘 다 보내지 않으면 그대로 둔다.
+         *     하나만 보내거나 한쪽만 null이면 400(field는 빠졌거나 null인 쪽, reason=invalid), 하위 주제에 null이 아닌 값을 보내면 400(reason=not_root),
+         *     termYear가 2000~2100 밖이면 400(reason=out_of_range), term이 허용 값이 아니면 400(reason=invalid). 규칙은 api/rules.md "수강 학기".
+         *     오류가 겹치면 형식(하나만 보냄, 한쪽만 null, 허용 밖 값: invalid), 범위(out_of_range), 주제 소유(404), 최상위 여부(not_root) 순으로 먼저 걸린 것을 준다.
          *     두 곳에서 동시에 바꾸면 나중 요청이 이긴다(단일 사용자라 드묾).
          */
         patch: operations["updateTopic"];
@@ -411,6 +419,7 @@ export interface paths {
          * @description 주제를 parentId 아래로 옮긴다. null이면 최상위로 옮긴다. 하위 주제와 노트는 함께 따라간다.
          *     새 부모의 마지막 순서로 들어가고, 원래 부모 안의 순서는 0부터 다시 매긴다. 같은 부모로 보내면 아무것도 바꾸지 않는다.
          *     자기 자신이나 자기 하위 주제를 부모로 지정하면 400(reason=cycle), 새 부모 아래에 같은 이름이 있으면 409.
+         *     수강 학기(termYear·term, docs #61, 팀 확인 전 제안)가 있는 최상위 주제를 다른 주제 아래로 옮기면 두 값을 비운다(응답에서 두 필드가 빠진다). 다시 최상위로 옮겨도 서버가 채우지 않는다.
          */
         put: operations["moveTopic"];
         post?: never;
@@ -525,7 +534,7 @@ export interface paths {
          * 켜진 기능
          * @description 로그인한 사용자에게 보일 기능. 값은 모든 사용자에게 같다. 서버는 요청마다 저장된 값을 읽는다(캐시 없음).
          *     앱은 시작할 때와 창에 다시 초점이 올 때 읽는다. 공개 GET /capabilities와는 별개다.
-         *     선택 필드 analogyEnabled(비슷한 개념 추천, docs #55, 제안)만 계정에 따라 다르다. 기능 플래그 analogy가 이 계정에 켜져 있을 때만 오고, 꺼져 있으면 응답은 이전과 같다.
+         *     선택 필드 analogyEnabled(비슷한 개념 추천, docs #55, 제안)와 reminderEnabled(전에 배운 내용 알림, docs #59, 제안)만 계정에 따라 다르다. 각각 기능 플래그 analogy·reminder가 이 계정에 켜져 있을 때만 오고, 꺼져 있으면 응답은 이전과 같다.
          */
         get: operations["getFeatures"];
         put?: never;
@@ -821,7 +830,7 @@ export interface paths {
         /**
          * 검토 이력 (F-REV-01, F-EVAL-04)
          * @deprecated
-         * @description 최근 검토순. 비슷한 개념 추천(제안)에 답해 남은 검토 이벤트는 플래그 값에 상관없이 넣지 않는다.
+         * @description 최근 검토순. 비슷한 개념 추천(제안)의 답은 검토 이벤트를 남기지 않으므로 플래그 값에 상관없이 여기에 없다.
          */
         get: operations["listReviews"];
         put?: never;
@@ -971,6 +980,7 @@ export interface paths {
          *     understood·known 뒤 다른 action은 409 REVIEW_CONFLICT. 근거 문장이 지금 페이지 본문에 하나라도 없는 추천에는 어떤 action이든 409 RECOMMENDATION_STALE(details.freshness=evidence_lost)이며 답을 기록하지 않는다.
          *     재분석에서 다시 나오지 않았을 뿐(예전의 stale) 문장이 남아 있으면 답할 수 있다.
          *     비슷한 개념 추천(kind=analogy, docs #55 제안)도 같은 세 가지로 답한다. 근거는 대응 항목의 양쪽 근거 문장 전부다. 그 기능이 이 사용자에게 꺼져 있으면 비슷한 개념 추천의 id는 404다.
+         *     비슷한 개념 추천의 답은 답 기록에만 남고 검토 이벤트는 만들지 않는다(위 understood·known의 검토 이벤트는 새 결론 추천에만 해당한다). understood·known으로 답한 지문은 답 기록을 보고 다시 추천하지 않는다.
          */
         post: operations["sendRecommendationFeedback"];
         delete?: never;
@@ -1000,8 +1010,84 @@ export interface paths {
          *     첫 글자가 나오기 전의 오류는 보통의 HTTP 오류로, 글이 나온 뒤의 오류나 중간에 끊긴 스트림은 error 이벤트(code CHAT_INTERRUPTED)로 끝난다.
          *     FE가 연결을 끊으면 AI 호출도 멈춘다. 한 응답은 최대 3분이다. 카드와 대화가 AI 입력 한도(60,000자)를 넘으면 자르지 않고 413이다.
          *     비슷한 개념 추천(kind=analogy, docs #55 제안)도 이 경로를 쓴다. BE가 공통 발상·다른 점·대응 항목의 근거로 카드를 채우고 요청·이벤트 모양은 같다. 그 기능이 이 사용자에게 꺼져 있으면 비슷한 개념 추천의 id는 404다.
+         *     근거를 잃은 비슷한 개념 추천(근거 페이지를 지웠거나 근거 문장이 지금 본문에 없음)도 없는 추천과 같게 404이고, 그 카드의 문장을 AI에 보내지 않는다.
          */
         post: operations["chatAboutRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{noteId}/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 노트의 "전에 배운 내용" 표시
+         * @description 이 노트의 키워드 가운데 최상위 주제가 다른 예전 노트가 이미 설명한 것을 본문에 표시할 수 있게 준다 (docs #59, 제안). 고르는 기준과 순서는 api/rules.md "전에 배운 내용 알림"을 따른다.
+         *     items는 최대 5개이고 보여 줄 순서다. 사용자가 그만 보기(POST /reminders/dismissals)로 고른 키워드는 오지 않는다.
+         *     서버는 저장된 분석 결과와 노트 본문에서 요청할 때마다 계산한다. LLM과 AI 서버를 부르지 않는다.
+         *     noteVersion은 이 노트의 성공한 가장 최근 분석이 본 노트 version이다. 아직 분석된 적이 없는 노트는 noteVersion이 null이고 items가 비어 있다.
+         *     기능 플래그 reminder가 이 계정에 꺼져 있을 때도 200에 noteVersion=null, items=[]다.
+         *     확인 순서는 인증 → 노트 소유 → 플래그다. 타 사용자·없는 노트는 플래그가 꺼져 있어도 노트 조회(GET /notes/{noteId})와 같은 404다.
+         *     응답은 Cache-Control: no-store다.
+         */
+        get: operations["listNoteReminders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reminders/dismissals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 키워드 그만 보기
+         * @description 표시의 "이 키워드는 그만 보기"를 기록한다 (docs #59, 제안). 사용자 단위다. 그 뒤 이 사용자의 모든 노트에서 그 키워드는 GET /notes/{noteId}/reminders에 나오지 않는다.
+         *     keywordKey에는 Reminder.keywordKey를 그대로 보낸다. 서버는 받은 값을 같은 규칙으로 다시 정규화해 저장한다. 같은 키워드를 다시 보내도 204다(멱등). 되돌리는 API는 이번에 두지 않는다.
+         *     확인 순서는 인증 → 플래그 → 입력 검증이다. 기능 플래그 reminder가 이 계정에 꺼져 있으면 본문이 틀려도 404다. 켜져 있을 때 keywordKey가 없거나 1~200자가 아니면 400이다.
+         */
+        post: operations["dismissReminderKeyword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reminders/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 표시 열람 기록
+         * @description 사용자가 표시를 눌러 작은 창을 열었거나(opened) 그 창의 "노트 열기"로 예전 노트로 갔음(navigated)을 기록한다 (docs #59, 제안).
+         *     noteId는 표시가 있던 노트, sourceNoteId는 예전 노트(Reminder.source.noteId), keywordKey는 Reminder.keywordKey다.
+         *     기록은 이 기능이 쓰이는지 보는 용도이고 어떤 응답이나 표시에도 영향을 주지 않는다. 같은 열람을 여러 번 보내면 보낸 만큼 기록한다.
+         *     서버는 받은 keywordKey를 같은 규칙으로 다시 정규화해 저장한다.
+         *     확인 순서는 인증 → 플래그 → 입력 검증 → 노트 소유다. 기능 플래그 reminder가 이 계정에 꺼져 있으면 본문이 틀려도 FeatureDisabled와 같은 404다.
+         *     켜져 있을 때 필드가 없거나 형식이 맞지 않으면 400이고, noteId·sourceNoteId 가운데 없는 노트나 다른 사용자의 노트가 있으면 404이며 기록하지 않는다.
+         */
+        post: operations["recordReminderEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1108,7 +1194,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder) */
                 key: string;
             };
             cookie?: never;
@@ -1119,10 +1205,10 @@ export interface paths {
          * @description 모든 사용자에게 한꺼번에 적용된다. 서버를 다시 띄우지 않아도 다음 요청부터 반영된다. 바꾼 계정과 시각을 기록한다.
          *     같은 값으로 다시 보내도 200이고 updatedBy·updatedAt은 새로 기록한다.
          *     없는 key는 404, enabled가 없거나 boolean이 아니면 400이다. 응답은 Cache-Control: no-store다.
-         *     analogy(비슷한 개념 추천, docs #55 제안)만 선택 필드 audience로 범위를 정한다: developers면 개발자 계정에만, all이면 모든 사용자에게 켜진다.
+         *     analogy(비슷한 개념 추천, docs #55 제안)와 reminder(전에 배운 내용 알림, docs #59 제안)만 선택 필드 audience로 범위를 정한다: developers면 개발자 계정에만, all이면 모든 사용자에게 켜진다.
          *     켤 때 audience를 보내지 않으면 저장된 값을 그대로 둔다(처음 값 developers). 끌 때(enabled=false)는 audience를 developers로 되돌려 저장하며, 요청에 audience가 있어도 같다.
          *     그래서 enabled만 보내 켜면 언제나 개발자 계정에만 켜지고, 전체로 넓히려면 켤 때마다 audience=all을 함께 보낸다.
-         *     audience가 허용 값이 아니거나 analogy가 아닌 key에 audience를 보내면 400(field=audience, reason=invalid)이다.
+         *     audience가 허용 값이 아니거나 analogy·reminder가 아닌 key에 audience를 보내면 400(field=audience, reason=invalid)이다. 없는 key는 audience를 함께 보내도 404가 먼저다.
          */
         put: operations["setDeveloperFeature"];
         post?: never;
@@ -1339,6 +1425,19 @@ export interface components {
              *     최상위 주제가 null이면 24칸을 모두 쓰고 있어 받지 못했거나, 이 필드가 생기기 전에 만든 주제다. 앱은 회색 "기타"로 그리고, 이전 주제는 앱이 기억한 칸을 PATCH로 한 번 올려 보낸다.
              */
             colorSlot: number | null;
+            /**
+             * @description 선택. 수강 학기의 연도(docs #61, 팀 확인 전 제안). 이 과목을 들은 학기를 사용자가 적은 값이다.
+             *     학기를 적은 최상위 주제의 응답에만 term과 함께 온다. 적지 않은 주제와 하위 주제의 응답에는 두 필드가 없고 null로도 오지 않는다. 하위 주제의 노트는 최상위 주제의 학기를 따른다.
+             *     colorSlot과 달리 필수가 아니다. 학기를 적지 않은 주제의 응답이 이 필드가 생기기 전과 같아야 하기 때문이다.
+             *     값은 기능 플래그와 무관하게 저장하고 돌려준다. 전에 배운 내용 알림의 시점 규칙만 이 값을 쓴다(api/rules.md "수강 학기").
+             */
+            termYear?: number;
+            /**
+             * @description 선택. 수강 학기(docs #61, 팀 확인 전 제안). first는 1학기, summer는 여름, second는 2학기, winter는 겨울이다. termYear와 함께 오거나 함께 없다.
+             *     연도가 앞선 학기가 먼저이고 같은 연도 안에서는 first, summer, second, winter 순이다. winter는 그해 12월 말에 시작해 이듬해 2월까지이고 termYear는 시작한 해다.
+             * @enum {string}
+             */
+            term?: "first" | "summer" | "second" | "winter";
             /** Format: date-time */
             createdAt: string;
         };
@@ -1353,6 +1452,13 @@ export interface components {
              * @description 부모 주제. 생략하거나 null이면 최상위
              */
             parentId?: string | null;
+            /** @description 선택. 수강 학기의 연도 (docs #61, 팀 확인 전 제안). term과 함께 보낸다. 최상위 주제에만 보낼 수 있다. 둘 다 생략하거나 둘 다 null이면 수강 학기가 없는 주제다 */
+            termYear?: number | null;
+            /**
+             * @description 선택. 수강 학기 (docs #61, 팀 확인 전 제안). first 1학기, summer 여름, second 2학기, winter 겨울. termYear와 함께 보낸다
+             * @enum {string|null}
+             */
+            term?: "first" | "summer" | "second" | "winter" | null;
         };
         TopicMove: {
             /**
@@ -1361,11 +1467,18 @@ export interface components {
              */
             parentId: string | null;
         };
-        /** @description 보낸 필드만 바꾼다. 둘 중 하나는 있어야 한다. */
+        /** @description 보낸 필드만 바꾼다. 하나 이상은 있어야 한다. termYear와 term은 함께 보낸다. */
         TopicUpdate: {
             name?: string;
             /** @description 새 색 칸 번호. 최상위 주제만 바꿀 수 있다 (BE #204, 팀 확인 전 제안) */
             colorSlot?: number;
+            /** @description 선택. 수강 학기의 연도 (docs #61, 팀 확인 전 제안). term과 함께 보낸다. 최상위 주제만 바꿀 수 있다. 둘 다 null이면 수강 학기를 비우고, 둘 다 보내지 않으면 그대로 둔다 */
+            termYear?: number | null;
+            /**
+             * @description 선택. 수강 학기 (docs #61, 팀 확인 전 제안). first 1학기, summer 여름, second 2학기, winter 겨울. termYear와 함께 보낸다
+             * @enum {string|null}
+             */
+            term?: "first" | "summer" | "second" | "winter" | null;
         };
         /**
          * @description Galaxy 그래프 한 단계.
@@ -1772,9 +1885,12 @@ export interface components {
              *     too_long - 최대 길이 초과
              *     contains_slash - '/' 포함
              *     invalid - 그 밖의 형식 오류 (타입, 누락된 필수 필드 등)
+             *     not_root - 최상위 주제에만 쓸 수 있는 필드를 하위 주제에 보냄 (colorSlot, termYear)
+             *     out_of_range - 허용 범위 밖의 숫자 (colorSlot, termYear)
+             *     cycle - 주제를 자기 자신이나 자기 하위 주제 아래로 옮기려 함 (parentId)
              * @enum {string}
              */
-            reason: "empty" | "too_long" | "contains_slash" | "invalid";
+            reason: "empty" | "too_long" | "contains_slash" | "invalid" | "not_root" | "out_of_range" | "cycle";
         };
         ConceptRef: {
             /** Format: uuid */
@@ -2475,6 +2591,7 @@ export interface components {
              *     skipped: TIME_BUDGET(남은 시간 부족) · AI_UNAVAILABLE(AI가 꺼져 있거나 준비되지 않음) · NO_PARAGRAPHS(질의할 문단 없음) · NO_CANDIDATES(다른 주제의 색인된 문단 없음) · CARD_LIMIT(답 대기 카드가 이미 3장) · YIELDED(다른 분석 작업이 기다리고 있어 시작하지 않음).
              *     partial·failed: 분석 작업의 failureCode와 같은 코드(TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL).
              *     partial에는 YIELDED(도는 중에 다른 분석 작업이 생겨 멈춤) · SUPERSEDED(이 분석 작업이 대체되거나 취소돼 멈춤. 이 작업의 카드는 게시되지 않아 cards는 0)도 온다.
+             *     INPUT_LIMIT은 견줄 후보 문단 수가 BE의 안전 상한(시작값 20,000개)을 넘어 가상 대응을 부르기 전에 멈춘 경우에도 온다(failed).
              */
             reason: string | null;
             /** @description 질의로 쓴 문단 수 */
@@ -2491,7 +2608,7 @@ export interface components {
             inputTokens?: number;
             /** @description AI가 알려 준 LLM 출력 토큰 합. 알 수 없으면 필드가 없다 */
             outputTokens?: number;
-            /** @description 이 작업이 저장한 비슷한 개념 카드에 남은 피드백 기록 수 */
+            /** @description 이 작업이 저장한 비슷한 개념 카드에 남은 피드백 기록 수. 실행 기록이 있으면 늘 오고, 카드가 없으면 모두 0이다 */
             feedback?: {
                 understood: number;
                 known: number;
@@ -2563,6 +2680,12 @@ export interface components {
              *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. 추천·그래프 응답의 kind·analogy 필드는 이 값이 true인 계정에만 온다
              */
             analogyEnabled?: boolean;
+            /**
+             * @description 전에 배운 내용 알림(기능 플래그 reminder, docs #59, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다:
+             *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. GET /notes/{noteId}/reminders의 표시는 이 값이 true인 계정에만 온다
+             */
+            reminderEnabled?: boolean;
             /** @description 전체 그래프 v2(기능 플래그 graph_v2). 기본 false */
             graphV2Enabled: boolean;
             /**
@@ -2594,7 +2717,7 @@ export interface components {
             enabled: boolean;
             /**
              * @description 켜졌을 때 적용되는 범위 (docs #55, 팀 확인 전 제안). developers는 개발자 계정만, all은 모든 사용자다.
-             *     범위를 정할 수 있는 플래그(지금은 analogy)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
+             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
              *     enabled=false면 꺼짐, enabled=true + developers면 개발자 계정만, enabled=true + all이면 전체다. 꺼져 있는 동안의 값은 늘 developers다(끌 때 되돌린다)
              * @enum {string}
              */
@@ -2616,7 +2739,7 @@ export interface components {
         DeveloperFeatureUpdate: {
             enabled: boolean;
             /**
-             * @description 선택. analogy에만 보낼 수 있다(docs #55, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
+             * @description 선택. analogy와 reminder에만 보낼 수 있다(docs #55·#59, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
              * @enum {string}
              */
             audience?: "all" | "developers";
@@ -2752,6 +2875,134 @@ export interface components {
             /** @description 같은 두 근거 페이지에서 이미 최종 답(이해함·알고 있던 내용)을 받은 다른 주장 수. 앱이 같은 페이지 쌍 묶음에 한 줄로 알린다 */
             answeredSameNotes: number;
         };
+        /**
+         * @description 노트 하나의 "전에 배운 내용" 표시 (docs #59, 팀 확인 전 제안). 저장된 분석 결과와 노트 본문에서 요청할 때마다 계산한다.
+         *     기능 플래그 reminder가 이 계정에 꺼져 있거나 아직 분석된 적이 없는 노트면 noteVersion이 null이고 items가 비어 있다.
+         */
+        NoteReminders: {
+            /**
+             * Format: uuid
+             * @description 요청한 노트
+             */
+            noteId: string;
+            /** @description 이 노트의 성공한 가장 최근 분석이 본 노트 version. items의 startOffset·endOffset·surface가 이 version의 본문 기준이다. 분석된 적이 없거나 플래그가 꺼져 있으면 null */
+            noteVersion: number | null;
+            /** @description 표시할 키워드. 보여 줄 순서이고, 지금 노트의 제목·소제목에 있는 것, 굵은 글씨로 쓰인 것, 언급 수가 많은 것이 먼저다(api/rules.md "개수와 표시 위치") */
+            items: components["schemas"]["Reminder"][];
+        };
+        /**
+         * @description 표시 하나 (docs #59, 팀 확인 전 제안). 지금 노트의 키워드 하나와, 그 키워드를 설명한 다른 주제의 예전 노트 하나다.
+         *     startOffset·endOffset은 NoteReminders.noteVersion 시점 본문(NFC Markdown)의 UTF-16 코드 단위 위치이며 end는 포함하지 않는다(EvidenceSpan과 같은 기준).
+         *     이 키워드가 그 본문에서 처음 나온 곳이고 surface는 그 자리의 글자다.
+         *     앱이 표시할 곳: noteVersion이 앱이 가진 노트 version과 같고 그 위치의 글자가 surface와 같으면 그 위치를 그대로 쓴다.
+         *     아니면 지금 본문에서 surface와 글자 그대로(대소문자 구별) 같은 첫 곳을 쓰고, 없으면 이 키워드는 표시하지 않는다.
+         *     표시가 보이지 않는 구간(코드 블록, 수식 등)은 앱이 건너뛰어 그다음 곳에 표시할 수 있다.
+         *     같은 키워드가 본문에 여러 번 나와도 표시는 한 곳이다. 표시는 화면에만 그리고 저장되는 원문은 바꾸지 않는다.
+         * @example {
+         *       "keyword": "캐시 메모리",
+         *       "keywordKey": "캐시 메모리",
+         *       "startOffset": 45,
+         *       "endOffset": 51,
+         *       "surface": "캐시 메모리",
+         *       "timing": "earlier",
+         *       "source": {
+         *         "noteId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+         *         "noteTitle": "캐시 메모리",
+         *         "topicId": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44",
+         *         "topicName": "컴퓨터구조",
+         *         "noteVersion": 2,
+         *         "startOffset": 10,
+         *         "endOffset": 59,
+         *         "quote": "캐시 메모리는 자주 쓰는 데이터를 빠른 저장소에 두어 평균 접근 시간을 줄이는 장치이다."
+         *       }
+         *     }
+         */
+        Reminder: {
+            /** @description 지금 노트에서 쓰인 표기. 이 노트의 성공한 가장 최근 분석 결과에 저장된 키워드 이름 그대로다 */
+            keyword: string;
+            /**
+             * @description 정규화한 키. 분석 결과에 저장된 키워드 이름을 NFC, 양끝 공백 제거, 연속 공백 한 칸, 소문자로 정규화한 것이다. 키워드 병합 결과는 쓰지 않는다.
+             *     그만 보기(POST /reminders/dismissals)와 열람 기록(POST /reminders/events)에 그대로 보낸다. 정규화한 키가 200자를 넘는 키워드는 표시하지 않는다
+             */
+            keywordKey: string;
+            startOffset: number;
+            endOffset: number;
+            /** @description noteVersion 본문의 startOffset~endOffset 글자 그대로 */
+            surface: string;
+            /**
+             * @description 지금 노트와 예전 노트의 최상위 주제(과목)에 적힌 수강 학기(Topic.termYear·term)를 견준 결과다(docs #61, 제안).
+             *     earlier: 예전 과목의 학기가 지금 과목의 학기보다 앞이다. 문구는 "전에 배운 내용이에요".
+             *     unknown: 두 과목이 같은 학기이거나, 한쪽이라도 학기가 없다(학기를 적지 않은 주제, 미분류 노트). 문구는 "다른 주제에서 다룬 내용이에요".
+             *     예전 과목의 학기가 뒤면 그 노트는 표시하지 않는다. 노트의 작성 시각은 선후에 쓰지 않는다(api/rules.md "시점 규칙").
+             * @enum {string}
+             */
+            timing: "earlier" | "unknown";
+            /**
+             * @description 예전 노트와 보여 줄 문장. 키워드마다 하나다. 문장과 위치는 예전 노트의 성공한 가장 최근 분석이 본 본문(noteVersion)에서 정한다.
+             *     quote가 예전 노트의 지금 본문에 글자 그대로 남아 있을 때만 그 노트를 쓴다. 없으면 그 노트는 후보에서 빠진다
+             */
+            source: {
+                /**
+                 * Format: uuid
+                 * @description 예전 노트 id
+                 */
+                noteId: string;
+                /** @description 예전 노트 제목 */
+                noteTitle: string;
+                /**
+                 * Format: uuid
+                 * @description 예전 노트의 최상위 주제. null이면 미분류
+                 */
+                topicId: string | null;
+                /** @description 그 최상위 주제의 이름. 미분류면 null */
+                topicName: string | null;
+                /** @description 예전 노트의 성공한 가장 최근 분석이 본 노트 version. startOffset·endOffset·quote가 이 version의 본문 기준이다 */
+                noteVersion: number;
+                /** @description noteVersion 시점 예전 노트 본문(NFC Markdown)에서 quote의 UTF-16 코드 단위 위치. end는 포함하지 않는다 */
+                startOffset: number;
+                endOffset: number;
+                /** @description 예전 노트 본문의 그 문장. 글자 그대로다(서버가 다시 쓰지 않는다). 예전 노트의 지금 본문에도 그대로 있다 */
+                quote: string;
+            };
+        };
+        /**
+         * @description 그만 볼 키워드 (docs
+         * @example {
+         *       "keywordKey": "캐시 메모리"
+         *     }
+         */
+        ReminderDismissalRequest: {
+            /** @description Reminder.keywordKey. 서버가 같은 규칙으로 다시 정규화해 저장한다 */
+            keywordKey: string;
+        };
+        /**
+         * @description 표시 열람 기록 하나 (docs
+         * @example {
+         *       "noteId": "8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70",
+         *       "sourceNoteId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+         *       "keywordKey": "캐시 메모리",
+         *       "type": "opened"
+         *     }
+         */
+        ReminderEventRequest: {
+            /**
+             * Format: uuid
+             * @description 표시가 있던 노트
+             */
+            noteId: string;
+            /**
+             * Format: uuid
+             * @description 예전 노트 (Reminder.source.noteId)
+             */
+            sourceNoteId: string;
+            /** @description Reminder.keywordKey. 서버가 같은 규칙으로 다시 정규화해 저장한다 */
+            keywordKey: string;
+            /**
+             * @description opened는 표시를 눌러 작은 창을 연 것, navigated는 "노트 열기"로 예전 노트로 간 것
+             * @enum {string}
+             */
+            type: "opened" | "navigated";
+        };
     };
     responses: {
         /** @description 토큰이 없거나 만료·위조됨, 또는 refresh 토큰이 없거나 만료·폐기됨. 앱은 refresh를 한 번 시도하고 실패하면 로그인 화면 (문구 안) */
@@ -2860,7 +3111,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description 주제 이름이 규칙에 맞지 않음 */
+        /** @description 주제 이름이나 수강 학기(docs #61, 제안)가 규칙에 맞지 않음 */
         TopicValidationFailed: {
             headers: {
                 [name: string]: unknown;
@@ -2869,7 +3120,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description 주제 이름이나 색 칸이 규칙에 맞지 않음. 이름 오류는 TopicValidationFailed와 같다 */
+        /** @description 주제 이름이나 색 칸, 수강 학기가 규칙에 맞지 않음. 이름과 수강 학기(docs #61, 제안) 오류는 TopicValidationFailed와 같다 */
         TopicUpdateValidationFailed: {
             headers: {
                 [name: string]: unknown;
@@ -3917,12 +4168,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "name": "전송 계층",
-                 *       "parentId": "5b20c1d4-8f2a-4e61-9b3a-2d7f0c9e1a44"
-                 *     }
-                 */
                 "application/json": components["schemas"]["TopicCreate"];
             };
         };
@@ -4890,6 +5135,96 @@ export interface operations {
             };
         };
     };
+    listNoteReminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 표시 목록. 플래그가 꺼져 있거나 분석된 적이 없으면 빈 목록 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteReminders"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NoteNotFoundOnGet"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    dismissReminderKeyword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "keywordKey": "캐시 메모리"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReminderDismissalRequest"];
+            };
+        };
+        responses: {
+            /** @description 기록됨. 이미 그만 보기로 한 키워드여도 같다 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["FeatureDisabled"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    recordReminderEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderEventRequest"];
+            };
+        };
+        responses: {
+            /** @description 기록됨. 같은 열람을 다시 보내면 한 건 더 기록한다 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description 기능 플래그 reminder가 이 계정에 꺼져 있음(FeatureDisabled와 같은 응답), 또는 noteId·sourceNoteId 가운데 없는 노트나 다른 사용자의 노트가 있음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
     listDeveloperAnalysisJobs: {
         parameters: {
             query?: {
@@ -5046,7 +5381,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder) */
                 key: string;
             };
             cookie?: never;

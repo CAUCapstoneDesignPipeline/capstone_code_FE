@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import { Button, IconButton } from '../../components/Button'
 import { Icon, type IconName } from '../../components/Icon'
 import { TopicSelect } from '../../components/TopicSelect'
+import { TopicTermField } from '../../components/TopicTermField'
+import { canEditTopicTerm } from '../../lib/topicTerm'
 import { topicPathName } from '../../lib/topicTree'
-import { useTopics } from '../../data/queries'
+import { useFeatures, useTopics } from '../../data/queries'
 import styles from './ImportDialog.module.css'
 import {
   ACCEPT,
@@ -80,6 +82,7 @@ export function ImportDialog(props: Props) {
 /** W3-04 가져오기 · 파일 선택 */
 function PickStep({ defaultTopicId, onStart, onClose }: Props) {
   const topics = useTopics()
+  const features = useFeatures().data
   const inputRef = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<PickedFile[]>([])
   const [topicId, setTopicId] = useState<string | null>(defaultTopicId)
@@ -88,6 +91,9 @@ function PickStep({ defaultTopicId, onStart, onClose }: Props) {
   const importable = files.filter((f) => f.reason === null)
   // 같은 이름의 하위 주제가 있어도 알 수 있게 "상위 › 하위" 경로로 보인다 (FE #66)
   const topicName = topicId === null ? '미분류' : topicPathName(topics.data?.topics ?? [], topicId)
+  // 고른 주제가 최상위 주제이고 알림이 켜진 계정이면 수강 학기를 적을 수 있다 (docs #61). 적지 않아도 가져오기는 그대로다
+  const chosen = topics.data?.topics.find((t) => t.id === topicId)
+  const termTopic = canEditTopicTerm(chosen, features) ? chosen : undefined
 
   async function add(list: FileList | File[]) {
     const read = await Promise.all([...list].map(readFile))
@@ -176,6 +182,9 @@ function PickStep({ defaultTopicId, onStart, onClose }: Props) {
           />
         </div>
       </section>
+
+      {/* 고르면 바로 그 주제에 저장한다 (주제 고치기 API). 다른 주제를 고르면 그 주제의 값으로 바뀐다 */}
+      {termTopic && <TopicTermField key={termTopic.id} topic={termTopic} />}
 
       <div className={styles.actions}>
         <Button variant="ghost" onClick={onClose}>

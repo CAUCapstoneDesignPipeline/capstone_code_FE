@@ -112,6 +112,164 @@ describe('주제 색 (docs api/rules.md "주제 색")', () => {
   })
 })
 
+describe('수강 학기 (docs api/rules.md "수강 학기", docs #61)', () => {
+  const fieldOf = async (method: string, path: string, body: unknown) => {
+    const r = await call(method, path, body)
+    return [r.status, r.data.error?.details?.fields?.[0]]
+  }
+
+  it('학기를 쓰지 않으면 응답에 termYear·term이 없다 (null로도 오지 않는다)', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const sub = (await call('POST', '/topics', { name: '하위', parentId: a.id })).data
+    expect(a).not.toHaveProperty('termYear')
+    expect(a).not.toHaveProperty('term')
+    expect(sub).not.toHaveProperty('termYear')
+    const listed = (await call('GET', '/topics')).data.topics
+    for (const t of listed) expect(Object.keys(t)).not.toContain('term')
+    // 이름만 고쳐도 그대로다
+    expect((await call('PATCH', `/topics/${a.id}`, { name: 'A2' })).data).not.toHaveProperty('term')
+  })
+
+  it('최상위 주제를 만들 때 쓰고, PATCH로 바꾸고 비운다 (보내지 않으면 그대로)', async () => {
+    const a = (await call('POST', '/topics', { name: 'A', termYear: 2026, term: 'first' })).data
+    expect(a).toMatchObject({ termYear: 2026, term: 'first' })
+    expect((await call('PATCH', `/topics/${a.id}`, { name: 'B' })).data).toMatchObject({
+      name: 'B',
+      termYear: 2026,
+      term: 'first',
+    })
+    expect(
+      (await call('PATCH', `/topics/${a.id}`, { termYear: 2025, term: 'winter' })).data,
+    ).toMatchObject({ termYear: 2025, term: 'winter' })
+    const cleared = (await call('PATCH', `/topics/${a.id}`, { termYear: null, term: null })).data
+    expect(cleared).not.toHaveProperty('termYear')
+    expect(cleared).not.toHaveProperty('term')
+    // 둘 다 null로 만들어도 받는다
+    expect(
+      (await call('POST', '/topics', { name: 'C', termYear: null, term: null })).data,
+    ).not.toHaveProperty('term')
+  })
+
+  it('하나만 보내거나 한쪽만 null이면 400 (field는 빠졌거나 null인 쪽)', async () => {
+    const a = (await call('POST', '/topics', { name: 'A', termYear: 2026, term: 'first' })).data
+    expect(await fieldOf('POST', '/topics', { name: 'X', termYear: 2026 })).toEqual([
+      400,
+      { field: 'term', reason: 'invalid' },
+    ])
+    expect(await fieldOf('POST', '/topics', { name: 'X', term: 'first' })).toEqual([
+      400,
+      { field: 'termYear', reason: 'invalid' },
+    ])
+    expect(await fieldOf('PATCH', `/topics/${a.id}`, { termYear: 2026, term: null })).toEqual([
+      400,
+      { field: 'term', reason: 'invalid' },
+    ])
+    expect(await fieldOf('PATCH', `/topics/${a.id}`, { termYear: null, term: 'first' })).toEqual([
+      400,
+      { field: 'termYear', reason: 'invalid' },
+    ])
+    expect(await fieldOf('PATCH', `/topics/${a.id}`, { termYear: null })).toEqual([
+      400,
+      { field: 'term', reason: 'invalid' },
+    ])
+    // 실패한 요청은 아무것도 바꾸지 않는다
+    expect((await call('GET', '/topics')).data.topics[0]).toMatchObject({
+      termYear: 2026,
+      term: 'first',
+    })
+  })
+
+  it('연도 범위(2000~2100)와 학기 값을 검사한다', async () => {
+    const body = (termYear: unknown, term: unknown) => ({ name: 'X', termYear, term })
+    expect(await fieldOf('POST', '/topics', body(1999, 'first'))).toEqual([
+      400,
+      { field: 'termYear', reason: 'out_of_range' },
+    ])
+    expect(await fieldOf('POST', '/topics', body(2101, 'first'))).toEqual([
+      400,
+      { field: 'termYear', reason: 'out_of_range' },
+    ])
+    expect(await fieldOf('POST', '/topics', body(2025.5, 'first'))).toEqual([
+      400,
+      { field: 'termYear', reason: 'out_of_range' },
+    ])
+    expect(await fieldOf('POST', '/topics', body(2025, 'spring'))).toEqual([
+      400,
+      { field: 'term', reason: 'invalid' },
+    ])
+    expect((await call('POST', '/topics', body(2000, 'winter'))).status).toBe(201)
+    expect((await call('POST', '/topics', { ...body(2100, 'summer'), name: 'Y' })).status).toBe(201)
+  })
+
+  it('하위 주제에는 null이 아닌 값을 받지 않고, 둘 다 null은 받되 바꾸는 것이 없다', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const sub = (await call('POST', '/topics', { name: '하위', parentId: a.id })).data
+    expect(
+      await fieldOf('POST', '/topics', {
+        name: 'S',
+        parentId: a.id,
+        termYear: 2026,
+        term: 'first',
+      }),
+    ).toEqual([400, { field: 'termYear', reason: 'not_root' }])
+    expect(await fieldOf('PATCH', `/topics/${sub.id}`, { termYear: 2026, term: 'first' })).toEqual([
+      400,
+      { field: 'termYear', reason: 'not_root' },
+    ])
+    const same = await call('PATCH', `/topics/${sub.id}`, { termYear: null, term: null })
+    expect(same.status).toBe(200)
+    expect(same.data).not.toHaveProperty('termYear')
+  })
+
+  it('오류가 겹치면 형식 → 범위 → 주제 소유(404) → 최상위 여부 순으로 먼저 걸린 것을 준다', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const missing = randomUUID()
+    expect(await fieldOf('POST', '/topics', { name: 'X', termYear: 1999, term: 'spring' })).toEqual(
+      [400, { field: 'term', reason: 'invalid' }],
+    )
+    expect(
+      await fieldOf('POST', '/topics', { name: 'X', parentId: missing, termYear: 2026 }),
+    ).toEqual([400, { field: 'term', reason: 'invalid' }])
+    expect(
+      await fieldOf('POST', '/topics', {
+        name: 'X',
+        parentId: missing,
+        termYear: 1999,
+        term: 'first',
+      }),
+    ).toEqual([400, { field: 'termYear', reason: 'out_of_range' }])
+    const notFound = await call('POST', '/topics', {
+      name: 'X',
+      parentId: missing,
+      termYear: 2026,
+      term: 'first',
+    })
+    expect([notFound.status, errorCode(notFound)]).toEqual([404, 'NOT_FOUND'])
+    expect(
+      await fieldOf('PATCH', `/topics/${missing}`, { termYear: 2026, term: 'spring' }),
+    ).toEqual([400, { field: 'term', reason: 'invalid' }])
+    expect(await fieldOf('PATCH', `/topics/${missing}`, { termYear: 1999, term: 'first' })).toEqual(
+      [400, { field: 'termYear', reason: 'out_of_range' }],
+    )
+    const sub = (await call('POST', '/topics', { name: '하위', parentId: a.id })).data
+    expect(await fieldOf('PATCH', `/topics/${sub.id}`, { termYear: 1999, term: 'first' })).toEqual([
+      400,
+      { field: 'termYear', reason: 'out_of_range' },
+    ])
+  })
+
+  it('아래로 옮기면 비우고, 다시 최상위가 되어도 채우지 않는다', async () => {
+    const a = (await call('POST', '/topics', { name: 'A' })).data
+    const b = (await call('POST', '/topics', { name: 'B', termYear: 2026, term: 'second' })).data
+    const moved = (await call('PUT', `/topics/${b.id}/parent`, { parentId: a.id })).data
+    expect(moved).not.toHaveProperty('termYear')
+    expect(moved).not.toHaveProperty('term')
+    const back = (await call('PUT', `/topics/${b.id}/parent`, { parentId: null })).data
+    expect(back).not.toHaveProperty('termYear')
+    expect(back).not.toHaveProperty('term')
+  })
+})
+
 describe('로그인', () => {
   it('토큰이 없으면 401 UNAUTHENTICATED', async () => {
     const r = await call('GET', '/topics', undefined, false)
