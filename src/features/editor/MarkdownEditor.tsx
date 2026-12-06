@@ -1,4 +1,3 @@
-import { searchPanelOpen } from '@codemirror/search'
 import { EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
@@ -10,7 +9,15 @@ import {
   type EvidenceSpanLike,
 } from './evidenceHighlight'
 import { createFindPanel } from './findPanelHost'
-import { closeFind, inNoteFind, openFindWithQuery } from './inNoteFind'
+import {
+  closeFind,
+  findOpen,
+  findSnapshot,
+  inNoteFind,
+  openFindWithQuery,
+  restoreFind,
+  type FindSnapshot,
+} from './inNoteFind'
 import { insertionAt } from '../../lib/insertedKnowledge'
 import styles from './MarkdownEditor.module.css'
 import {
@@ -98,6 +105,11 @@ interface Props {
    * Ctrl+F/⌘F가 지금처럼 브라우저의 찾기를 연다. 편집기를 만든 뒤 바뀌어도 반영한다
    */
   findEnabled?: boolean
+  /**
+   * 편집기를 다시 만들 때(부모가 key를 바꿈) 찾기 창을 이어 열 자리. 부모가 가진다. 편집기가 없어질 때 열린 찾기 창을
+   * 적어 두고(닫혀 있으면 비운다), 새로 만든 편집기가 그것으로 창을 다시 연다. 처음 값만 쓴다
+   */
+  findCarry?: { current: FindSnapshot | null }
   ref?: Ref<MarkdownEditorHandle>
 }
 
@@ -192,7 +204,14 @@ export function MarkdownEditor(props: Props) {
   }))
 
   // 처음 한 번만 만든다. 원문을 바꿔야 하면(다른 곳의 내용 불러오기) 부모가 key를 바꿔 새로 만든다.
-  const { initialValue, placeholder: text, ariaLabel, autoFocus, readOnly = false } = props
+  const {
+    initialValue,
+    placeholder: text,
+    ariaLabel,
+    autoFocus,
+    readOnly = false,
+    findCarry,
+  } = props
   const findEnabled = props.findEnabled === true
   const findEnabledAtStart = useRef(findEnabled)
   useEffect(() => {
@@ -215,7 +234,10 @@ export function MarkdownEditor(props: Props) {
     })
     viewRef.current = view
     if (autoFocus) view.focus()
+    const carried = findCarry?.current
+    if (carried && findCompartment.get(view.state) === findExtension) restoreFind(view, carried)
     return () => {
+      if (findCarry) findCarry.current = findSnapshot(view.state)
       view.destroy()
       viewRef.current = null
     }
@@ -235,7 +257,7 @@ export function MarkdownEditor(props: Props) {
         view.dispatch({ effects: findCompartment.reconfigure(findExtension) })
       }
     } else if (installed === findExtension) {
-      if (searchPanelOpen(view.state)) closeFind(view)
+      if (findOpen(view.state)) closeFind(view)
       view.dispatch({ effects: findCompartment.reconfigure([]) })
     }
   }, [findEnabled])

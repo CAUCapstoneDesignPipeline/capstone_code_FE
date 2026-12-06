@@ -43,7 +43,8 @@
 //   --login-tutorial: 로그인 튜토리얼(FE #168, 팀 확인 전 제안)을 켠다. GET /features에 loginTutorialEnabled: true, 기능 플래그 login_tutorial(GET·PUT
 //   /developer/features/login_tutorial, audience)을 준다. 플래그를 PUT으로 끄면 loginTutorialEnabled가 없다. 없으면 이 옵션이 생기기 전과 응답이 같다.
 //   --in-note-find: 노트 안에서 찾기(FE #171, 계약 반영 전 가정). GET /features에 inNoteFindEnabled: true만 더한다. 개발자 화면의 플래그 줄은 아직 없다.
-//   없으면 응답이 이 옵션이 생기기 전과 같다.
+//   없으면 GET /features가 이 옵션이 생기기 전과 같다. 노트 검색(GET /notes?q=)이 검색어의 앞뒤 공백을 지우고 찾는 것은 이 옵션과
+//   상관없이 늘 그렇다 (계약 q 설명 "앞뒤 공백을 지운 뒤", 같은 때 고쳤다).
 //   --connections-home · --folder-link · --note-card-limit <1~5> · --conversion: 연결한 노트(docs #63, 팀 확인 전 제안). 기능 플래그 connections_home(찾은 연결: 예시 노트,
 //   분석 진행 현황·일괄 접수, 추천의 noteCardLimit·checkRank)과 folder_link(폴더 연결과 동기화)를 따로 켠다(PUT /developer/features/{key}로 끄고 켠다).
 //   --conversion은 GET /features의 conversionEnabled와 가져오기 변환(PDF 텍스트)을 준다. 연결 목록·끊기, 예시 노트 지우기, 내보내기, 탈퇴는 플래그와 무관하게 늘 있고,

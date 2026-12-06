@@ -1,15 +1,15 @@
-import { search } from '@codemirror/search'
 import { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { FindPanel } from './FindPanel'
+import { inNoteFind } from './inNoteFind'
 
 // 제안서 8.3 "읽기 전용 노트": 바꾸기가 보이지 않는다. 창은 화면(EditorView) 없이 상태만으로 그린다
 function render(readOnly: boolean) {
   const state = EditorState.create({
     doc: '본문',
-    extensions: [search({ literal: true }), EditorState.readOnly.of(readOnly)],
+    extensions: [inNoteFind(() => ({ dom: {} as HTMLElement })), EditorState.readOnly.of(readOnly)],
   })
   return renderToStaticMarkup(<FindPanel view={{} as EditorView} state={state} />)
 }

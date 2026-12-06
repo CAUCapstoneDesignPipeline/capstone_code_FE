@@ -371,7 +371,7 @@
 
 /*
  * 노트 안에서 찾기 (FE #171). 근거 강조(배경 + 아래 실선)·전에 배운 내용(점선 밑줄)과 겹쳐도 서로 읽히게 테두리 상자로만 그린다.
- * 일치는 ink-muted 1px 테두리, 지금 고른 일치는 ink 2px 테두리. 확장의 기본 노랑·주황 배경은 지운다. 창을 닫으면 이 표시만 사라진다
+ * 일치는 ink-muted 1px 테두리, 지금 고른 일치는 ink 2px 테두리 (inNoteFind.ts의 강조). 창을 닫으면 이 표시만 사라진다
  */
 .editor :global(.cm-editor .cm-searchMatch) {
   border-radius: 2px;
@@ -386,7 +386,7 @@
   outline-offset: 0;
 }
 
-/* 찾기 창 자리: 편집기 위쪽에 붙어 스크롤해도 남는다. 확장의 기본 회색 면과 아래 선은 쓰지 않는다 */
+/* 찾기 창 자리: 편집기 위쪽에 붙어 스크롤해도 남는다. CodeMirror 패널의 기본 회색 면과 아래 선은 쓰지 않는다 */
 .editor :global(.cm-editor .cm-panels) {
   background: var(--color-canvas);
   color: var(--color-ink);

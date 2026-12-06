@@ -123,13 +123,15 @@ function LoadedNote({
 
   // 사이드바 검색 결과에서 온 요청 (FE #171): 본문이 로드된 뒤 한 번만 찾기 창을 연다. 본문에 일치가 없으면(제목만 일치)
   // 열지 않고 노트만 둔다. 쓴 요청은 App이 버려서 다시 그려도, 이 노트를 나중에 다시 열어도 반복되지 않는다.
-  // 편집기는 만든 직후 같은 틱에 다시 만들어질 수 있어(개발 모드 StrictMode) 그 뒤에 열고, 다시 만들면 새 편집기에 연다
+  // 편집기는 만든 직후 같은 틱에 다시 만들어질 수 있어(개발 모드 StrictMode) 그 뒤에 연다. 편집기가 아직 없으면 쓰지 않은
+  // 것으로 둔다. 연 뒤 편집기가 다시 만들어지면(읽기 전용 노트가 새 version을 받음) 노트 편집기가 창을 이어 연다
   useEffect(() => {
     if (!loaded || !findRequest) return
     let cancelled = false
     queueMicrotask(() => {
-      if (cancelled) return
-      editorRef.current?.openFind(findRequest.query)
+      const editor = editorRef.current
+      if (cancelled || !editor) return
+      editor.openFind(findRequest.query)
       onFindRequestUsed?.(findRequest.seq)
     })
     return () => {

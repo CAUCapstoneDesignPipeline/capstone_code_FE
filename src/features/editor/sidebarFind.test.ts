@@ -1,9 +1,8 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { search } from '@codemirror/search'
 import { EditorState } from '@codemirror/state'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { startMock, type MockApi } from '../../test/mockSeed'
-import { applyQuerySpec, makeQuery, planFoundJump, stepSpec } from './inNoteFind'
+import { applyQuerySpec, inNoteFind, makeQuery, planFoundJump, stepSpec } from './inNoteFind'
 
 // 사이드바 검색(GET /notes?q=, docs F-SRCH-01)과 노트 안에서 찾기(FE #171)가 같은 노트에서 어긋나지 않는지 본다.
 // 서버가 찾은 노트는 제목만 일치하는 노트가 아니면 노트 안에서도 일치가 있어야 하고, 제목만 일치하면 창을 열지 않는다.
@@ -16,7 +15,10 @@ afterEach(() => api.close())
 const editorOf = (body: string) =>
   EditorState.create({
     doc: body,
-    extensions: [markdown({ base: markdownLanguage }), search({ literal: true })],
+    extensions: [
+      markdown({ base: markdownLanguage }),
+      inNoteFind(() => ({ dom: {} as HTMLElement })),
+    ],
   })
 
 async function searchBodies(q: string) {
@@ -56,6 +58,14 @@ it('서버 검색의 대소문자·NFC·앞뒤 공백 규칙과 노트 안 찾�
     const sent = q.normalize('NFC').trim()
     expect(await searchBodies(q), q).toHaveLength(1)
     expect(planFoundJump(editorOf(body), sent), q).not.toBeNull()
+  }
+})
+
+it('서버가 찾지 않는 노트에서는 노트 안에서도 일치가 없다 (음절 앞부분·호환 문자)', async () => {
+  await api.call('POST', '/notes', { title: '메모', body: '한국 할 합, 5㎏, ①' })
+  for (const q of ['하', 'g', '1']) {
+    expect(await searchBodies(q), q).toHaveLength(0)
+    expect(planFoundJump(editorOf('한국 할 합, 5㎏, ①'), q), q).toBeNull()
   }
 })
 

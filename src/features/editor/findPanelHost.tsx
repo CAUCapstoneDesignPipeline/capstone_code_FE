@@ -3,7 +3,7 @@ import type { EditorView, Panel } from '@codemirror/view'
 import { createRoot } from 'react-dom/client'
 import { FindPanel } from './FindPanel'
 
-/** @codemirror/search의 기본 창 대신 FindPanel을 편집기 위쪽 패널에 그린다 */
+/** 찾기 창(FindPanel)을 편집기 위쪽 패널에 그린다 (inNoteFind.ts가 창을 열 때 부른다) */
 export function createFindPanel(view: EditorView): Panel {
   const dom = document.createElement('div')
   dom.className = 'cm-capsnote-find'
