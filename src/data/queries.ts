@@ -1464,13 +1464,18 @@ export function afterAccountDeleted(qc: QueryClient) {
 
 /**
  * 탈퇴 요청. confirm은 사용자가 확인 창에 직접 입력한 값이다 (되돌릴 수 없다).
- * 성공한 뒤 세션 정리는 부른 쪽이 useAuth().accountDeleted()로 한다
+ * 성공하면 onDeleted(세션 정리)를 부른다. mutate() 단위 콜백과 달리 요청 중에 창이 내려가도 불린다
  */
-export function useDeleteAccount() {
-  return useMutation<void, Error, string>({
+export function useDeleteAccount(onDeleted: () => void) {
+  return useMutation(deleteAccountOptions(onDeleted))
+}
+
+export function deleteAccountOptions(onDeleted: () => void): MutationOptions<void, Error, string> {
+  return {
     mutationFn: (confirm) => deleteAccount(confirm),
+    onSuccess: () => onDeleted(),
     retry: false,
-  })
+  }
 }
 
 // --- 가져오기 변환 (PDF 텍스트, docs #63, 팀 확인 전 제안) ---

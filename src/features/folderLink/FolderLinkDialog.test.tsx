@@ -86,10 +86,16 @@ describe('폴더 연결 대화 상자', () => {
       tooLongToAnalyze: ['b.md'],
       ignoredCount: 3,
       missingCount: 2,
+      unreadCount: 0,
       analyzeNoteIds: ['n1', 'n2'],
     }
     const html = renderToStaticMarkup(
-      <ResultStep summary={summary} analysis={{ kind: 'accepted', count: 2 }} onDone={() => {}} />,
+      <ResultStep
+        name="강의 노트"
+        summary={summary}
+        analysis={{ kind: 'accepted', count: 2 }}
+        onDone={() => {}}
+      />,
     )
     expect(html).toContain('<dt>새로 들어온 노트</dt><dd>2개</dd>')
     expect(html).toContain('<dt>바뀐 노트</dt><dd>1개</dd>')
@@ -99,6 +105,34 @@ describe('폴더 연결 대화 상자', () => {
     expect(html).toContain('파일이 너무 커서 보낼 수 없음')
     expect(html).toContain('노트 2개를 분석에 맡겼습니다')
     expect(html).toContain('형식이 맞지 않는 파일 3개는 읽지 않았습니다')
+    expect(html).not.toContain('동기화를 끝내지 않았습니다')
+  })
+
+  it('읽지 못한 파일이 있어 끝내지 않았으면 사라진 노트 수를 보이지 않고 그 까닭을 알린다', () => {
+    const summary: SyncSummary = {
+      link: null,
+      created: ['a.md'],
+      updated: [],
+      unchangedCount: 0,
+      skipped: [{ path: '잠긴 파일.md', reason: 'read_failed' }],
+      tooLongToAnalyze: [],
+      ignoredCount: 0,
+      missingCount: null,
+      unreadCount: 1,
+      analyzeNoteIds: ['n1'],
+    }
+    const html = renderToStaticMarkup(
+      <ResultStep
+        name="강의 노트"
+        summary={summary}
+        analysis={{ kind: 'none' }}
+        onDone={() => {}}
+      />,
+    )
+    expect(html).toContain('&#x27;강의 노트&#x27;의 노트를 반영했습니다')
+    expect(html).not.toContain('바깥에서 사라진 노트</dt>')
+    expect(html).toContain('읽지 못한 파일 1개가 있어 동기화를 끝내지 않았습니다')
+    expect(html).toContain('파일을 읽지 못함')
   })
 
   it('동기화 오류는 error.code로 가른다', () => {

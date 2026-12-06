@@ -53,7 +53,7 @@ type Step =
   /** 다시 연결할 때 고른 폴더 이름이 연결 이름과 다르다 */
   | { kind: 'confirmName'; link: NoteLink; folder: FolderHandle }
   | { kind: 'running'; name: string; progress: SyncProgress | { phase: 'reading'; done: number } }
-  | { kind: 'done'; summary: SyncSummary; analysis: AnalysisOutcome }
+  | { kind: 'done'; name: string; summary: SyncSummary; analysis: AnalysisOutcome }
 
 /** 끝난 뒤 일괄 분석 접수의 결과 */
 type AnalysisOutcome =
@@ -141,9 +141,9 @@ function FolderLinkSteps({
     setStep({ kind: 'running', name, progress: { phase: 'reading', done: 0 } })
     let collected: CollectedFolder
     try {
-      collected = await collectFolder(folder, (done) =>
-        setStep({ kind: 'running', name, progress: { phase: 'reading', done } }),
-      )
+      collected = await collectFolder(folder, {
+        onFile: (done) => setStep({ kind: 'running', name, progress: { phase: 'reading', done } }),
+      })
     } catch {
       setStep({ kind: 'home', error: '폴더를 읽지 못했습니다. 다시 골라 주세요.' })
       return
@@ -155,20 +155,24 @@ function FolderLinkSteps({
       })
       return
     }
+    // 중간에 멈췄거나 끝내지 않았어도 그때까지 반영한 노트는 남는다. 목록을 다시 받는다
+    const refetch = () => {
+      void qc.invalidateQueries({ queryKey: keys.noteLinks })
+      void qc.invalidateQueries({ queryKey: keys.noteLists })
+      void qc.invalidateQueries({ queryKey: keys.topics })
+    }
     let linkId = existing?.id
     try {
       if (!linkId) linkId = (await createLink.mutateAsync({ kind: 'folder', name })).id
       const summary = await runFolderSync(syncApi, linkId, collected, (progress) =>
         setStep({ kind: 'running', name, progress }),
       )
-      afterNoteLinkSyncFinished(qc, summary.link)
+      if (summary.link) afterNoteLinkSyncFinished(qc, summary.link)
+      else refetch()
       const analysis = await requestAnalysis(summary.analyzeNoteIds)
-      setStep({ kind: 'done', summary, analysis })
+      setStep({ kind: 'done', name, summary, analysis })
     } catch (e) {
-      // 중간에 멈췄어도 그때까지 반영한 노트는 남는다. 목록을 다시 받는다
-      void qc.invalidateQueries({ queryKey: keys.noteLinks })
-      void qc.invalidateQueries({ queryKey: keys.noteLists })
-      void qc.invalidateQueries({ queryKey: keys.topics })
+      refetch()
       setStep({ kind: 'home', error: syncErrorMessage(e) })
     }
   }
@@ -191,7 +195,14 @@ function FolderLinkSteps({
 
   if (step.kind === 'running') return <RunningStep name={step.name} progress={step.progress} />
   if (step.kind === 'done')
-    return <ResultStep summary={step.summary} analysis={step.analysis} onDone={onClose} />
+    return (
+      <ResultStep
+        name={step.name}
+        summary={step.summary}
+        analysis={step.analysis}
+        onDone={onClose}
+      />
+    )
   if (step.kind === 'confirmName') {
     return (
       <>
@@ -358,26 +369,30 @@ function analysisLine(analysis: AnalysisOutcome): string | null {
 
 /** 결과 요약: 새로 들어온 것, 바뀐 것, 넘긴 것과 이유, 사라진 것 */
 export function ResultStep({
+  name,
   summary,
   analysis,
   onDone,
 }: {
+  name: string
   summary: SyncSummary
   analysis: AnalysisOutcome
   onDone: () => void
 }) {
-  const counts = [
+  const counts: [string, number][] = [
     ['새로 들어온 노트', summary.created.length],
     ['바뀐 노트', summary.updated.length],
     ['그대로인 노트', summary.unchangedCount],
     ['넘긴 파일', summary.skipped.length],
-    ['바깥에서 사라진 노트', summary.missingCount],
-  ] as const
+  ]
+  if (summary.missingCount !== null) counts.push(['바깥에서 사라진 노트', summary.missingCount])
   const line = analysisLine(analysis)
   return (
     <>
       <h2 id="folder-link-title" className={importStyles.title}>
-        &apos;{summary.link.name}&apos; 연결을 마쳤습니다
+        {summary.link
+          ? `'${summary.link.name}' 연결을 마쳤습니다`
+          : `'${name}'의 노트를 반영했습니다`}
       </h2>
       <dl className={styles.counts}>
         {counts.map(([label, n]) => (
@@ -393,7 +408,13 @@ export function ResultStep({
           {summary.tooLongToAnalyze.length}개는 너무 길어 노트로만 들어오고 분석하지 않습니다.
         </p>
       )}
-      {summary.missingCount > 0 && (
+      {summary.unreadCount > 0 && (
+        <p className={importStyles.description}>
+          읽지 못한 파일 {summary.unreadCount}개가 있어 동기화를 끝내지 않았습니다. 바깥에서 사라진
+          노트는 이번에 확인하지 않았습니다. 파일을 닫거나 권한을 확인한 뒤 다시 연결해 주세요.
+        </p>
+      )}
+      {summary.missingCount !== null && summary.missingCount > 0 && (
         <p className={importStyles.caption}>
           사라진 노트는 지우지 않고 표시만 해 둡니다. 노트와 분석 결과는 그대로입니다.
         </p>

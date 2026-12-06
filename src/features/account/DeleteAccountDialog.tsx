@@ -74,8 +74,8 @@ export function DeleteAccountDialogView(props: ViewProps) {
 /** 계정 메뉴의 "탈퇴". 서버가 지우고 나면 로그아웃 요청 없이 세션을 정리하고 로그인 전 화면으로 간다 */
 export function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
   const [typed, setTyped] = useState('')
-  const remove = useDeleteAccount()
   const { accountDeleted } = useAuth()
+  const remove = useDeleteAccount(accountDeleted)
 
   return (
     <DeleteAccountDialogView
@@ -83,7 +83,7 @@ export function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
       onTypedChange={setTyped}
       pending={remove.isPending}
       error={remove.error ? deleteAccountErrorMessage(remove.error) : null}
-      onConfirm={() => remove.mutate(typed, { onSuccess: accountDeleted })}
+      onConfirm={() => remove.mutate(typed)}
       onCancel={onClose}
     />
   )

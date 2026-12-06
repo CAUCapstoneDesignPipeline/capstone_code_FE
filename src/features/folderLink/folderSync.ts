@@ -12,6 +12,7 @@ import type {
   NoteLinkSyncLimits,
   NoteLinkSyncSkipReason,
 } from '../../api'
+import { Sha256 } from './sha256'
 
 /** 폴더에서 읽는 형식 (가져오기와 같다) */
 const SUPPORTED = /\.(md|markdown|txt)$/i
@@ -20,6 +21,9 @@ const PATH_MAX = 1024
 const SEGMENT_MAX = 255
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/
+/** 이보다 큰 파일은 통째로 올리지 않고 조각씩 읽어 해시를 낸다 (메모리를 파일 크기만큼 쓰지 않게) */
+const HASH_IN_MEMORY_MAX = 8 * 1024 * 1024
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024
 
 /** 브라우저의 폴더 핸들 가운데 쓰는 부분 (File System Access API). 테스트는 같은 모양의 가짜를 넘긴다 */
 export interface FolderEntry {
@@ -70,13 +74,38 @@ export interface CollectedFolder {
   files: LocalFile[]
   /** 형식이 맞지 않아(.md·.markdown·.txt가 아님) 읽지 않은 파일 수. 점으로 시작하는 폴더·파일은 세지 않는다 */
   ignoredCount: number
-  /** 이름 때문에 보낼 수 없는 파일 (경로 형식 검사에 걸리는 이름) */
+  /**
+   * 목록에 넣지 못한 파일: 이름 때문에 보낼 수 없거나(경로 형식 검사에 걸리는 이름, NFC로 맞추면 겹치는 이름)
+   * 읽지 못한 파일(read_failed)
+   */
   skipped: { path: string; reason: LocalSkipReason }[]
+}
+
+export interface CollectOptions {
+  /** 읽은 파일 수 */
+  onFile?: (count: number) => void
+  /** 이보다 큰 파일은 조각씩 읽어 해시를 낸다 (테스트가 작게 바꾼다) */
+  hashInMemoryMax?: number
+  hashChunkBytes?: number
 }
 
 export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes)
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** 파일 원본 바이트의 sha256. 큰 파일은 한 조각씩만 메모리에 둔다 */
+export async function fileSha256(
+  file: Blob,
+  inMemoryMax = HASH_IN_MEMORY_MAX,
+  chunkBytes = HASH_CHUNK_BYTES,
+): Promise<string> {
+  if (file.size <= inMemoryMax) return sha256Hex(await file.arrayBuffer())
+  const hash = new Sha256()
+  for (let offset = 0; offset < file.size; offset += chunkBytes) {
+    hash.update(new Uint8Array(await file.slice(offset, offset + chunkBytes).arrayBuffer()))
+  }
+  return hash.hex()
 }
 
 function badSegment(name: string): boolean {
@@ -85,14 +114,17 @@ function badSegment(name: string): boolean {
 
 /**
  * 폴더를 끝까지 읽는다. 점으로 시작하는 폴더와 파일(.obsidian, .trash 등)은 들어가지 않고,
- * 지원하는 형식의 파일만 해시를 낸다. 경로는 이름 순서로 정렬한다
+ * 지원하는 형식의 파일만 해시를 낸다. 본문은 여기서 들고 있지 않는다. 경로는 이름 순서로 정렬한다
  */
 export async function collectFolder(
   root: FolderHandle,
-  onFile?: (count: number) => void,
+  options: CollectOptions = {},
 ): Promise<CollectedFolder> {
+  const { onFile, hashInMemoryMax, hashChunkBytes } = options
   const files: LocalFile[] = []
   const skipped: CollectedFolder['skipped'] = []
+  /** NFC로 맞춘 경로. 서버는 한 요청 안의 같은 경로를 400으로 거절한다 */
+  const seen = new Set<string>()
   let ignoredCount = 0
 
   async function walk(dir: FolderHandle, prefix: string[]) {
@@ -109,16 +141,17 @@ export async function collectFolder(
         ignoredCount++
         continue
       }
-      if (segments.some(badSegment) || path.length > PATH_MAX) {
+      if (segments.some(badSegment) || path.length > PATH_MAX || seen.has(path)) {
         skipped.push({ path, reason: 'invalid_name' })
         continue
       }
+      seen.add(path)
       try {
         const file = await entry.getFile()
         files.push({
           path,
           modifiedAt: new Date(file.lastModified).toISOString(),
-          sha256: await sha256Hex(await file.arrayBuffer()),
+          sha256: await fileSha256(file, hashInMemoryMax, hashChunkBytes),
           file,
         })
       } catch {
@@ -133,39 +166,80 @@ export async function collectFolder(
   return { files: files.sort(byPath), ignoredCount, skipped: skipped.sort(byPath) }
 }
 
-const encoder = new TextEncoder()
-const jsonBytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length
+/** UTF-8로 적었을 때의 바이트 수. 인코딩한 사본을 만들지 않는다 (JSON.stringify는 짝 없는 서로게이트를 \\u로 적는다) */
+function utf8Length(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      n += 4
+      i++
+    } else n += 3
+  }
+  return n
+}
+const jsonBytes = (value: unknown) => utf8Length(JSON.stringify(value))
 /** `{"files":[]}`의 크기. 파일마다 항목 크기와 쉼표가 더해진다 */
 const ENVELOPE_BYTES = jsonBytes({ files: [] })
+
+type BatchLimits = Pick<NoteLinkSyncLimits, 'maxFilesPerRequest' | 'maxRequestBytes'>
+
+/** 요청 한 번에 실을 묶음. 파일 수와 JSON 크기 한도를 함께 지킨다 */
+class Batch<T> {
+  items: T[] = []
+  private bytes = ENVELOPE_BYTES
+  private readonly limits: BatchLimits
+  constructor(limits: BatchLimits) {
+    this.limits = limits
+  }
+
+  /** 혼자 실어도 한도를 넘는다 */
+  tooLarge(size: number): boolean {
+    return ENVELOPE_BYTES + size > this.limits.maxRequestBytes
+  }
+
+  fits(size: number): boolean {
+    const separator = this.items.length > 0 ? 1 : 0
+    return (
+      this.items.length < this.limits.maxFilesPerRequest &&
+      this.bytes + size + separator <= this.limits.maxRequestBytes
+    )
+  }
+
+  add(entry: T, size: number) {
+    this.bytes += size + (this.items.length > 0 ? 1 : 0)
+    this.items.push(entry)
+  }
+
+  /** 담은 것을 꺼내고 비운다 */
+  take(): T[] {
+    const items = this.items
+    this.items = []
+    this.bytes = ENVELOPE_BYTES
+    return items
+  }
+}
 
 /** 요청 한 번에 실을 묶음으로 나눈다: 파일 수와 JSON 크기 한도를 함께 지킨다. 혼자서도 넘는 항목은 tooLarge로 뺀다 */
 export function packBatches<T extends NoteLinkSyncFile>(
   entries: T[],
-  limits: Pick<NoteLinkSyncLimits, 'maxFilesPerRequest' | 'maxRequestBytes'>,
+  limits: BatchLimits,
 ): { batches: T[][]; tooLarge: T[] } {
   const batches: T[][] = []
   const tooLarge: T[] = []
-  let current: T[] = []
-  let bytes = ENVELOPE_BYTES
+  const batch = new Batch<T>(limits)
   for (const entry of entries) {
     const size = jsonBytes(entry)
-    if (ENVELOPE_BYTES + size > limits.maxRequestBytes) {
+    if (batch.tooLarge(size)) {
       tooLarge.push(entry)
       continue
     }
-    const separator = current.length > 0 ? 1 : 0
-    if (
-      current.length >= limits.maxFilesPerRequest ||
-      bytes + size + separator > limits.maxRequestBytes
-    ) {
-      batches.push(current)
-      current = []
-      bytes = ENVELOPE_BYTES
-    }
-    bytes += size + (current.length > 0 ? 1 : 0)
-    current.push(entry)
+    if (!batch.fits(size)) batches.push(batch.take())
+    batch.add(entry, size)
   }
-  if (current.length > 0) batches.push(current)
+  if (batch.items.length > 0) batches.push(batch.take())
   return { batches, tooLarge }
 }
 
@@ -205,7 +279,11 @@ export interface SyncProgress {
 export type SkipReason = NoteLinkSyncSkipReason | LocalSkipReason
 
 export interface SyncSummary {
-  link: NoteLink
+  /**
+   * 끝낸 뒤의 연결. 읽지 못해 목록에 넣지 못한 파일이 있으면 끝내지 않아 null이다
+   * (끝내면 그 파일의 노트에 사라짐 표시가 잘못 붙는다. 끝내지 않은 동기화는 표시를 붙이지 않는다)
+   */
+  link: NoteLink | null
   /** 새로 들어온 노트 (경로) */
   created: string[]
   /** 본문이 바뀐 노트 (경로) */
@@ -217,15 +295,19 @@ export interface SyncSummary {
   tooLongToAnalyze: string[]
   /** 형식이 맞지 않아 읽지 않은 파일 수 */
   ignoredCount: number
-  /** 바깥에서 사라진 노트 수 (끝낸 뒤의 연결) */
-  missingCount: number
+  /** 바깥에서 사라진 노트 수 (끝낸 뒤의 연결). 끝내지 않았으면 null */
+  missingCount: number | null
+  /** 읽지 못해 목록에 넣지 못한 파일 수 */
+  unreadCount: number
   /** 분석을 맡길 노트: 새로 들어왔거나 바뀌었고 분석 한도 안인 노트 */
   analyzeNoteIds: string[]
 }
 
 /**
  * 동기화 한 번을 끝까지 한다: 시작 → 목록(본문 없이) → needs_body인 파일만 본문 → 끝내기.
- * 중간에 실패하면 그 오류를 그대로 던진다. 그때까지 반영한 노트는 서버에 남고 끝내지 않았으니 사라짐 표시는 붙지 않는다
+ * 본문은 한 묶음씩 읽어 보내고 버린다(폴더 전체 본문을 한꺼번에 들고 있지 않는다).
+ * 읽지 못해 목록에 넣지 못한 파일이 있으면 끝내지 않는다. 중간에 실패하면 그 오류를 그대로 던진다.
+ * 그때까지 반영한 노트는 서버에 남고 끝내지 않았으니 사라짐 표시는 붙지 않는다
  */
 export async function runFolderSync(
   api: FolderSyncApi,
@@ -238,6 +320,7 @@ export async function runFolderSync(
   const byPath = new Map(folder.files.map((f) => [f.path, f]))
   const final = new Map<string, NoteLinkSyncFileResult>()
   const skipped: SyncSummary['skipped'] = [...folder.skipped]
+  const unreadCount = folder.skipped.filter((s) => s.reason === 'read_failed').length
 
   // 1. 목록: 경로·수정 시각·해시만. 넘긴 파일과 본문을 기다리는 파일도 이번에 본 경로가 된다
   const listing = folder.files.map(({ path, modifiedAt, sha256 }) => ({ path, modifiedAt, sha256 }))
@@ -253,12 +336,34 @@ export async function runFolderSync(
     onProgress?.({ phase: 'listing', done: sent, total: listing.length })
   }
 
-  // 2. 본문: 서버가 needs_body로 답한 파일만 읽어 싣는다. 한 요청에 혼자서도 못 싣는 파일은 보내지 않는다
+  // 2. 본문: 서버가 needs_body로 답한 파일만 하나씩 읽어 묶음에 담고, 묶음이 차면 바로 보낸다.
+  //    한 요청에 혼자서도 못 싣는 파일은 보내지 않는다(파일 크기로 알 수 있으면 읽지도 않는다)
   const needBody = [...final.values()].filter((r) => r.status === 'needs_body').map((r) => r.path)
-  const withBody: NoteLinkSyncFile[] = []
+  const total = needBody.length
+  let done = 0
+  const skip = (path: string, reason: SkipReason) => {
+    skipped.push({ path, reason })
+    final.delete(path)
+    done++
+  }
+  const batch = new Batch<NoteLinkSyncFile>(limits)
+  const flush = async () => {
+    if (batch.items.length === 0) return
+    const files = batch.take()
+    const res = await api.send(linkId, sync.id, files)
+    for (const r of res.results) final.set(r.path, r)
+    done += files.length
+    onProgress?.({ phase: 'sending', done, total })
+  }
+  if (total > 0) onProgress?.({ phase: 'sending', done: 0, total })
   for (const path of needBody) {
     const local = byPath.get(path)
     if (!local) continue
+    // JSON으로 실은 본문은 원본 바이트보다 작아질 수 없다 (BOM 3바이트를 떼도 감싸는 JSON이 더 크다)
+    if (local.file.size > limits.maxRequestBytes) {
+      skip(path, 'request_too_large')
+      continue
+    }
     let decoded: DecodedBody
     try {
       decoded = decodeBody(await local.file.arrayBuffer())
@@ -266,40 +371,36 @@ export async function runFolderSync(
       decoded = { ok: false, reason: 'read_failed' }
     }
     if (!decoded.ok) {
-      skipped.push({ path, reason: decoded.reason })
-      final.delete(path)
+      skip(path, decoded.reason)
       continue
     }
     if (countChars(decoded.text) > limits.maxBodyChars) {
-      skipped.push({ path, reason: 'too_large' })
-      final.delete(path)
+      skip(path, 'too_large')
       continue
     }
-    withBody.push({
+    const entry: NoteLinkSyncFile = {
       path,
       modifiedAt: local.modifiedAt,
       sha256: local.sha256,
       body: decoded.text,
-    })
+    }
+    const size = jsonBytes(entry)
+    if (batch.tooLarge(size)) {
+      skip(path, 'request_too_large')
+      continue
+    }
+    if (!batch.fits(size)) await flush()
+    batch.add(entry, size)
   }
-  const bodies = packBatches(withBody, limits)
-  for (const f of bodies.tooLarge) {
-    skipped.push({ path: f.path, reason: 'request_too_large' })
-    final.delete(f.path)
-  }
-  sent = 0
-  const bodyTotal = withBody.length - bodies.tooLarge.length
-  if (bodyTotal > 0) onProgress?.({ phase: 'sending', done: 0, total: bodyTotal })
-  for (const batch of bodies.batches) {
-    const res = await api.send(linkId, sync.id, batch)
-    for (const r of res.results) final.set(r.path, r)
-    sent += batch.length
-    onProgress?.({ phase: 'sending', done: sent, total: bodyTotal })
-  }
+  await flush()
 
-  // 3. 끝내기: 이번에 한 번도 오지 않은 경로의 노트에 사라짐 표시가 붙는다
-  onProgress?.({ phase: 'finishing', done: 0, total: 0 })
-  const link = await api.finish(linkId, sync.id)
+  // 3. 끝내기: 이번에 한 번도 오지 않은 경로의 노트에 사라짐 표시가 붙는다.
+  //    읽지 못한 파일은 목록에 없으니, 있으면 끝내지 않는다 (있던 노트가 사라진 것으로 잘못 표시되지 않게)
+  let link: NoteLink | null = null
+  if (unreadCount === 0) {
+    onProgress?.({ phase: 'finishing', done: 0, total: 0 })
+    link = await api.finish(linkId, sync.id)
+  }
 
   const summary: SyncSummary = {
     link,
@@ -309,7 +410,8 @@ export async function runFolderSync(
     skipped,
     tooLongToAnalyze: [],
     ignoredCount: folder.ignoredCount,
-    missingCount: link.missingCount,
+    missingCount: link ? link.missingCount : null,
+    unreadCount,
     analyzeNoteIds: [],
   }
   for (const r of final.values()) {
@@ -331,7 +433,7 @@ export async function runFolderSync(
 export const SKIP_REASON_LABEL: Record<SkipReason, string> = {
   unsupported_type: '지원하지 않는 형식',
   hidden: '숨김 폴더나 파일',
-  invalid_name: '주제나 제목으로 쓸 수 없는 이름',
+  invalid_name: '쓸 수 없거나 다른 파일과 겹치는 이름',
   title_conflict: '같은 제목이 너무 많음',
   too_large: '본문이 너무 김',
   request_too_large: '파일이 너무 커서 보낼 수 없음',

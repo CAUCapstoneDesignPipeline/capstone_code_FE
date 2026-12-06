@@ -5,6 +5,8 @@ import {
   canPickFolder,
   collectFolder,
   decodeBody,
+  fileSha256,
+  sha256Hex,
   packBatches,
   pickFolder,
   runFolderSync,
@@ -12,6 +14,7 @@ import {
   type FolderHandle,
   type FolderSyncApi,
 } from './folderSync'
+import { Sha256 } from './sha256'
 
 // 지어낸 폴더: 파일 이름과 본문은 모두 시험용이다
 const MODIFIED = Date.parse('2026-03-02T09:00:00Z')
@@ -81,6 +84,48 @@ describe('폴더 읽기', () => {
     expect(got.skipped).toEqual([{ path: 'a\\b.md', reason: 'invalid_name' }])
   })
 
+  it('NFC로 맞추면 같아지는 이름이 둘이면 뒤의 것을 넘긴다 (한 요청에 같은 경로가 실리지 않게)', async () => {
+    const nfc = '한글.md'
+    const nfd = nfc.normalize('NFD')
+    const got = await collectFolder(dir('r', [file(nfc, 'x'), file(nfd, 'y')]))
+    expect(got.files.map((f) => f.path)).toEqual([nfc])
+    expect(got.skipped).toEqual([{ path: nfc, reason: 'invalid_name' }])
+  })
+
+  it('큰 파일은 통째로 읽지 않고 조각씩 읽어 같은 해시를 낸다', async () => {
+    const bytes = new Uint8Array(1000).map((_, i) => (i * 31) % 256)
+    class WholeReadForbidden extends File {
+      override arrayBuffer(): Promise<ArrayBuffer> {
+        throw new Error('통째로 읽으면 안 된다')
+      }
+    }
+    const big: FolderFileHandle = {
+      kind: 'file',
+      name: '긴 기록.txt',
+      getFile: async () => new WholeReadForbidden([bytes], '긴 기록.txt'),
+    }
+    const got = await collectFolder(dir('r', [big]), { hashInMemoryMax: 100, hashChunkBytes: 64 })
+    expect(got.skipped).toEqual([])
+    expect(got.files[0]!.sha256).toBe(await sha256Hex(bytes.buffer))
+  })
+
+  it('조각으로 낸 SHA-256은 알려진 값, 한꺼번에 낸 값과 같다', async () => {
+    expect(new Sha256().hex()).toBe(
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    )
+    expect(new Sha256().update(new TextEncoder().encode('abc')).hex()).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    )
+    expect(await fileSha256(new Blob([new TextEncoder().encode('# 메모')]), 0, 3)).toBe(SHA_MEMO)
+    const bytes = new Uint8Array(1000).map((_, i) => (i * 7 + 3) % 256)
+    const expected = await sha256Hex(bytes.buffer)
+    for (const size of [1, 55, 56, 63, 64, 65, 128, 999]) {
+      const hash = new Sha256()
+      for (let i = 0; i < bytes.length; i += size) hash.update(bytes.subarray(i, i + size))
+      expect(hash.hex()).toBe(expected)
+    }
+  })
+
   it('폴더를 고를 수 없는 브라우저를 가린다. 고르기를 취소하면 null이다', async () => {
     expect(canPickFolder({})).toBe(false)
     const abort = {
@@ -142,12 +187,17 @@ describe('동기화 흐름 (모의 서버)', () => {
     api = null
   })
 
-  function syncApi(mock: MockApi): FolderSyncApi & { sent: NoteLinkSyncFile[][] } {
+  function syncApi(
+    mock: MockApi,
+    onSend?: (files: NoteLinkSyncFile[]) => void,
+  ): FolderSyncApi & { sent: NoteLinkSyncFile[][]; finished: number } {
     const sent: NoteLinkSyncFile[][] = []
-    return {
+    const client = {
       sent,
-      start: (linkId) => mock.call<NoteLinkSync>('POST', `/note-links/${linkId}/syncs`),
-      send: (linkId, syncId, files) => {
+      finished: 0,
+      start: (linkId: string) => mock.call<NoteLinkSync>('POST', `/note-links/${linkId}/syncs`),
+      send: (linkId: string, syncId: string, files: NoteLinkSyncFile[]) => {
+        onSend?.(files)
         sent.push(files)
         return mock.call<NoteLinkSyncFileResults>(
           'POST',
@@ -155,9 +205,12 @@ describe('동기화 흐름 (모의 서버)', () => {
           { files },
         )
       },
-      finish: (linkId, syncId) =>
-        mock.call<NoteLink>('POST', `/note-links/${linkId}/syncs/${syncId}/finish`),
+      finish: (linkId: string, syncId: string) => {
+        client.finished++
+        return mock.call<NoteLink>('POST', `/note-links/${linkId}/syncs/${syncId}/finish`)
+      },
     }
+    return client
   }
 
   it('처음에는 목록만 보내고 needs_body인 파일만 본문을 실으며, 다시 연결하면 바뀐 것만 반영한다', async () => {
@@ -174,7 +227,7 @@ describe('동기화 흐름 (모의 서버)', () => {
     const one = await runFolderSync(client, link.id, await collectFolder(first))
     expect(one.created.sort()).toEqual(['메모.md', '운영체제/교착.md', '운영체제/스케줄링.md'])
     expect(one.analyzeNoteIds).toHaveLength(3)
-    expect(one.link.lastSyncedAt).not.toBeNull()
+    expect(one.link?.lastSyncedAt).not.toBeNull()
     // 목록 묶음은 본문이 없고 파일 수 한도(2)를 지킨다
     expect(client.sent.every((b) => b.length <= 2)).toBe(true)
     expect(client.sent[0]!.every((f) => f.body === undefined)).toBe(true)
@@ -217,6 +270,85 @@ describe('동기화 흐름 (모의 서버)', () => {
     expect(summary.created).toEqual(['짧음.md'])
     expect(summary.skipped).toEqual([{ path: '긺.md', reason: 'request_too_large' }])
     expect(summary.missingCount).toBe(0)
+  })
+
+  it('본문은 한 묶음씩 읽어 보내고, 한 요청보다 큰 파일은 본문을 읽지 않는다', async () => {
+    const limit = 600
+    api = await startMock({ folderLink: true, syncLimits: { maxRequestBytes: limit } })
+    const link = await api.call<NoteLink>('POST', '/note-links', { kind: 'folder', name: 'r' })
+    const log: string[] = []
+    let watching = false
+    class Watched extends File {
+      override async arrayBuffer(): Promise<ArrayBuffer> {
+        if (watching) log.push(`read ${this.name}`)
+        return super.arrayBuffer()
+      }
+    }
+    const watched = (name: string, content: string): FolderFileHandle => ({
+      kind: 'file',
+      name,
+      getFile: async () => new Watched([content], name, { lastModified: MODIFIED }),
+    })
+    const names = ['1.md', '2.md', '3.md', '4.md', '5.md', '6.md']
+    const folder = dir('r', [
+      ...names.map((n) => watched(n, `${n} `.repeat(30))),
+      watched('큰 기록.txt', 'x'.repeat(limit + 1)),
+    ])
+    const collected = await collectFolder(folder)
+    watching = true
+    const client = syncApi(api, (files) => {
+      if (files.some((f) => f.body !== undefined)) log.push(`send ${files.length}`)
+    })
+    const summary = await runFolderSync(client, link.id, collected)
+
+    expect(summary.created.sort()).toEqual(names)
+    expect(summary.skipped).toEqual([{ path: '큰 기록.txt', reason: 'request_too_large' }])
+    expect(log).not.toContain('read 큰 기록.txt')
+    // 묶음이 찰 때마다 보낸다: 보내기 전에 읽어 둔 본문은 그 묶음과 다음 묶음의 첫 파일뿐이다
+    const sends = log.filter((e) => e.startsWith('send'))
+    expect(sends.length).toBeGreaterThan(1)
+    let reads = 0
+    for (const event of log) {
+      if (event.startsWith('read')) reads++
+      else {
+        const n = Number(event.split(' ')[1])
+        expect(reads).toBeLessThanOrEqual(n + 1)
+        reads -= n
+      }
+    }
+    expect(log.indexOf(sends[0]!)).toBeLessThan(log.lastIndexOf(`read ${names.at(-1)}`))
+    for (const files of client.sent) {
+      expect(new TextEncoder().encode(JSON.stringify({ files })).length).toBeLessThanOrEqual(limit)
+    }
+  })
+
+  it('읽지 못한 파일이 있으면 끝내지 않아, 있던 노트가 사라진 것으로 표시되지 않는다', async () => {
+    api = await startMock({ folderLink: true })
+    const link = await api.call<NoteLink>('POST', '/note-links', { kind: 'folder', name: 'r' })
+    await runFolderSync(
+      syncApi(api),
+      link.id,
+      await collectFolder(dir('r', [file('a.md', '가'), file('b.md', '나')])),
+    )
+    const locked: FolderFileHandle = {
+      kind: 'file',
+      name: 'b.md',
+      getFile: async () => {
+        throw new DOMException('잠김', 'NotReadableError')
+      },
+    }
+    const client = syncApi(api)
+    const summary = await runFolderSync(
+      client,
+      link.id,
+      await collectFolder(dir('r', [file('a.md', '가나'), locked])),
+    )
+    expect(client.finished).toBe(0)
+    expect(summary).toMatchObject({ link: null, missingCount: null, unreadCount: 1 })
+    expect(summary.updated).toEqual(['a.md'])
+    expect(summary.skipped).toEqual([{ path: 'b.md', reason: 'read_failed' }])
+    const links = await api.call<{ links: NoteLink[] }>('GET', '/note-links')
+    expect(links.links.find((l) => l.id === link.id)?.missingCount).toBe(0)
   })
 
   it('서버가 넘긴 파일은 이유와 함께 요약에 남는다', async () => {
