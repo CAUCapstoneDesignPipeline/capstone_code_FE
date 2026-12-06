@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { OpenRecommendation } from '../../api'
+import type { OpenRecommendation, RecommendationJob } from '../../api'
 import { keys, type RecommendationDeck } from '../../data/queries'
 import { cardsForNote, panelCardLimit } from '../../lib/openRecommendations'
 import { conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
@@ -56,7 +56,11 @@ function rec(
 function render(
   list: OpenRecommendation[],
   currentId?: string,
-  { noteCardLimit, moreShown }: { noteCardLimit?: number; moreShown?: boolean } = {},
+  {
+    noteCardLimit,
+    moreShown,
+    job = null,
+  }: { noteCardLimit?: number; moreShown?: boolean; job?: RecommendationJob | null } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(keys.capabilities, {
@@ -64,7 +68,7 @@ function render(
     graphEnabled: true,
     discoveriesEnabled: true,
   })
-  qc.setQueryData(keys.recommendationJob(NOTE), null)
+  qc.setQueryData(keys.recommendationJob(NOTE), job)
   qc.setQueryData(keys.note(NOTE), { id: NOTE, title: '이더넷' })
   const open =
     noteCardLimit === undefined
@@ -223,5 +227,86 @@ describe('추천 패널: 노트별 카드 장수와 "더 보기"', () => {
     const list = [...conclusions, openAnalogy()]
     expect(moreOf(render(list, undefined, { noteCardLimit: 1 }))).toBe('1')
     expect(render(list, 'an-1', { noteCardLimit: 1 })).not.toContain('더 보기')
+  })
+})
+
+describe('추천 패널: 비슷한 개념 추천을 기다리는 중 (analogyStatus)', () => {
+  const WAITING = '비슷한 개념을 찾는 중'
+  const EMPTY_TITLE = '아직 추천할 새로운 지식이 없습니다'
+  const jobOf = (
+    analogyStatus?: 'pending' | 'completed',
+    status: 'pending' | 'completed' = 'completed',
+  ) =>
+    ({
+      id: 'job-1',
+      noteId: NOTE,
+      status,
+      outcome: status === 'pending' ? null : 'NO_RECOMMENDATIONS',
+      recommendations: [],
+      createdAt: '2026-12-06T05:12:00Z',
+      completedAt: status === 'pending' ? null : '2026-12-06T05:12:20Z',
+      ...(analogyStatus && { analogyStatus }),
+    }) as RecommendationJob
+  const waiting = (html: string) => text(html).includes(WAITING)
+
+  it('필드가 없는 완료 응답은 작업이 없을 때와 같은 화면이다 (카드가 있을 때도, 없을 때도)', () => {
+    expect(render(conclusions, undefined, { job: jobOf() })).toBe(render(conclusions))
+    const empty = render([], undefined, { job: jobOf() })
+    expect(empty).toBe(render([]))
+    expect(text(empty)).toContain(EMPTY_TITLE)
+    expect(waiting(empty)).toBe(false)
+  })
+
+  it('처음부터 completed여도 같은 화면이다', () => {
+    expect(render(conclusions, undefined, { job: jobOf('completed') })).toBe(render(conclusions))
+    expect(waiting(render([], undefined, { job: jobOf('completed') }))).toBe(false)
+  })
+
+  it('완료 + pending이면 새 결론 카드는 그대로 보이고 비슷한 개념 구역에 대기 표시만 더한다', () => {
+    const html = render(conclusions, undefined, { job: jobOf('pending') })
+    const before = render(conclusions)
+    expect(text(html)).toContain('r1 결론')
+    expect(text(html)).toContain('1 / 2')
+    expect(waiting(html)).toBe(true)
+    // 회색 막대와 안내 글만 더한다. 카드와 답 버튼은 그대로다
+    expect(footerOf(html)).toBe(footerOf(before))
+    expect(html).toMatch(/_skeleton_/)
+    expect(html).not.toContain(EMPTY_TITLE)
+    // 구역 고르기 줄은 비슷한 개념 카드가 생긴 뒤에 나온다
+    expect(sectionsOf(html)).toBeNull()
+  })
+
+  it('이미 있던(예전 실행의) 비슷한 개념 카드는 그대로 보이고, 그 구역에 대기 표시만 더한다', () => {
+    const mixed = [openAnalogy(), ...conclusions]
+    const html = render(mixed, 'an-1', { job: jobOf('pending') })
+    const before = render(mixed, 'an-1')
+    expect(pressedOf(sectionsOf(html)!)).toEqual([`${ANALOGY_KIND_LABEL}1`])
+    expect(html).toContain('<table')
+    expect(text(html)).toContain(ANALOGY.difference)
+    expect(waiting(html)).toBe(true)
+    expect(footerOf(html)).toBe(footerOf(before))
+    expect(sectionsOf(html)).toBe(sectionsOf(before))
+  })
+
+  it('카드가 하나도 없으면 "추천 없음" 대신 대기 표시를 보인다', () => {
+    const html = render([], undefined, { job: jobOf('pending') })
+    expect(waiting(html)).toBe(true)
+    expect(html).toMatch(/_skeleton_/)
+    for (const confirmed of [EMPTY_TITLE, '추천을 모두 확인했습니다', '분석하지 못했습니다']) {
+      expect(text(html)).not.toContain(confirmed)
+    }
+  })
+
+  it('끝난 뒤(completed·필드 없음)에는 대기 표시가 없다', () => {
+    for (const analogyStatus of ['completed', undefined] as const) {
+      const html = render(conclusions, undefined, { job: jobOf(analogyStatus) })
+      expect(waiting(html)).toBe(false)
+    }
+  })
+
+  it('작업이 아직 진행 중이면 분석 중 화면 그대로이고 비슷한 개념 대기는 따로 보이지 않는다', () => {
+    const html = render([], undefined, { job: jobOf(undefined, 'pending') })
+    expect(text(html)).toContain('분석하고 있습니다')
+    expect(waiting(html)).toBe(false)
   })
 })

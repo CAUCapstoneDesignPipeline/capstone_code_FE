@@ -100,7 +100,7 @@ import { resolveCapabilities } from '../lib/capabilities'
 import { analysisCounts, isAnalysisBusy } from '../lib/connectionsHome'
 import { analysisDebugLog } from '../lib/debug'
 import { createRecommendTrigger, type RecommendTrigger } from './recommendTrigger'
-import type { RecommendationAnswer } from '../lib/recommendations'
+import { isAnalogyPending, type RecommendationAnswer } from '../lib/recommendations'
 import { nextUntitledTitle } from '../lib/names'
 import { withTerm, type TermUpdate } from '../lib/topicTerm'
 import { childrenOf, swappedSiblingIds, topicChildren } from '../lib/topicTree'
@@ -350,7 +350,11 @@ export function refreshGalaxy(qc: QueryClient, _reason: GalaxyRefreshReason) {
   return qc.invalidateQueries({ queryKey: keys.galaxy })
 }
 
-/** 추천 작업 polling 결과: 진행 중이던 작업이 끝났으면(completed) Galaxy를 다시 받는다 */
+/**
+ * 추천 작업 polling 결과: 진행 중이던 작업이 끝났으면(completed) Galaxy를 다시 받는다.
+ * 비슷한 개념 추천이 따로 도는 작업(analogyStatus pending)은 그 추천이 끝났을 때(completed가 되거나 필드가 없어짐)
+ * 한 번 더 추천 목록과 그래프 연결을 받는다. Galaxy는 작업이 completed가 될 때 이미 받았다 (docs #69)
+ */
 export function onRecommendationJobPolled(
   qc: QueryClient,
   before: RecommendationJob | null | undefined,
@@ -358,10 +362,20 @@ export function onRecommendationJobPolled(
 ) {
   if (before?.status === 'pending' && after?.status === 'completed') {
     void refreshGalaxy(qc, 'recommendationCompleted')
-    // 끝난 분석이 낸 추천이 사이드바 개수·"발견"·패널에 들어간다. 그래프의 확인 전 연결도 바뀐다
-    void qc.invalidateQueries({ queryKey: keys.openRecommendations })
-    void qc.invalidateQueries({ queryKey: keys.bridges })
+    refreshRecommendationCards(qc)
+  } else if (
+    isAnalogyPending(before) &&
+    after?.status === 'completed' &&
+    !isAnalogyPending(after)
+  ) {
+    refreshRecommendationCards(qc)
   }
+}
+
+/** 끝난 분석이 낸 추천이 사이드바 개수·"발견"·패널에 들어간다. 그래프의 확인 전 연결도 바뀐다 */
+function refreshRecommendationCards(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+  void qc.invalidateQueries({ queryKey: keys.bridges })
 }
 
 /** 답할 수 있는 추천을 다시 받는 간격. 다른 기기에서 쓴 노트의 분석이 끝나도 사이드바 개수가 따라온다 */
@@ -601,18 +615,30 @@ export async function loadRecommendationJob(
 
 /**
  * 노트의 가장 최근 추천 작업 (Figma W3-07~09). 새로 고쳐도 BE에 남은 최근 작업을 다시 불러온다 (loadRecommendationJob).
- * 요청한 적이 없으면 null. pending이면 polling하고 completed면 멈춘다. 작업을 못 찾으면(보관 기간이 지남) null로 본다.
+ * 요청한 적이 없으면 null. pending이면 polling하고 completed면 멈춘다(비슷한 개념 추천이 도는 중이면 이어 간다, recommendationJobOptions).
+ * 작업을 못 찾으면(보관 기간이 지남) null로 본다.
  */
 export function useRecommendations(noteId: string | null) {
   const qc = useQueryClient()
-  return useQuery({
+  return useQuery(recommendationJobOptions(qc, noteId))
+}
+
+/**
+ * 추천 작업 조회의 옵션. 작업이 진행 중(pending)이거나, 완료됐어도 비슷한 개념 추천이 아직 도는 중(analogyStatus pending)이면
+ * 같은 간격으로 이어 간다. 필드가 없으면 completed에서 멈춘다. 숨겨진 탭에서는 멈추고(refetchIntervalInBackground 기본값)
+ * 화면이 닫혀 이 조회를 보는 곳이 없어지면 함께 멈춘다.
+ */
+export function recommendationJobOptions(qc: QueryClient, noteId: string | null) {
+  return {
     queryKey: keys.recommendationJob(noteId ?? ''),
-    queryFn: ({ signal }) => loadRecommendationJob(qc, noteId!, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) => loadRecommendationJob(qc, noteId!, signal),
     enabled: noteId !== null,
     staleTime: Infinity,
-    refetchInterval: (query) =>
-      query.state.data?.status === 'pending' ? RECOMMEND_POLL_MS : false,
-  })
+    refetchInterval: (query: { state: { data: RecommendationJob | null | undefined } }) =>
+      query.state.data?.status === 'pending' || isAnalogyPending(query.state.data)
+        ? RECOMMEND_POLL_MS
+        : false,
+  }
 }
 
 /**

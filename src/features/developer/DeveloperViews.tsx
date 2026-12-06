@@ -20,10 +20,17 @@ import styles from './DeveloperDashboard.module.css'
 
 /** 비슷한 개념 추천 흐름이 끝난 모양. 작업의 상태와 따로다(이 흐름이 실패해도 작업은 성공일 수 있다) */
 const ANALOGY_STATUS_TEXT: Record<DeveloperAnalogyRun['status'], string> = {
+  queued: '대기',
+  running: '실행 중',
   completed: '완료',
   partial: '도중에 멈춤',
   skipped: '건너뜀',
   failed: '실패',
+}
+
+/** 서버가 모르는 값을 주면 받은 값을 그대로 보인다 */
+function analogyStatusText(status: string): string {
+  return (ANALOGY_STATUS_TEXT as Record<string, string | undefined>)[status] ?? status
 }
 
 const statusView: Record<DeveloperJobStatus, { label: string; icon: IconName }> = {
@@ -407,23 +414,26 @@ export function DeveloperJobView({
 /** 비슷한 개념 추천 흐름의 실행 기록 (DeveloperAnalogyRun). 분석 작업에 analogy가 있을 때만 그린다 */
 function AnalogyRun({ run }: { run: DeveloperAnalogyRun }) {
   const failed = run.status === 'failed'
+  // 대기·실행 중의 숫자 0은 아직 채우지 않은 값이다. 소요 0처럼 지어내지 않고 —로 둔다
+  const unfinished = run.status === 'queued' || run.status === 'running'
+  const count = (n: number, unit: string) => (unfinished ? '—' : `${n}${unit}`)
   return (
     <>
       <h2>비슷한 개념 추천</h2>
       <div className={styles.card}>
         <dl className={styles.keyValues} aria-label="비슷한 개념 추천 실행 기록">
           <KeyValue label="끝난 모양" danger={failed}>
-            {ANALOGY_STATUS_TEXT[run.status]}
+            {analogyStatusText(run.status)}
           </KeyValue>
           <KeyValue label="이유 코드" danger={failed}>
             {run.reason ?? '—'}
           </KeyValue>
-          <KeyValue label="질의 문단">{run.queries}개</KeyValue>
-          <KeyValue label="견준 후보">{run.candidates}개</KeyValue>
-          <KeyValue label="대응 작성">{run.attempts}번</KeyValue>
-          <KeyValue label="저장한 카드">{run.cards}장</KeyValue>
+          <KeyValue label="질의 문단">{count(run.queries, '개')}</KeyValue>
+          <KeyValue label="견준 후보">{count(run.candidates, '개')}</KeyValue>
+          <KeyValue label="대응 작성">{count(run.attempts, '번')}</KeyValue>
+          <KeyValue label="저장한 카드">{count(run.cards, '장')}</KeyValue>
           <KeyValue label="소요">
-            {run.status === 'skipped' ? '—' : durationText(run.durationMs)}
+            {run.status === 'skipped' || unfinished ? '—' : durationText(run.durationMs)}
           </KeyValue>
           {(run.inputTokens !== undefined || run.outputTokens !== undefined) && (
             <KeyValue label="토큰">
@@ -432,8 +442,9 @@ function AnalogyRun({ run }: { run: DeveloperAnalogyRun }) {
           )}
           {run.feedback && (
             <KeyValue label="피드백">
-              이해함 {run.feedback.understood} · 알고 있던 내용 {run.feedback.known} · 이해가 안 됨{' '}
-              {run.feedback.confused}
+              {unfinished
+                ? '—'
+                : `이해함 ${run.feedback.understood} · 알고 있던 내용 ${run.feedback.known} · 이해가 안 됨 ${run.feedback.confused}`}
             </KeyValue>
           )}
         </dl>

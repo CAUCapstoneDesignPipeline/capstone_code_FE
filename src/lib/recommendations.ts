@@ -1,4 +1,19 @@
-import type { Recommendation, RecommendationAnalogy, RecommendationKind } from '../api'
+import type {
+  Recommendation,
+  RecommendationAnalogy,
+  RecommendationJob,
+  RecommendationKind,
+} from '../api'
+
+/**
+ * 일반 결과는 게시됐고 비슷한 개념 추천은 아직 도는 중인 작업 (docs #69, RecommendationJob.analogyStatus).
+ * 필드가 없거나 completed면 아니다. 작업이 진행 중이면 서버가 필드를 주지 않으므로 status도 함께 본다.
+ */
+export function isAnalogyPending(
+  job: Pick<RecommendationJob, 'status' | 'analogyStatus'> | null | undefined,
+) {
+  return job?.status === 'completed' && job.analogyStatus === 'pending'
+}
 
 /** 추천 카드의 답 (Figma W3-02 버튼 3개, POST /recommendations/{id}/feedback의 action) */
 export type RecommendationAnswer = 'understood' | 'known' | 'confused'

@@ -27,9 +27,12 @@ export interface DeveloperAnalysisStage {
 }
 /** 비슷한 개념 추천 흐름이 한 분석 작업에서 어떻게 끝났는지 (docs #55, 팀 확인 전 제안). 문단·근거·카드 내용은 오지 않는다 */
 export interface DeveloperAnalogyRun {
-  /** completed 끝까지 돌았다 · partial 도중에 멈췄다(카드는 저장) · skipped 시작하지 않았다 · failed 오류로 카드 없이 끝났다 */
-  status: 'completed' | 'partial' | 'skipped' | 'failed'
-  /** completed면 null. 그 밖에는 이유 코드(TIME_BUDGET · AI_UNAVAILABLE · NO_PARAGRAPHS · NO_CANDIDATES · CARD_LIMIT · YIELDED · SUPERSEDED · TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL) */
+  /**
+   * queued 줄에서 기다린다 · running 돌고 있다 (docs #69, 제안. 이 둘이면 reason은 null, 숫자는 0) ·
+   * completed 끝까지 돌았다 · partial 도중에 멈췄다(카드는 저장) · skipped 시작하지 않았다 · failed 오류로 카드 없이 끝났다
+   */
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'skipped' | 'failed'
+  /** completed·queued·running이면 null. 그 밖에는 이유 코드(TIME_BUDGET · AI_UNAVAILABLE · NO_PARAGRAPHS · NO_CANDIDATES · CARD_LIMIT · YIELDED · SUPERSEDED · DISABLED · TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL) */
   reason: string | null
   /** 질의로 쓴 문단 수 */
   queries: number

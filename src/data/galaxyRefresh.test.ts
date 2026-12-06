@@ -79,6 +79,25 @@ describe('Galaxy를 다시 받는 때 (PR #46)', () => {
     expect(refreshed()).toEqual([true, true])
   })
 
+  it('추천 작업의 비슷한 개념 추천이 끝나도 Galaxy는 다시 받지 않는다 (완료 때 받았다)', () => {
+    const job = (analogyStatus?: 'pending' | 'completed') =>
+      ({
+        id: 'j',
+        noteId: 'n1',
+        status: 'completed',
+        outcome: null,
+        recommendations: [],
+        analogyStatus,
+      }) as never
+    onRecommendationJobPolled(qc, job('pending'), job('completed'))
+    onRecommendationJobPolled(qc, job('pending'), job())
+    expect(refreshed()).toEqual([false, false])
+    // 작업을 더 못 찾으면(null) 끝난 것으로 보지 않는다
+    qc.setQueryData(keys.openRecommendations, { recommendations: [] })
+    onRecommendationJobPolled(qc, job('pending'), null)
+    expect(qc.getQueryState(keys.openRecommendations)?.isInvalidated).toBe(false)
+  })
+
   it("'이해함' 기록", async () => {
     await submitRecommendationAnswer(qc, 'r1', 'understood')
     expect(refreshed()).toEqual([true, true])
