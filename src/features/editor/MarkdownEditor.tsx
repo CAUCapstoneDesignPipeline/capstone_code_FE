@@ -12,6 +12,7 @@ import { createFindPanel } from './findPanelHost'
 import {
   closeFind,
   findOpen,
+  findPanelHasFocus,
   findSnapshot,
   inNoteFind,
   openFindWithQuery,
@@ -237,13 +238,29 @@ export function MarkdownEditor(props: Props) {
     const carried = findCarry?.current
     if (carried && findCompartment.get(view.state) === findExtension) restoreFind(view, carried)
     return () => {
-      if (findCarry) findCarry.current = findSnapshot(view.state)
+      if (findCarry) {
+        // 이어 연 창이 아직 입력칸으로 초점을 옮기기 전에 다시 만들어지면(개발 모드 StrictMode) 초점을 잃은 채라
+        // 이어 연 때의 뜻을 그대로 넘긴다. 사용자가 다른 곳으로 초점을 옮겼으면 넘기지 않는다
+        const lost = document.activeElement === null || document.activeElement === document.body
+        const focused = panelFocusAtUnmount.current || (carried?.focused === true && lost)
+        findCarry.current = findSnapshot(view.state, focused)
+      }
       view.destroy()
       viewRef.current = null
     }
     // 처음 값만 쓴다 (위 설명)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 없어질 때 찾기 창 안에 초점이 있었는지. 화면에서 떼기 전에 봐야 해서(떼면 초점이 body로 간다) 레이아웃 효과의 정리에서 적는다
+  const panelFocusAtUnmount = useRef(false)
+  useLayoutEffect(
+    () => () => {
+      const view = viewRef.current
+      panelFocusAtUnmount.current = view !== null && findPanelHasFocus(view)
+    },
+    [],
+  )
 
   // 만든 뒤 플래그가 바뀌면 찾기 칸만 넣거나 비운다. 처음부터 꺼져 있던 편집기는 켜질 때까지 칸 자체가 없다
   useEffect(() => {

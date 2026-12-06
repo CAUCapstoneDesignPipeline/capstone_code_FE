@@ -89,12 +89,16 @@ export const sameQuery = (a: FindQuery, b: FindQuery) =>
 interface FindState {
   query: FindQuery
   open: boolean
+  /** 창을 열 때 입력칸으로 초점을 옮길지. 다시 만든 편집기에 이어 열 때는 초점이 원래 창 안에 있었을 때만 옮긴다 */
+  focus: boolean
 }
 
 /** 찾기 창의 검색어를 바꾼다 */
 export const setFindQuery = StateEffect.define<FindQuery>()
 /** 찾기 창을 열거나(true) 닫는다(false). 화면에서는 openFind·closeFind를 쓴다 */
 export const toggleFind = StateEffect.define<boolean>()
+/** 찾기 창을 초점을 옮기지 않고 연다 (다시 만든 편집기에 이어 열 때, 초점이 다른 곳에 있었으면) */
+const openFindQuietly = StateEffect.define<null>()
 
 /** 찾기 창을 그리는 함수 (inNoteFind의 createPanel) */
 const findPanelFacet = Facet.define<
@@ -103,11 +107,12 @@ const findPanelFacet = Facet.define<
 >({ combine: (values) => values[0] ?? null })
 
 const findState = StateField.define<FindState>({
-  create: () => ({ query: makeQuery('', false), open: false }),
+  create: () => ({ query: makeQuery('', false), open: false, focus: true }),
   update(value, tr) {
     for (const e of tr.effects) {
       if (e.is(setFindQuery)) value = { ...value, query: e.value }
-      else if (e.is(toggleFind)) value = { ...value, open: e.value }
+      else if (e.is(toggleFind)) value = { ...value, open: e.value, focus: true }
+      else if (e.is(openFindQuietly)) value = { ...value, open: true, focus: false }
     }
     return value
   },
@@ -123,6 +128,9 @@ export const getFindQuery = (state: EditorState): FindQuery =>
 
 /** 찾기 창이 열려 있는지 */
 export const findOpen = (state: EditorState) => state.field(findState, false)?.open ?? false
+
+/** 찾기 창을 열 때 입력칸으로 초점을 옮길지 (FindPanel이 처음 그릴 때 본다) */
+export const findFocusOnOpen = (state: EditorState) => state.field(findState, false)?.focus ?? true
 
 // ---- 일치 ----
 
@@ -346,11 +354,16 @@ export const findNextMatch = whenOpen(1)
 /** 이전 일치 (창이 열려 있을 때) */
 export const findPreviousMatch = whenOpen(-1)
 
-/** 창을 열고(이미 열려 있으면 입력칸에 초점) spec을 함께 적용한다 */
-function openWith(view: EditorView, spec: TransactionSpec & { effects: StateEffect<unknown>[] }) {
+/** 창을 열고(이미 열려 있으면 입력칸에 초점) spec을 함께 적용한다. focus가 false면 초점을 옮기지 않는다 */
+function openWith(
+  view: EditorView,
+  spec: TransactionSpec & { effects: StateEffect<unknown>[] },
+  focus = true,
+) {
   const wasOpen = findOpen(view.state)
-  view.dispatch({ ...spec, effects: [toggleFind.of(true), ...spec.effects] })
-  if (wasOpen) {
+  const open = focus ? toggleFind.of(true) : openFindQuietly.of(null)
+  view.dispatch({ ...spec, effects: [open, ...spec.effects] })
+  if (wasOpen && focus) {
     const input = findInput(view)
     input?.focus()
     input?.select()
@@ -386,25 +399,36 @@ export function openFindWithQuery(view: EditorView, text: string): boolean {
   return true
 }
 
-/** 편집기를 다시 만들 때 이어 열 찾기 창 (검색어와 고른 자리) */
+/** 편집기를 다시 만들 때 이어 열 찾기 창 (검색어, 고른 자리, 초점이 창 안에 있었는지) */
 export interface FindSnapshot {
   query: FindQuery
   from: number
+  focused: boolean
 }
 
-/** 찾기 창이 열려 있으면 그 검색어와 고른 자리. 닫혀 있으면 null */
-export function findSnapshot(state: EditorState): FindSnapshot | null {
-  return findOpen(state) ? { query: getFindQuery(state), from: state.selection.main.from } : null
+/** 찾기 창 안에 초점이 있는지 */
+export function findPanelHasFocus(view: EditorView): boolean {
+  const create = view.state.facet(findPanelFacet)
+  const panel = create && getPanel(view, create)
+  return !!panel && panel.dom.contains(view.root.activeElement)
+}
+
+/** 찾기 창이 열려 있으면 그 검색어와 고른 자리. 닫혀 있으면 null. focused는 그때 초점이 창 안에 있었는지 */
+export function findSnapshot(state: EditorState, focused: boolean): FindSnapshot | null {
+  return findOpen(state)
+    ? { query: getFindQuery(state), from: state.selection.main.from, focused }
+    : null
 }
 
 /**
  * 다시 만든 편집기(읽기 전용 노트가 새 version을 받음)에 찾기 창을 이어 연다. 그 자리부터 첫 일치를 고른다.
- * 새 본문에 일치가 없어도 창은 연다 ("일치하는 곳 없음"). 찾기가 꺼진 편집기면 false
+ * 새 본문에 일치가 없어도 창은 연다 ("일치하는 곳 없음"). 초점은 원래 창 안에 있었을 때만 입력칸으로 옮긴다
+ * (사이드바 검색칸 등 다른 곳에 입력 중이면 그대로 둔다). 찾기가 꺼진 편집기면 false
  */
 export function restoreFind(view: EditorView, snapshot: FindSnapshot): boolean {
   if (!view.state.field(findState, false)) return false
   const from = Math.min(snapshot.from, view.state.doc.length)
-  openWith(view, applyQuerySpec(view.state, snapshot.query, from).spec)
+  openWith(view, applyQuerySpec(view.state, snapshot.query, from).spec, snapshot.focused)
   return true
 }
 
@@ -485,10 +509,21 @@ export function panelKeyAction(
   return null
 }
 
+/** 편집기의 Esc: 찾기 창이 열려 있을 때만 닫고 전파를 막는다. 닫혀 있으면 아무것도 하지 않고 넘긴다 */
+function closeOnEscape(event: KeyboardEvent, view: EditorView): boolean {
+  if (event.key !== 'Escape' || event.isComposing) return false
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false
+  if (!closeFind(view)) return false
+  event.preventDefault()
+  event.stopPropagation()
+  return true
+}
+
 /**
  * 찾기 확장. 편집기에 초점이 있을 때만 Ctrl+F/⌘F를 받는다(밖에서는 브라우저의 찾기가 뜬다).
  * createPanel은 찾기 창을 그린다 (FindPanel.tsx).
- * 편집기에서 Esc로 찾기 창을 닫을 때는 키를 더 올려 보내지 않아, 함께 떠 있는 다른 작은 창(전에 배운 내용 등)은 그대로 둔다
+ * 편집기에서 Esc로 찾기 창을 실제로 닫을 때만 키를 더 올려 보내지 않아, 함께 떠 있는 다른 작은 창(전에 배운 내용 등)은
+ * 그대로 둔다. 창이 닫혀 있으면 Esc·F3은 지금처럼 다른 처리(선택 줄이기, 작은 창 닫기, 브라우저 기본 동작)로 간다
  */
 export function inNoteFind(createPanel: (view: EditorView) => Panel): Extension {
   return [
@@ -496,11 +531,13 @@ export function inNoteFind(createPanel: (view: EditorView) => Panel): Extension 
     findState,
     findReveal,
     Prec.low(findHighlighter),
+    // Esc는 keymap에 두지 않는다: 같은 키의 바인딩이 합쳐져 stopPropagation이 defaultKeymap의 Esc에도 붙기 때문이다
+    Prec.high(EditorView.domEventHandlers({ keydown: closeOnEscape })),
     Prec.high(
       keymap.of([
         { key: 'Mod-f', run: openFind, preventDefault: true },
-        { key: 'Escape', run: closeFind, stopPropagation: true },
-        { key: 'F3', run: findNextMatch, shift: findPreviousMatch, preventDefault: true },
+        // 창이 열려 있을 때만 처리한다(처리하면 CodeMirror가 기본 동작을 막는다). 닫혀 있으면 브라우저 기본 동작 그대로
+        { key: 'F3', run: findNextMatch, shift: findPreviousMatch },
         { key: 'Mod-g', run: findNextMatch, shift: findPreviousMatch },
       ]),
     ),

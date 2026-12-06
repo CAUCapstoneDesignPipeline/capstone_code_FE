@@ -4,7 +4,7 @@
 // 규칙은 사이드바 검색(서버, docs F-SRCH-01: NFC로 맞춘 검색어를 toLowerCase한 뒤 제목·본문의 부분 일치)과 같다.
 // - 원문(NFC로 저장됨)을 코드 단위로 그대로 견준다. 원문을 정규화하지 않으므로 위치가 원문과 1:1이다.
 //   @codemirror/search의 SearchCursor처럼 NFKD로 풀지 않는다 ("하"가 "한"의 앞부분에, "g"가 "㎏"에, "1"이 "①"에 맞지 않는다).
-// - 대소문자 무시는 원문과 검색어를 같은 방식으로 toLowerCase한다. 길이가 달라지는 글자(İ → i̇)만은 접지 않고 그대로 둔다.
+// - 대소문자 무시는 원문과 검색어를 같은 방식으로 toLowerCase한다 (그리스어 끝 시그마 ς는 σ로 맞춘다). 길이가 달라지는 글자(İ → i̇)만은 접지 않고 그대로 둔다.
 //   그래야 위치가 1:1로 남는다. 그 글자 하나만 서버와 다르다 (서버는 "İ"를 "i"로도 찾는다).
 // - 일치는 앞에서부터 겹치지 않게 센다 ("aaa"에서 "aa"는 한 번). 바꾸기와 같은 수다.
 //
@@ -36,9 +36,14 @@ export interface MatchCount {
 
 /**
  * 대소문자를 접는다. 결과의 길이와 글자 위치가 원문과 같다.
- * toLowerCase로 길이가 바뀌는 글자는 유니코드에 İ(U+0130) 하나뿐이고 줄어드는 글자는 없다. 그 글자만 접지 않고 둔다
+ * toLowerCase로 길이가 바뀌는 글자는 유니코드에 İ(U+0130) 하나뿐이고 줄어드는 글자는 없다. 그 글자만 접지 않고 둔다.
+ * toLowerCase는 낱말 끝의 Σ를 ς로 바꿔 "ΟΣΑ"의 "ΟΣ"가 "ος"가 되므로, 접은 뒤 ς를 σ로 맞춘다 (길이 그대로)
  */
 export function foldCase(text: string): string {
+  return lowerKeepingLength(text).replaceAll('ς', 'σ')
+}
+
+function lowerKeepingLength(text: string): string {
   const lower = text.toLowerCase()
   if (lower.length === text.length) return lower
   let out = ''

@@ -1,7 +1,7 @@
 import { ensureSyntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state'
-import { keymap, type KeyBinding } from '@codemirror/view'
+import { keymap, type Command, type KeyBinding } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import { revealRanges } from './editorFocus'
 import { editorExtensions, findCompartment, type EditorExtensionOptions } from './editorExtensions'
@@ -200,6 +200,15 @@ describe('일치기: 원문을 코드 단위로 견주고 서버 검색과 같�
     expect(hitsOf('Retry RETRY retry', 'rEtRy')).toEqual(['Retry', 'RETRY', 'retry'])
     expect(hitsOf('ΑΒΓ αβγ', 'αβγ')).toEqual(['ΑΒΓ', 'αβγ'])
     expect(hitsOf('Retry retry', 'Retry', true)).toEqual(['Retry'])
+  })
+
+  it('그리스어 끝 시그마(ς)도 σ와 같게 접는다', () => {
+    expect(foldCase('ΟΣΑ ΟΔΟΣ')).toBe('οσα οδοσ')
+    expect(hitsOf('ΟΣΑ', 'ΟΣ')).toEqual(['ΟΣ'])
+    expect(hitsOf('ΟΔΟΣ οδος', 'σ')).toEqual(['Σ', 'ς'])
+    expect(hitsOf('οδος', 'ΟΔΟΣ')).toEqual(['οδος'])
+    // 대소문자를 구분하면 접지 않는다
+    expect(hitsOf('ΟΔΟΣ οδος', 'ς', true)).toEqual(['ς'])
   })
 
   it('toLowerCase로 길이가 달라지는 글자(İ)는 접지 않아 뒤 글자의 위치가 원문과 같다', () => {
@@ -496,6 +505,37 @@ describe('기능 플래그', () => {
     expect(findCompartment.get(state)).toBe(find)
     expect(bindings(state)).toContain('Mod-f')
   })
+
+  it('Esc와 F3은 창이 닫혀 있으면 지금과 같다: Esc 바인딩을 더하지 않고, F3은 기본 동작을 늘 막지 않는다', () => {
+    const find = inNoteFind(() => ({ dom: {} as HTMLElement }))
+    const all = (state: EditorState) =>
+      (state.facet(keymap) as readonly (readonly KeyBinding[])[]).flat()
+    const off = EditorState.create({ doc: '본문', extensions: editorExtensions(options) })
+    const on = EditorState.create({
+      doc: '본문',
+      extensions: editorExtensions({ ...options, find }),
+    })
+    const escapes = (state: EditorState) => all(state).filter((b) => b.key === 'Escape')
+    expect(escapes(on)).toEqual(escapes(off))
+    expect(escapes(on).some((b) => b.stopPropagation)).toBe(false)
+    const f3 = all(on).filter((b) => b.key === 'F3' || b.key === 'Mod-g')
+    expect(f3).toHaveLength(2)
+    expect(f3.some((b) => b.preventDefault || b.stopPropagation)).toBe(false)
+  })
+
+  it('창이 닫혀 있으면 다음·이전 명령은 처리하지 않는다 (브라우저 기본 동작으로 간다)', () => {
+    const find = inNoteFind(() => ({ dom: {} as HTMLElement }))
+    const f3 = EditorState.create({
+      doc: '본문',
+      extensions: editorExtensions({ ...options, find }),
+    })
+    const binding = (f3.facet(keymap) as readonly (readonly KeyBinding[])[])
+      .flat()
+      .find((b) => b.key === 'F3')!
+    const view = { state: f3, dispatch: () => {} } as unknown as Parameters<Command>[0]
+    expect(binding.run!(view)).toBe(false)
+    expect(binding.shift!(view)).toBe(false)
+  })
 })
 
 describe('사이드바 검색 결과에서 잇기', () => {
@@ -633,10 +673,11 @@ describe('펼친 구간은 지금 고른 일치일 때만 남는다', () => {
     const state = revealed(doc, '멱등성')
     const closed = state.update({ effects: toggleFind.of(false) }).state
     expect(closed.facet(revealRanges)).toEqual([])
-    expect(findSnapshot(closed)).toBeNull()
-    expect(findSnapshot(state)).toEqual({
+    expect(findSnapshot(closed, true)).toBeNull()
+    expect(findSnapshot(state, false)).toEqual({
       query: makeQuery('멱등성', false),
       from: at,
+      focused: false,
     })
   })
 })

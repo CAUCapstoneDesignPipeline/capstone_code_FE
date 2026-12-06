@@ -11,6 +11,7 @@ import {
   closeFind,
   countLabel,
   countMatches,
+  findFocusOnOpen,
   getFindQuery,
   makeQuery,
   matchIndex,
@@ -63,10 +64,14 @@ export function FindPanel({ view, state }: Props) {
     if (!gate.composing) setText(search)
   }
 
+  // 처음 그릴 때 입력칸으로 초점을 옮긴다. 다시 만든 편집기에 이어 연 창은 초점이 원래 창 안에 있었을 때만 옮긴다
+  // (사이드바 검색칸 등 다른 곳에 입력하던 초점을 빼앗지 않게)
+  const [focusOnMount] = useState(() => findFocusOnOpen(state))
   useEffect(() => {
+    if (!focusOnMount) return
     inputRef.current?.focus()
     inputRef.current?.select()
-  }, [])
+  }, [focusOnMount])
 
   // 일치 수는 입력이 멈춘 뒤 센다 (긴 노트에서 입력이 끊기지 않게). 편집기에서 글자를 조합하는 중이면 미룬다
   const doc = state.doc
