@@ -22,6 +22,22 @@ export function DashedBadge({ children }: { children: string }) {
   return <span className={`${styles.badge} ${styles.dashed}`}>{children}</span>
 }
 
+/**
+ * 폴더에서 읽어 온 노트의 원본 파일이 바깥에서 사라졌다는 표시 (docs #63 externalMissing).
+ * 색 없이 글자로 보이고, 화면 낭독기에는 뜻을 풀어 읽힌다
+ */
+export function MissingBadge() {
+  const label = '연결한 폴더에서 이 파일이 보이지 않음'
+  return (
+    <Tooltip text={label}>
+      <span className={styles.badge}>
+        <span aria-hidden>사라짐</span>
+        <span className="sr-only">{label}</span>
+      </span>
+    </Tooltip>
+  )
+}
+
 /** 까만 배지의 뜻. 사이드바·"발견"·그래프가 같은 것을 "확인할 연결"이라고 부른다 */
 const candidateCountText = (count: number) => `확인할 연결 ${count}개`
 

@@ -241,6 +241,18 @@ describe('예시 노트', () => {
     expect((await call('DELETE', '/example-notes')).status).toBe(204)
   })
 
+  it('묶음의 노트가 모두 같은 제목과 겹쳐 하나도 넣지 못하면 200이고 noteCount는 0이다', async () => {
+    await start({ connectionsHome: true })
+    const { EXAMPLE_NOTE_SETS } = await import('./fakeExampleNotes.mjs')
+    for (const set of EXAMPLE_NOTE_SETS) {
+      const topic = (await call('POST', '/topics', { name: set.topic })).data
+      for (const note of set.notes)
+        await call('POST', '/notes', { title: note.title, topicId: topic.id, body: '내 글' })
+    }
+    const res = await call('POST', '/example-notes')
+    expect([res.status, res.data]).toEqual([200, { noteCount: 0 }])
+  })
+
   it('이미 있는 같은 이름의 주제를 쓰고 같은 제목의 노트는 덮어쓰지 않는다', async () => {
     await start({ connectionsHome: true })
     const topic = (await call('POST', '/topics', { name: '운영체제' })).data
@@ -293,6 +305,18 @@ describe('분석 진행 현황과 일괄 접수', () => {
     // 분석 대상이 아닌 노트는 접수에서 넘어간다 (오류가 아니다)
     const batch = await call('POST', '/analysis/batch')
     expect(batch.data.accepted).toBe(count)
+  })
+
+  it('대기 상한에 닿으면 일부만 받고 나머지는 accepted에 세지 않는다. 앞의 작업이 끝나면 다시 대상이다', async () => {
+    await start({ connectionsHome: true, batchMaxWaiting: 2 })
+    const notes = await examples()
+    expect(notes.length).toBeGreaterThan(2)
+    const batch = await call('POST', '/analysis/batch')
+    expect([batch.status, batch.data.accepted]).toEqual([202, 2])
+    expect(batch.data.progress.waitingCount + batch.data.progress.runningCount).toBe(2)
+    await untilIdle()
+    const again = await call('POST', '/analysis/batch')
+    expect(again.data.accepted).toBe(Math.min(2, notes.length - 2))
   })
 
   it('noteIds를 주면 그 노트만 접수한다. 형식이 틀리면 400, 남의 노트가 섞이면 404', async () => {
@@ -406,6 +430,9 @@ describe('폴더 연결과 동기화', () => {
         maxNotes: 5000,
         maxBodyChars: 1_000_000,
         maxAnalyzableChars: 50_000,
+        maxFolderDepth: 10,
+        maxNewTopicsPerRequest: 200,
+        maxTopics: 2000,
       },
     })
     expect((await call('GET', '/note-links')).data.links).toEqual([link])
@@ -551,6 +578,11 @@ describe('폴더 연결과 동기화', () => {
       'a/../b.md',
       'a\\b.md',
       'a\u0001.md',
+      'a\u0085.md',
+      'a\u2028.md',
+      'a\u200b.md',
+      'a\u202e.md',
+      'a\ud800.md',
       'a/'.repeat(600) + 'b.md',
       `${'가'.repeat(256)}.md`,
       '',
@@ -562,7 +594,35 @@ describe('폴더 연결과 동기화', () => {
     }
     const dup = await files(link.id, sync.id, [file('a.md', 'x'), file('a.md', 'x')])
     expect(dup.status).toBe(400)
+    // 이모지 조합에 쓰는 U+200C·U+200D는 받는다
+    const zwj = await files(link.id, sync.id, [file('a\u200d.md', 'x')])
+    expect(zwj.status).toBe(200)
+  })
+
+  it('폴더가 maxFolderDepth단계를 넘는 경로는 400 too_deep이고 아무것도 반영하지 않는다', async () => {
+    const { link, sync } = await startSync({ maxFolderDepth: 2 })
+    const ok = await files(link.id, sync.id, [file('a/b/c.md')])
+    expect(ok.status).toBe(200)
+    const deep = await files(link.id, sync.id, [file('ok.md', '정상'), file('a/b/c/d.md', 'x')])
+    expect([deep.status, code(deep)]).toEqual([400, 'VALIDATION_FAILED'])
+    expect(deep.data.error.details.fields[0]).toEqual({
+      field: 'files[1].path',
+      reason: 'too_deep',
+    })
     expect((await call('GET', '/notes')).data.notes).toEqual([])
+  })
+
+  it('본문에 U+0000이나 짝 없는 서로게이트가 있으면 그 파일만 unsupported_type으로 넘긴다', async () => {
+    const { link, sync } = await startSync()
+    const r = await files(link.id, sync.id, [
+      file('utf16.txt', 'a\u0000b\u0000'),
+      file('반쪽.md', 'x\udc00y'),
+      file('정상.md', '정상'),
+    ])
+    expect(r.status).toBe(200)
+    expect(
+      r.data.results.map((x: { status: string; reason?: string }) => x.reason ?? x.status),
+    ).toEqual(['unsupported_type', 'unsupported_type', 'created'])
   })
 
   it('파일 수·크기·노트 수가 한도를 넘으면 413이고 반영하지 않는다', async () => {
@@ -582,6 +642,46 @@ describe('폴더 연결과 동기화', () => {
     await files(link.id, sync.id, [file('1.md', 'a'), file('2.md', 'b')])
     const over = await files(link.id, sync.id, [file('3.md', 'c')])
     expect(over.status).toBe(413)
+    expect((await call('GET', '/notes')).data.notes).toHaveLength(2)
+  })
+
+  it('한 요청의 새 주제 수와 계정의 주제 수가 한도를 넘으면 413이고 반영하지 않는다', async () => {
+    const { link, sync } = await startSync({ maxNewTopicsPerRequest: 2, maxTopics: 4 })
+    // 가/나/다 세 폴더가 새 주제가 된다
+    const three = await files(link.id, sync.id, [file('가/나/다/x.md', 'x')])
+    expect([three.status, code(three)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
+    expect((await call('GET', '/topics')).data.topics).toEqual([])
+    // 나눠 보내면 된다. 이미 있는 주제에 넣는 파일과 목록만 보내는 파일은 세지 않는다
+    expect((await files(link.id, sync.id, [file('가/나/x.md', 'x')])).status).toBe(200)
+    expect(
+      (
+        await files(link.id, sync.id, [
+          file('가/나/다/x.md', 'x'),
+          file('라/y.md'),
+          file('z.md', 'z'),
+        ])
+      ).status,
+    ).toBe(200)
+    // 계정의 주제는 4개까지다 (지금 가·나·다 셋)
+    expect((await files(link.id, sync.id, [file('마/x.md', 'x')])).status).toBe(200)
+    const over = await files(link.id, sync.id, [file('바/x.md', 'x')])
+    expect([over.status, code(over)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
+    expect(over.data.error.message).toContain('주제 수')
+    // 직접 만드는 주제는 이 한도를 보지 않는다
+    expect((await call('POST', '/topics', { name: '내 주제' })).status).toBe(201)
+  })
+
+  it('계정의 연결된 노트 수(끊고 남긴 노트 포함)가 한도를 넘으면 413이다', async () => {
+    await start({ folderLink: true, accountLinkedNotes: 2 })
+    const first = (await call('POST', '/note-links', { kind: 'folder', name: 'a' })).data
+    const s1 = (await call('POST', `/note-links/${first.id}/syncs`)).data
+    await files(first.id, s1.id, [file('1.md', '1'), file('2.md', '2')])
+    // 끊고 남겨도 센다
+    await call('DELETE', `/note-links/${first.id}?notes=keep`)
+    const second = (await call('POST', '/note-links', { kind: 'folder', name: 'b' })).data
+    const s2 = (await call('POST', `/note-links/${second.id}/syncs`)).data
+    const over = await files(second.id, s2.id, [file('3.md', '3')])
+    expect([over.status, code(over)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
     expect((await call('GET', '/notes')).data.notes).toHaveLength(2)
   })
 
@@ -793,6 +893,25 @@ describe('내보내기', () => {
     await start()
     expect((await call('GET', '/account/export', undefined, false)).status).toBe(401)
   })
+
+  it('--cut-export면 200으로 받기 시작한 뒤 오류 본문 없이 끊긴다', async () => {
+    await start({ analysis: { cutExport: true } })
+    await call('POST', '/notes', { title: '메모', body: '본문'.repeat(50) })
+    const res = await fetch(`${base}/account/export`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(res.status).toBe(200)
+    await expect(res.arrayBuffer()).rejects.toThrow()
+  })
+
+  it('--fail-export면 500 INTERNAL이고 노트는 그대로다', async () => {
+    await start({ analysis: { failExport: true } })
+    await call('POST', '/notes', { title: '메모' })
+    const failed = await call('GET', '/account/export')
+    expect([failed.status, code(failed)]).toEqual([500, 'INTERNAL'])
+    expect((await call('GET', '/account/export', undefined, false)).status).toBe(401)
+    expect((await call('GET', '/notes')).data.notes).toHaveLength(1)
+  })
 })
 
 describe('탈퇴', () => {
@@ -828,6 +947,17 @@ describe('탈퇴', () => {
     expect((await call('GET', '/topics')).data).toEqual({ topics: [], unassignedNoteCount: 0 })
     expect((await call('GET', '/note-links')).data.links).toEqual([])
     expect((await call('GET', '/analysis/progress')).data.noteCount).toBe(0)
+  })
+})
+
+describe('탈퇴가 실패하는 서버 (--fail-account-delete)', () => {
+  it('확인 문구가 맞아도 500 INTERNAL이고 계정과 토큰이 그대로 남는다', async () => {
+    await start({ analysis: { failAccountDelete: true } })
+    await call('POST', '/notes', { title: '메모' })
+    const failed = await call('POST', '/account/delete', { confirm: '계정 삭제' })
+    expect([failed.status, code(failed)]).toEqual([500, 'INTERNAL'])
+    expect(failed.headers.get('Set-Cookie')).toBeNull()
+    expect((await call('GET', '/notes')).data.notes).toHaveLength(1)
   })
 })
 

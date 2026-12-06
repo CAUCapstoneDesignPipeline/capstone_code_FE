@@ -89,6 +89,8 @@ interface Props {
   placeholder: string
   ariaLabel: string
   autoFocus?: boolean
+  /** 읽기 전용(연결된 노트). 고를 수 있고 복사할 수 있지만 입력·붙여넣기·체크 상자 바꾸기는 받지 않는다. 처음 값만 쓴다 */
+  readOnly?: boolean
   ref?: Ref<MarkdownEditorHandle>
 }
 
@@ -178,7 +180,7 @@ export function MarkdownEditor(props: Props) {
   }))
 
   // 처음 한 번만 만든다. 원문을 바꿔야 하면(다른 곳의 내용 불러오기) 부모가 key를 바꿔 새로 만든다.
-  const { initialValue, placeholder: text, ariaLabel, autoFocus } = props
+  const { initialValue, placeholder: text, ariaLabel, autoFocus, readOnly = false } = props
   useEffect(() => {
     const view = new EditorView({
       parent: hostRef.current!,
@@ -191,7 +193,11 @@ export function MarkdownEditor(props: Props) {
           markdown({ base: markdownLanguage, extensions: [mathSyntax], pasteURLAsLink: false }),
           EditorView.lineWrapping,
           placeholder(text),
-          EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
+          EditorView.contentAttributes.of({
+            'aria-label': ariaLabel,
+            ...(readOnly && { 'aria-readonly': 'true' }),
+          }),
+          EditorState.readOnly.of(readOnly),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return
             onChangeRef.current(u.state.doc.toString(), isInsertedRecommendation(u.transactions))

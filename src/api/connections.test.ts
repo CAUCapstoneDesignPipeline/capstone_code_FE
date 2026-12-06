@@ -167,6 +167,25 @@ describe('내보내기와 탈퇴', () => {
     expect(file.filename).toBe('노트.zip')
   })
 
+  it('받는 도중 끊기면 잘린 파일을 돌려주지 않고 받은 상태를 담은 NETWORK_ERROR로 던진다', async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('PK'))
+        controller.error(new TypeError('network error'))
+      },
+    })
+    fetchMock.mockResolvedValue(new Response(body, { status: 200 }))
+    await expect(exportAccountNotes()).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+      status: 200,
+    })
+  })
+
+  it('서버에 닿지 못하면 상태 0의 NETWORK_ERROR다', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(exportAccountNotes()).rejects.toMatchObject({ code: 'NETWORK_ERROR', status: 0 })
+  })
+
   it('내보내기 실패는 JSON 오류로 던진다', async () => {
     fetchMock.mockResolvedValue(
       json({ error: { code: 'VALIDATION_FAILED', message: '잘못' } }, 400),

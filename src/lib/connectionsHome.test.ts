@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError, type AnalysisProgress } from '../api'
 import {
   analysisBatchErrorText,
+  analysisBatchLeftText,
   analysisProgressText,
   analyzableRest,
   hasExampleNotes,
@@ -46,6 +47,16 @@ describe('예시 노트와 일괄 접수 실패', () => {
     expect(hasExampleNotes(undefined)).toBe(false)
     expect(hasExampleNotes([{}, { example: true }])).toBe(true)
     expect(hasExampleNotes([{}])).toBe(false)
+  })
+
+  it('대기 상한 때문에 맡기지 못한 노트가 남으면 그 수를 알리고, 다 맡겼으면 알리지 않는다', () => {
+    const queued = { ...idle, analyzedCount: 37, waitingCount: 80 }
+    expect(analysisBatchLeftText({ accepted: 80, progress: queued })).toContain(
+      '노트 3개는 맡기지 못했습니다',
+    )
+    expect(
+      analysisBatchLeftText({ accepted: 83, progress: { ...idle, waitingCount: 83 } }),
+    ).toBeNull()
   })
 
   it('AI가 꺼진 503은 error.code로 가려 따로 알린다', () => {

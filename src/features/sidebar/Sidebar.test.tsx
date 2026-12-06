@@ -29,7 +29,7 @@ function render(features: Features | 'pending' | 'error', graphMode: null | 'v1'
   }
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
-      <AuthContext.Provider value={{ user, logout: async () => {} }}>
+      <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
         <Sidebar
           selectedNoteId={null}
           onSelectNote={() => {}}
@@ -130,7 +130,7 @@ describe('사이드바의 찾은 연결 항목 (connections_home, docs #63)', ()
     qc.setQueryData(keys.openRecommendations, { recommendations: [] })
     return renderToStaticMarkup(
       <QueryClientProvider client={qc}>
-        <AuthContext.Provider value={{ user, logout: async () => {} }}>
+        <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
           <Sidebar
             selectedNoteId={null}
             onSelectNote={() => {}}
@@ -162,5 +162,44 @@ describe('사이드바의 찾은 연결 항목 (connections_home, docs #63)', ()
     const html = renderWith({ ...OFF, connectionsHomeEnabled: true }, true)
     expect(html).toContain('aria-label="찾은 연결"')
     expect(html).not.toContain('aria-label="발견"')
+  })
+})
+
+describe('사이드바의 폴더 연결 입구 (folder_link, docs #63)', () => {
+  const OFF: Features = {
+    graphV2Enabled: false,
+    graphV2StarfieldEnabled: false,
+    graphV2SandEnabled: false,
+  }
+  /** 가져오기 줄: 사이드바 맨 아래 줄 바로 앞의 div */
+  const importArea = (html: string) =>
+    html.match(/<div class="_import_[^"]*">(.*?)<\/div><div[^>]*data-icon-only/)?.[1]
+
+  it('꺼진 계정에는 입구가 없고 가져오기 줄은 버튼 하나 그대로다', () => {
+    for (const state of [OFF, { ...OFF, connectionsHomeEnabled: true }, 'pending'] as const) {
+      const html = render(state)
+      expect(html).not.toContain('폴더 연결')
+      const area = importArea(html)
+      expect(area).toBeDefined()
+      expect(area!.match(/<button/g)).toHaveLength(1)
+      expect(area).toContain('가져오기</button>')
+      expect(area).not.toContain('_importRow_')
+    }
+  })
+
+  it('켜진 계정은 가져오기 옆에 폴더 연결이 있다', () => {
+    const area = importArea(render({ ...OFF, folderLinkEnabled: true }))
+    expect(area).toContain('_importRow_')
+    expect(area!.match(/<button/g)).toHaveLength(2)
+    expect(area).toContain('가져오기</button>')
+    expect(area).toContain('폴더 연결</button>')
+  })
+
+  it('꺼진 계정의 사이드바는 켜진 계정에서 입구 줄만 뺀 것과 같다', () => {
+    const off = render(OFF)
+    const on = render({ ...OFF, folderLinkEnabled: true })
+    const strip = (html: string) =>
+      html.replace(/<div class="_import_[^"]*">.*?<\/div>(?=<div[^>]*data-icon-only)/, '')
+    expect(strip(on)).toBe(strip(off))
   })
 })

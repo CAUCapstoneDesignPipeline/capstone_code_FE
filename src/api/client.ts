@@ -174,7 +174,7 @@ async function send<T>(
     if (res.status === 204) return undefined as T
     if (blob && res.ok) {
       const file: BlobResponse = {
-        blob: await res.blob(),
+        blob: await readBlob(res),
         filename: dispositionFilename(res.headers.get('Content-Disposition')),
       }
       return file as T
@@ -182,6 +182,7 @@ async function send<T>(
     data = await readJson(res)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
+    if (isApiError(e)) throw e
     if (e instanceof DOMException && e.name === 'TimeoutError') {
       throw new ApiError('NETWORK_ERROR', '서버가 응답하지 않습니다.', 0)
     }
@@ -190,6 +191,19 @@ async function send<T>(
 
   if (res.ok) return data as T
   throw errorFrom(method, path, res.status, data)
+}
+
+/**
+ * 성공 응답의 본문을 파일로 끝까지 받는다. 서버가 보내는 도중에 실패하면 오류 본문 없이 연결을 끊으므로(내보내기 zip),
+ * 받다가 끊기면 잘린 파일을 돌려주지 않고 NETWORK_ERROR로 던진다. 상태는 받은 응답의 것이라 연결 실패(0)와 가를 수 있다
+ */
+async function readBlob(res: Response): Promise<Blob> {
+  try {
+    return await res.blob()
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e
+    throw new ApiError('NETWORK_ERROR', '받는 도중 연결이 끊겼습니다.', res.status)
+  }
 }
 
 /** 실패 응답 본문을 ApiError로 바꾼다 */
@@ -252,6 +266,7 @@ async function sendStream(
     data = await readJson(res)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
+    if (isApiError(e)) throw e
     throw new ApiError('NETWORK_ERROR', '서버에 연결할 수 없습니다.', 0)
   }
   throw errorFrom(method, path, res.status, data)

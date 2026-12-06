@@ -41,9 +41,17 @@ export interface InsertFlowDeps {
   answer: (recommendationId: string) => Promise<AnswerResult>
 }
 
-/** 카드를 넣을 수 있는 노트인지: 카드는 그 추천 패널의 노트(추천을 요청한 노트)에만 넣는다 */
+/**
+ * 카드를 넣을 수 있는 노트인지: 카드는 그 추천 패널의 노트(추천을 요청한 노트)에만 넣는다.
+ * 읽기 전용 노트(폴더에서 읽어 온 노트)에는 넣지 않는다
+ */
 export function canInsertInto(target: InsertTarget | null, panelNoteId: string | null): boolean {
-  return target !== null && panelNoteId !== null && target.noteId === panelNoteId
+  return (
+    target !== null &&
+    panelNoteId !== null &&
+    target.noteId === panelNoteId &&
+    target.readOnly !== true
+  )
 }
 
 export class InsertFlow {

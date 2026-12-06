@@ -50,7 +50,7 @@ function render(recommendations: OpenRecommendation[]) {
   })
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
-      <AuthContext.Provider value={{ user, logout: async () => {} }}>
+      <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
         <DiscoverView onOpen={() => {}} />
       </AuthContext.Provider>
     </QueryClientProvider>,

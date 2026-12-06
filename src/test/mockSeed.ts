@@ -8,6 +8,22 @@ export interface MockOptions {
   connectionsHome?: boolean
   folderLink?: boolean
   noteCardLimit?: number
+  /** 폴더 동기화 한도 (docs NoteLinkSyncLimits). 주지 않은 값은 시작값이다 */
+  syncLimits?: Partial<
+    Record<
+      | 'maxFilesPerRequest'
+      | 'maxRequestBytes'
+      | 'maxNotes'
+      | 'maxBodyChars'
+      | 'maxAnalyzableChars'
+      | 'maxFolderDepth'
+      | 'maxNewTopicsPerRequest'
+      | 'maxTopics',
+      number
+    >
+  >
+  /** 계정의 일괄 분석 대기 상한 (시작값 1000) */
+  batchMaxWaiting?: number
   analysis?: { debounceMs?: number; runMs?: number }
 }
 

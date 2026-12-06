@@ -33,6 +33,8 @@ interface Props {
   /** 여는 버튼의 스크린 리더 이름. 현재 주제 이름을 받아 만든다 */
   triggerLabel: (currentName: string) => string
   disabled?: boolean
+  /** 고를 수 없는 노트의 현재 주제 표시. 목록이 열리지 않으므로 펼침 화살표를 두지 않는다 */
+  fixed?: boolean
 }
 
 /**
@@ -41,7 +43,15 @@ interface Props {
  * 같은 이름의 하위 주제를 구분한다. 고른 주제는 버튼에 "상위 › 하위" 경로로 보인다 (BE #141, FE #66).
  * 고르면 onChange만 부른다 (옮기기·가져오기 같은 동작은 쓰는 쪽이 정한다).
  */
-export function TopicSelect({ topics, value, onChange, header, triggerLabel, disabled }: Props) {
+export function TopicSelect({
+  topics,
+  value,
+  onChange,
+  header,
+  triggerLabel,
+  disabled,
+  fixed,
+}: Props) {
   const { open, setOpen, rootRef, triggerRef } = usePopover<HTMLDivElement, HTMLButtonElement>()
   const currentName = value === null ? '미분류' : (topics?.find((t) => t.id === value)?.name ?? '')
   const currentPath =
@@ -116,7 +126,7 @@ export function TopicSelect({ topics, value, onChange, header, triggerLabel, dis
       >
         {mark(value)}
         <span className={styles.triggerLabel}>{currentPath}</span>
-        <Icon name="chevron-down" />
+        {!fixed && <Icon name="chevron-down" />}
       </button>
       {open && topics && (
         <div ref={dropdownRef} className={styles.dropdown} style={style}>

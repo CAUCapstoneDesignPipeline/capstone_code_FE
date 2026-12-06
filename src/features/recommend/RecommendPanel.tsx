@@ -57,6 +57,7 @@ import {
   INSERTED_STALE_TOAST,
   INSERTED_TOAST,
   insertOnlyIntoMessage,
+  READ_ONLY_INSERT_MESSAGE,
   insertPlaceMessage,
   OPEN_INSERTED_NOTE_TOAST,
   UNRECORDED_NOTICE,
@@ -556,8 +557,13 @@ export function RecommendPanel({
           insert={{
             available: insertable && !pendingInserts.has(current.id),
             // 다른 노트가 열려 있으면 그 노트에는 넣을 수 없다. 카드에 이유를 툴팁으로 보인다
+            // 읽기 전용 노트(폴더에서 읽어 온 노트)에는 넣지 않고 버튼으로만 답한다
             unavailableReason:
-              insertTarget && !insertable ? insertOnlyIntoMessage(noteTitle) : null,
+              insertTarget && !insertable
+                ? insertTarget.readOnly && insertTarget.noteId === noteId
+                  ? READ_ONLY_INSERT_MESSAGE
+                  : insertOnlyIntoMessage(noteTitle)
+                : null,
             dragging: draggingId === current.id || picking?.id === current.id,
             picking: picking?.id === current.id,
             pending: pendingInserts.get(current.id)?.kind ?? null,

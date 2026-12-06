@@ -97,7 +97,12 @@ class CheckboxWidget extends WidgetType {
     box.addEventListener('mousedown', (e) => e.preventDefault())
     // 클릭과 Space 모두 click으로 온다. 브라우저가 바꾼 체크 상태를 그대로 두고 원문만 맞춘다.
     // 요소는 updateDOM으로 계속 쓰므로 체크 여부는 위젯(this)이 아니라 원문에서 읽는다.
-    box.addEventListener('click', () => {
+    box.addEventListener('click', (e) => {
+      // 읽기 전용 편집기(연결된 노트)에서는 체크 상태를 바꾸지 않는다
+      if (view.state.readOnly) {
+        e.preventDefault()
+        return
+      }
       const pos = view.posAtDOM(box)
       const marker = view.state.doc.sliceString(pos, pos + 3)
       if (!/^\[[ xX]\]$/.test(marker)) return

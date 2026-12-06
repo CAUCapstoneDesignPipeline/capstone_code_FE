@@ -16,9 +16,16 @@ import {
   refreshSession,
   type Me,
 } from '../../api'
+import { useToast } from '../../components/toastContext'
+import { afterAccountDeleted } from '../../data/queries'
 import { shouldShowLanding } from '../landing/landingRoute'
 import { AuthContext, type AuthContextValue } from './authContext'
-import { LOGIN_DONE_MESSAGE, loginErrorMessage, safeReturnTo } from './loginMessages'
+import {
+  ACCOUNT_DELETED_MESSAGE,
+  LOGIN_DONE_MESSAGE,
+  loginErrorMessage,
+  safeReturnTo,
+} from './loginMessages'
 import { LoginScreen } from './LoginScreen'
 import { SessionExpiredDialog } from './SessionExpiredDialog'
 
@@ -40,6 +47,7 @@ type AuthState =
  */
 export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo?: string }) {
   const qc = useQueryClient()
+  const toast = useToast()
   // 처음 연 주소. effect에서 주소를 바꾸므로(StrictMode는 effect를 두 번 부른다) 한 번만 읽어 둔다.
   const [route] = useState(readRoute)
   const [state, setState] = useState<AuthState>(() =>
@@ -116,10 +124,23 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
     }
   }, [qc])
 
+  const accountDeleted = useCallback(() => {
+    // 세션이 끊기는 것을 만료로 읽지 않게 한다 (setSession(null)이 구독자에게 알린다)
+    loggingOut.current = true
+    try {
+      afterAccountDeleted(qc)
+      setState({ kind: 'signedOut', error: null })
+      // 토스트는 로그인 전 화면 위에도 남는다 (ToastProvider가 AuthGate 바깥에 있다)
+      toast('info', ACCOUNT_DELETED_MESSAGE)
+    } finally {
+      loggingOut.current = false
+    }
+  }, [qc, toast])
+
   const user = state.kind === 'signedIn' ? state.user : null
   const value = useMemo<AuthContextValue | null>(
-    () => (user ? { user, logout } : null),
-    [user, logout],
+    () => (user ? { user, logout, accountDeleted } : null),
+    [user, logout, accountDeleted],
   )
 
   if (state.kind === 'loading') return null

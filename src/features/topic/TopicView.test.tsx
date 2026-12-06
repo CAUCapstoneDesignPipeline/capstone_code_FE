@@ -97,7 +97,7 @@ function render(
   const noop = () => {}
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
-      <AuthContext.Provider value={{ user, logout: async () => {} }}>
+      <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
         <TopicView
           topicId={topicId}
           onOpenNote={noop}

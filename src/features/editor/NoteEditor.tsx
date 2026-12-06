@@ -15,12 +15,12 @@ import {
   updateNote,
   type AnalysisJob,
   type Note,
+  type OpenRecommendationList,
   type Reminder,
   type ReminderSource,
 } from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button, IconButton } from '../../components/Button'
-import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ContextMenu } from '../../components/ContextMenu'
 import { FieldError } from '../../components/FieldError'
 import { useToast } from '../../components/toastContext'
@@ -41,6 +41,8 @@ import { AnalysisStatusIndicator } from './AnalysisStatusIndicator'
 import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
 import styles from './NoteEditor.module.css'
 import { NoteSaver, type Draft, type SaveStatus } from './noteSaver'
+import { NoteDeleteDialog } from './NoteDeleteDialog'
+import { isEvidenceOfOpenRecommendation } from './noteDelete'
 import { routeBodyChange } from './recommendDrop'
 import { analysisNewlySucceeded, reminderEvent, reminderItemsToDraw } from './reminderFlow'
 import type { ReminderAnchor } from './reminderMarks'
@@ -109,7 +111,11 @@ export function NoteEditor({
   }
   const state = useSyncExternalStore(saver.subscribe, saver.getState)
   // 빵부스러기는 마지막으로 저장된 제목을 보여준다 (W1-09).
-  const savedTitle = useNote(note.id).data?.title ?? note.title
+  const latest = useNote(note.id).data
+  const savedTitle = latest?.title ?? note.title
+  // 폴더에서 읽어 온 노트(docs #63)는 이 앱에서 고칠 수 없다. 제목·본문·주제를 막고 출처를 보인다
+  const source = latest ?? note
+  const readOnly = source.readOnly === true
   const [title, setTitle] = useState(note.title)
   // 본문 편집기는 자기 원문을 스스로 들고 있다. 다른 곳의 내용을 불러오면 key를 바꿔 새로 만든다.
   const [bodyDoc, setBodyDoc] = useState({ key: 0, text: note.body })
@@ -118,6 +124,17 @@ export function NoteEditor({
     // 지금 노트의 저장된 version과 비교해, 분석한 뒤 저장된 적이 있으면 강조하지 않는다
     showEvidence: (evidence) => bodyRef.current?.showEvidence(evidence, saver.getVersion()) ?? null,
   }))
+  // 읽기 전용 노트는 다시 연결(동기화)로만 바뀐다. 새 본문을 받으면 편집기를 그 내용으로 다시 만든다
+  const [shownVersion, setShownVersion] = useState(note.version)
+  if (readOnly && latest && latest.version !== shownVersion) {
+    setShownVersion(latest.version)
+    setTitle(latest.title)
+    setBodyDoc((prev) => ({ key: prev.key + 1, text: latest.body }))
+  }
+  // 근거 강조가 새 본문의 version으로 비교하도록 저장기도 맞춘다 (읽기 전용이라 저장할 내용은 없다)
+  useEffect(() => {
+    if (readOnly && latest && latest.version !== saver.getVersion()) saver.loadServerVersion(latest)
+  }, [readOnly, latest, saver])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -199,13 +216,15 @@ export function NoteEditor({
     if (!bridge) return
     const target: InsertTarget = {
       noteId: note.id,
+      // 읽기 전용 노트에는 카드를 넣지 않는다. 패널은 끌기를 막고 버튼으로 답을 받는다
+      ...(readOnly && { readOnly: true }),
       boundaries: () => bodyRef.current?.boundaries() ?? [],
       describe: (pos) => bodyRef.current?.describeBoundary(pos) ?? null,
       showIndicator: (pos, scroll) => bodyRef.current?.showInsertIndicator(pos, scroll),
       insert: async (pos, markdown) => {
         const body = bodyRef.current
-        // 저장이 멈춰 있으면 넣어도 저장되지 않는다. 넣지 않는다
-        if (!body || !saver.canSave()) return { ok: false, reason: 'stuck' }
+        // 저장이 멈춰 있으면 넣어도 저장되지 않는다. 읽기 전용 노트에도 넣지 않는다
+        if (!body || readOnly || !saver.canSave()) return { ok: false, reason: 'stuck' }
         body.insertBlock(pos, markdown)
         const result = await saver.saveNow()
         if (result.ok) return { ok: true }
@@ -218,7 +237,7 @@ export function NoteEditor({
     }
     bridge.setTarget(target)
     return () => bridge.setTarget(null, target)
-  }, [bridge, note.id, saver])
+  }, [bridge, note.id, saver, readOnly])
 
   // 노트를 떠날 때 남은 입력을 바로 저장한다.
   useEffect(() => () => saver.flush(), [saver])
@@ -278,7 +297,7 @@ export function NoteEditor({
       },
       onError: (e) => {
         setConfirmingDelete(false)
-        // NOTE_DELETE_BLOCKED: AI 근거가 연결된 노트. 서버 문구를 그대로 보이고 노트는 둔다.
+        // 서버는 근거로 쓰인 노트도 지우게 한다. 아직 NOTE_DELETE_BLOCKED(409)를 내는 서버면 그 문구를 그대로 보이고 노트는 둔다.
         toast('error', `노트를 삭제하지 못했습니다. ${e.message}`)
       },
     })
@@ -292,7 +311,7 @@ export function NoteEditor({
     <article className={styles.editor}>
       <header className={styles.topBar}>
         <nav className={styles.breadcrumb} aria-label="노트 위치">
-          <TopicDropdown noteId={note.id} />
+          <TopicDropdown noteId={note.id} readOnly={readOnly} />
           <span className={styles.breadcrumbSeparator} aria-hidden>
             ›
           </span>
@@ -361,11 +380,15 @@ export function NoteEditor({
             />
           )}
 
+          {readOnly && <LinkedNoteNotice note={source} />}
+
           <div className={styles.titleField}>
             <input
               className={styles.title}
               value={title}
+              readOnly={readOnly || undefined}
               onChange={(e) => {
+                if (readOnly) return
                 setTitle(e.target.value)
                 edit({ title: e.target.value })
               }}
@@ -381,16 +404,18 @@ export function NoteEditor({
               aria-label="제목"
               aria-invalid={titleError !== null}
               aria-describedby={titleError ? 'title-error' : undefined}
-              autoFocus={isNew}
+              autoFocus={isNew && !readOnly}
             />
             {titleError && <FieldError id="title-error" message={titleError} />}
           </div>
 
           <MarkdownEditor
-            key={bodyDoc.key}
+            key={`${bodyDoc.key}:${readOnly}`}
             ref={bodyRef}
             initialValue={bodyDoc.text}
+            readOnly={readOnly || undefined}
             onChange={(text, inserted) => {
+              if (readOnly) return
               // 본문이 바뀌면 전에 배운 내용 창을 닫는다
               closeReminder()
               routeBodyChange(text, inserted, {
@@ -399,12 +424,12 @@ export function NoteEditor({
               })
             }}
             onRecommendationDrop={(id, pos) => bridge?.drop(id, pos)}
-            acceptsRecommendationDrop={() => bridge?.acceptsDrop(note.id) ?? false}
+            acceptsRecommendationDrop={() => !readOnly && (bridge?.acceptsDrop(note.id) ?? false)}
             onOpenNote={onOpenNote}
             onOpenReminder={(mark, anchor) => openReminderAt(mark.keywordKey, anchor)}
             placeholder="내용을 입력하세요"
             ariaLabel="본문"
-            autoFocus={!isNew}
+            autoFocus={!isNew && !readOnly}
           />
           {openReminder && (
             <ReminderPopover
@@ -424,15 +449,53 @@ export function NoteEditor({
       </div>
 
       {confirmingDelete && (
-        <ConfirmDialog
-          title={`'${savedTitle}' 노트를 삭제할까요?`}
-          description="삭제한 노트는 되돌릴 수 없습니다."
-          confirmLabel="삭제"
+        <NoteDeleteDialog
+          title={savedTitle}
+          usedAsEvidence={isEvidenceOfOpenRecommendation(
+            qc.getQueryData<OpenRecommendationList>(keys.openRecommendations)?.recommendations,
+            note.id,
+          )}
           pending={remove.isPending}
           onCancel={() => setConfirmingDelete(false)}
           onConfirm={deleteNote}
         />
       )}
     </article>
+  )
+}
+
+/**
+ * 폴더에서 읽어 온 노트의 출처와 안내 (docs #63 "노트의 출처와 읽기 전용").
+ * 바깥 파일이 사라졌거나 연결을 끊고 남긴 노트면 그 사실을 먼저 알린다
+ */
+export function LinkedNoteNotice({ note }: { note: Note }) {
+  const path = note.externalPath ?? ''
+  if (note.externalMissing) {
+    return (
+      <Banner
+        className="keep-all"
+        kind="alert"
+        title="연결한 폴더에서 이 파일이 보이지 않습니다"
+        description={`${path} · 마지막으로 다시 연결했을 때 파일이 없었습니다. 노트와 분석 결과는 그대로 둡니다.`}
+      />
+    )
+  }
+  if (!note.linkId) {
+    return (
+      <Banner
+        className="keep-all"
+        kind="info"
+        title="연결을 끊고 남긴 노트입니다"
+        description={`${path} · 폴더에서 읽어 온 노트라 여기서는 고칠 수 없습니다.`}
+      />
+    )
+  }
+  return (
+    <Banner
+      className="keep-all"
+      kind="info"
+      title="폴더에서 읽어 온 노트입니다"
+      description={`${path} · 여기서는 고칠 수 없습니다. 원래 쓰던 앱에서 고친 뒤 다시 연결하면 반영됩니다.`}
+    />
   )
 }

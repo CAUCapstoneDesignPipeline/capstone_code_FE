@@ -24,7 +24,7 @@ afterEach(async () => {
 function render(qc: QueryClient) {
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
-      <AuthContext.Provider value={{ user, logout: async () => {} }}>
+      <AuthContext.Provider value={{ user, logout: async () => {}, accountDeleted: () => {} }}>
         <App />
       </AuthContext.Provider>
     </QueryClientProvider>,
