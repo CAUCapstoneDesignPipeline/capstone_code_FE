@@ -84,13 +84,33 @@ export function cardsForNote(
 export function noteCardLimitOf(
   list: Pick<OpenRecommendationList, 'noteCardLimit'> | undefined,
 ): number {
+  return receivedNoteCardLimit(list) ?? MAX_VISIBLE_RECOMMENDATIONS
+}
+
+/** 서버가 준 noteCardLimit. 없거나 계약 범위(1~5) 밖이면 null (connections_home이 꺼진 계정) */
+export function receivedNoteCardLimit(
+  list: Pick<OpenRecommendationList, 'noteCardLimit'> | undefined,
+): number | null {
   const limit = list?.noteCardLimit
   return typeof limit === 'number' &&
     Number.isInteger(limit) &&
     limit >= 1 &&
     limit <= MAX_VISIBLE_RECOMMENDATIONS
     ? limit
-    : MAX_VISIBLE_RECOMMENDATIONS
+    : null
+}
+
+/**
+ * 노트 패널이 실제로 쓰는 묶음 수. noteCardLimit을 받은 계정이 "더 보기"를 눌렀으면 한도 없이 모두 보인다
+ * (docs api/rules.md "노트별 카드 장수와 순서": 넘는 묶음은 "더 보기"에 둔다). 받지 않은 계정은 moreShown과 무관하게 5다
+ */
+export function panelCardLimit(
+  list: Pick<OpenRecommendationList, 'noteCardLimit'> | undefined,
+  moreShown: boolean,
+): number {
+  const limit = receivedNoteCardLimit(list)
+  if (limit === null) return MAX_VISIBLE_RECOMMENDATIONS
+  return moreShown ? Infinity : limit
 }
 
 /**
