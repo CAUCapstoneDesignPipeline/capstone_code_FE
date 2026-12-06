@@ -18,5 +18,5 @@ export function isEvidenceOfOpenRecommendation(
 export function noteDeleteDescription(usedAsEvidence: boolean): string {
   return usedAsEvidence
     ? `${BASE} 이 노트는 추천의 근거로 쓰였습니다. 삭제하면 그 추천은 근거를 잃습니다.`
-    : `${BASE} 이 노트가 추천의 근거로 쓰였다면, 삭제하면 그 추천은 근거를 잃습니다.`
+    : `${BASE} 추천의 근거로 쓰인 노트라면 그 추천은 근거를 잃습니다.`
 }

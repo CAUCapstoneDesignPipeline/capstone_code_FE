@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { CandidateCountBadge, CountBadge } from './Badge'
+import { CandidateCountBadge, CountBadge, MissingBadge } from './Badge'
 
 describe('숫자 배지', () => {
   it('까만 배지는 화면 낭독기에 "확인할 연결 N개"로 읽히고 브라우저 기본 툴팁을 쓰지 않는다', () => {
@@ -16,5 +16,13 @@ describe('숫자 배지', () => {
     expect(renderToStaticMarkup(<CountBadge count={4} />)).toMatch(
       /^<span class="[^"]+">4<\/span>$/,
     )
+  })
+})
+
+describe('사라진 노트 배지', () => {
+  it('글자로 보이고 화면 낭독기에는 뜻을 풀어 읽힌다', () => {
+    const html = renderToStaticMarkup(<MissingBadge />)
+    expect(html).toContain('<span aria-hidden="true">사라짐</span>')
+    expect(html).toContain('연결한 폴더에서 이 파일이 보이지 않음')
   })
 })

@@ -32,6 +32,7 @@ export function DisconnectLinkDialogView(props: ViewProps) {
   const { link, notes, onNotesChange, pending, error, onConfirm, onCancel } = props
   return (
     <ConfirmDialog
+      className="keep-all"
       title={disconnectTitle(link)}
       description={disconnectDescription(link)}
       confirmLabel={disconnectButton(notes)}
@@ -50,7 +51,11 @@ export function DisconnectLinkDialogView(props: ViewProps) {
               className={styles.choice}
               onClick={() => onNotesChange(choice.value)}
             >
-              <Icon name={notes === choice.value ? 'check' : 'dot'} />
+              {notes === choice.value ? (
+                <Icon name="check" />
+              ) : (
+                <span aria-hidden className={styles.choiceEmpty} />
+              )}
               <span className={styles.choiceText}>
                 {choice.label}
                 <span className={styles.choiceDetail}>{choice.detail(link)}</span>

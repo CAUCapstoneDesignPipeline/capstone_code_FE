@@ -149,6 +149,9 @@ describe('연결 끊기 확인 창', () => {
     expect(html).toContain('읽기 전용으로 남고')
     expect(html).toContain('되돌릴 수 없고')
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>.*?남기기/)
+    // 고르지 않은 쪽은 점이 아니라 빈 동그라미라 선택 표시로 읽히지 않는다
+    expect(html).not.toContain('Icon/dot')
+    expect(html.match(/Icon\/check/g)).toHaveLength(1)
   })
 
   it('처음에는 남기는 쪽이 골라져 있고, 고른 처리에 따라 버튼 문구가 바뀐다', () => {

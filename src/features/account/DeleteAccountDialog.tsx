@@ -35,6 +35,7 @@ export function DeleteAccountDialogView(props: ViewProps) {
   }
   return (
     <ConfirmDialog
+      className="keep-all"
       title={DELETE_ACCOUNT_TITLE}
       description={DELETE_ACCOUNT_DESCRIPTION}
       pending={pending}

@@ -27,6 +27,7 @@ export function TopicDropdown({ noteId, readOnly }: { noteId: string; readOnly?:
       }
       // 폴더에서 읽어 온 노트는 옮길 수 없다 (409 NOTE_READ_ONLY)
       disabled={move.isPending || readOnly}
+      fixed={readOnly}
       onChange={(topicId, name) => {
         if (topicId === current) return
         move.mutate(

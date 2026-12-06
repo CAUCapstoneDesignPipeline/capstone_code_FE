@@ -82,7 +82,7 @@ export function FolderLinkDialog({ onClose, onOpenImport }: Props) {
   return (
     <dialog
       ref={ref}
-      className={importStyles.dialog}
+      className={`${importStyles.dialog} keep-all`}
       aria-labelledby="folder-link-title"
       onCancel={(e) => {
         e.preventDefault()

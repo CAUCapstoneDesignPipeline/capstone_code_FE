@@ -1,6 +1,6 @@
 import { useCallback, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { Topic } from '../../api'
-import { CandidateCountBadge, CountBadge } from '../../components/Badge'
+import { CandidateCountBadge, CountBadge, MissingBadge } from '../../components/Badge'
 import { ContextMenu } from '../../components/ContextMenu'
 import { Icon } from '../../components/Icon'
 import { TopicMark } from '../../components/TopicMark'
@@ -346,6 +346,7 @@ function NoteList({
           >
             <Icon name="note" />
             <span className={styles.label}>{n.title}</span>
+            {n.externalMissing && <MissingBadge />}
             {(waitingByNote?.get(n.id) ?? 0) > 0 && (
               <CandidateCountBadge count={waitingByNote!.get(n.id)!} />
             )}
