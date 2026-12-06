@@ -1,0 +1,318 @@
+// PDF 가져오기 (docs #63 제안: PDF 텍스트 변환). 기존 가져오기 계약(올리기 → 변환 → 결과 확인 → 확정)을 그대로 쓴다.
+// 화면에 쓰는 문구, 오류 분기(error.code), 쪽 상태 묶기, 확정 요청을 이곳에 모은다.
+import {
+  isApiError,
+  type ConversionConfirmation,
+  type ConversionConfirmed,
+  type ConversionJob,
+  type ConversionPage,
+  type ConversionResult,
+} from '../../api'
+import { checkName, NOTE_TITLE_MAX, normalizeName, UNTITLED } from '../../lib/names'
+import { Sha256 } from '../folderLink/sha256'
+import { numberedTitle } from './markdownImport'
+
+/** 올릴 수 있는 크기 (10MiB)와 쪽 수. 서버가 같은 한도로 413 UPLOAD_LIMIT_EXCEEDED를 낸다 */
+export const PDF_MAX_BYTES = 10 * 1024 * 1024
+export const PDF_MAX_PAGES = 20
+/** 확정할 수 있는 본문 길이 (코드 포인트) */
+export const PDF_TEXT_MAX = 50_000
+
+export const PDF_ACCEPT = '.pdf,application/pdf'
+export const PDF_UNSUPPORTED_LINE = '손글씨나 스캔한 PDF는 글자를 읽지 못해 지원하지 않습니다.'
+export const PDF_LIMIT_LINE = `한 번에 파일 하나, 10MB와 ${PDF_MAX_PAGES}쪽까지`
+export const PDF_SEND_NOTICE = '분석할 때 노트의 문장이 외부 AI 모델 제공 회사로 전송됩니다.'
+
+/** 파일을 고를 때 걸러 낸다. 통과하면 null, 아니면 화면에 보일 이유 (서버도 같은 검사를 한다) */
+export function pdfFileProblem(file: { name: string; type: string; size: number }): string | null {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+  if (!isPdf) return 'PDF 파일만 올릴 수 있습니다.'
+  if (file.size === 0) return '빈 파일입니다.'
+  if (file.size > PDF_MAX_BYTES) return '파일이 10MB를 넘어 올릴 수 없습니다.'
+  return null
+}
+
+/** 파일 이름에서 확장자를 뗀 것을 노트 제목의 처음 값으로 한다 */
+export function pdfTitle(fileName: string): string {
+  const title = normalizeName(fileName.replace(/\.pdf$/i, '').replaceAll('/', '-'))
+  if (!title) return UNTITLED
+  const chars = [...title]
+  return chars.length <= NOTE_TITLE_MAX ? title : chars.slice(0, NOTE_TITLE_MAX).join('').trim()
+}
+
+/** 서버가 거절한 이유를 화면 문구로 (올리기·변환 시작). error.code로 가른다 */
+export function pdfUploadErrorMessage(e: unknown): string {
+  if (isApiError(e, 'UPLOAD_LIMIT_EXCEEDED'))
+    return `파일이 한도를 넘었습니다. 10MB, ${PDF_MAX_PAGES}쪽까지 올릴 수 있으니 나눠서 올려 주세요.`
+  if (isApiError(e, 'UNSUPPORTED_FILE_TYPE'))
+    return '읽을 수 없는 파일입니다. PDF가 아니거나 파일이 손상되었을 수 있습니다.'
+  if (isApiError(e, 'CONVERSION_UNAVAILABLE'))
+    return '지금은 PDF를 가져올 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
+  if (isApiError(e, 'NETWORK_ERROR')) return '서버에 닿지 못했습니다. 연결을 확인해 주세요.'
+  return `올리지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
+}
+
+/** 변환이 실패했을 때의 안내. 제목과 설명을 따로 둔다 */
+export interface PdfFailure {
+  title: string
+  description: string
+}
+
+/** 작업이 failed·cancelled로 끝났을 때의 안내 (errorCode로 가른다) */
+export function pdfFailure(job: Pick<ConversionJob, 'status' | 'errorCode'>): PdfFailure {
+  const code = job.status === 'cancelled' ? 'CANCELLED' : job.errorCode
+  switch (code) {
+    case 'NO_TEXT':
+      return {
+        title: '글자를 읽을 수 없는 파일입니다',
+        description: `${PDF_UNSUPPORTED_LINE} 글자를 선택할 수 있는 PDF를 올려 주세요.`,
+      }
+    case 'TEXT_LIMIT':
+      return {
+        title: '글이 너무 깁니다',
+        description: `글자 수가 한도(${PDF_TEXT_MAX.toLocaleString('ko-KR')}자)를 넘었습니다. PDF를 나눠서 올려 주세요.`,
+      }
+    case 'TIMEOUT':
+      return {
+        title: '시간이 너무 오래 걸렸습니다',
+        description: '변환이 끝나지 않아 멈췄습니다. 쪽 수를 줄여 다시 올려 주세요.',
+      }
+    case 'UNAVAILABLE':
+      return {
+        title: '지금은 변환할 수 없습니다',
+        description: '변환 서버가 바쁩니다. 잠시 뒤 다시 시도해 주세요.',
+      }
+    case 'CANCELLED':
+      return { title: '변환이 취소되었습니다', description: '다른 파일로 다시 시도할 수 있습니다.' }
+    default:
+      return {
+        title: 'PDF에서 글을 뽑지 못했습니다',
+        description: '파일에 문제가 있거나 서버에 일이 생겼습니다. 다시 시도해 주세요.',
+      }
+  }
+}
+
+/** 변환 상태 조회 자체가 실패했을 때 */
+export function pdfPollErrorMessage(e: unknown): string {
+  if (isApiError(e, 'NOT_FOUND'))
+    return '변환 작업을 찾을 수 없습니다. 보관 기간이 지났을 수 있으니 다시 올려 주세요.'
+  if (isApiError(e, 'NETWORK_ERROR')) return '서버에 닿지 못했습니다. 연결을 확인해 주세요.'
+  return `변환 상태를 확인하지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
+}
+
+/** 끝난 변환의 결과를 받지 못했을 때 */
+export function pdfResultErrorMessage(e: unknown): string {
+  if (isApiError(e, 'CONVERSION_CONFLICT') || isApiError(e, 'NOT_FOUND'))
+    return '변환 결과를 찾을 수 없습니다. 보관 기간이 지났을 수 있으니 다시 올려 주세요.'
+  if (isApiError(e, 'NETWORK_ERROR')) return '서버에 닿지 못했습니다. 연결을 확인해 주세요.'
+  return `뽑은 글을 불러오지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
+}
+
+/** 쪽을 같은 상태끼리 이어서 묶은 한 줄: "1–4쪽 글을 뽑았습니다" */
+export interface PageRun {
+  from: number
+  to: number
+  status: ConversionPage['status']
+  errorCode: string | null
+}
+
+/** 쪽 번호 순서대로 같은 상태(와 오류 코드)가 이어지는 쪽을 한 줄로 묶는다 */
+export function groupPages(pages: readonly ConversionPage[]): PageRun[] {
+  const runs: PageRun[] = []
+  for (const p of [...pages].sort((a, b) => a.page - b.page)) {
+    const last = runs.at(-1)
+    if (
+      last &&
+      last.status === p.status &&
+      last.errorCode === p.errorCode &&
+      last.to + 1 === p.page
+    )
+      last.to = p.page
+    else runs.push({ from: p.page, to: p.page, status: p.status, errorCode: p.errorCode })
+  }
+  return runs
+}
+
+/** "3쪽", "1–4쪽" */
+export function pageRange(run: Pick<PageRun, 'from' | 'to'>): string {
+  return run.from === run.to ? `${run.from}쪽` : `${run.from}–${run.to}쪽`
+}
+
+/** 쪽 묶음의 설명 */
+export function pageRunLabel(run: PageRun): string {
+  if (run.status === 'converted') return '글을 뽑았습니다'
+  if (run.errorCode === 'TEXT_LIMIT') return '글자 수 한도를 넘어 넣지 못했습니다'
+  if (run.errorCode === 'NO_TEXT' || run.status === 'unreadable')
+    return '글자가 없어 넣지 않았습니다'
+  return '글을 뽑지 못했습니다'
+}
+
+/** 뽑은 글에 들어가지 못한 쪽에 대한 안내. 모두 들어갔으면 null */
+export function pageProblemNotice(pages: readonly ConversionPage[]): string | null {
+  const limit = pages.filter((p) => p.errorCode === 'TEXT_LIMIT')
+  const empty = pages.filter((p) => p.status !== 'converted' && p.errorCode !== 'TEXT_LIMIT')
+  const lines: string[] = []
+  if (limit.length > 0) {
+    const first = Math.min(...limit.map((p) => p.page))
+    lines.push(
+      `글자 수 한도(${PDF_TEXT_MAX.toLocaleString('ko-KR')}자)를 넘어 ${first}쪽부터는 넣지 못했습니다. 나머지는 PDF를 나눠 다시 올려 주세요.`,
+    )
+  }
+  if (empty.length > 0) lines.push('글자가 없는 쪽은 넣지 않았습니다.')
+  return lines.length > 0 ? lines.join(' ') : null
+}
+
+/** "20쪽 중 18쪽에서 글을 뽑았습니다" */
+export function pageSummary(pages: readonly ConversionPage[]): string {
+  const read = pages.filter((p) => p.status === 'converted').length
+  return `${pages.length}쪽 중 ${read}쪽에서 글을 뽑았습니다`
+}
+
+const encoder = new TextEncoder()
+
+/** 확정할 본문의 SHA-256. 서버가 NFC로 맞춘 본문과 대조하므로 같은 NFC 글을 해시한다 */
+export function markdownSha256(markdown: string): string {
+  return new Sha256().update(encoder.encode(markdown.normalize('NFC'))).hex()
+}
+
+export function textLength(text: string): number {
+  let n = 0
+  for (const _ of text.normalize('NFC')) n++
+  return n
+}
+
+/** 노트를 만들기 전에 입력을 검사한다. 맞으면 null */
+export function checkPdfNoteInput(title: string, markdown: string): string | null {
+  const titleProblem = checkName(title, '제목', NOTE_TITLE_MAX)
+  if (titleProblem) return titleProblem
+  if (markdown.trim() === '') return '본문이 비어 있습니다.'
+  if (textLength(markdown) > PDF_TEXT_MAX)
+    return `본문은 ${PDF_TEXT_MAX.toLocaleString('ko-KR')}자까지 쓸 수 있습니다.`
+  return null
+}
+
+/** 확정 요청의 실패를 화면 문구로. 제목이 겹친 것은 field로 구분한다 */
+export function pdfConfirmError(e: unknown): { field: 'title' | null; message: string } {
+  if (isApiError(e, 'NOTE_TITLE_TAKEN'))
+    return {
+      field: 'title',
+      message: '같은 주제에 같은 제목의 노트가 있습니다. 제목을 바꿔 주세요.',
+    }
+  if (isApiError(e, 'CONVERSION_CONFLICT'))
+    return {
+      field: null,
+      message: '변환 결과가 바뀌었거나 이미 처리되었습니다. 처음부터 다시 시도해 주세요.',
+    }
+  if (isApiError(e, 'NOT_FOUND'))
+    return {
+      field: null,
+      message: '변환 결과나 주제를 찾을 수 없습니다. 보관 기간이 지났을 수 있습니다.',
+    }
+  if (isApiError(e, 'VALIDATION_FAILED'))
+    return { field: null, message: '제목이나 본문이 올바르지 않습니다. 확인해 주세요.' }
+  if (isApiError(e, 'NETWORK_ERROR'))
+    return { field: null, message: '서버에 닿지 못했습니다. 연결을 확인해 주세요.' }
+  return {
+    field: null,
+    message: `노트를 만들지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim(),
+  }
+}
+
+/** 같은 제목을 그 사이 다른 곳에서 만들었을 때 다음 번호로 다시 시도하는 횟수 */
+const TITLE_RETRIES = 3
+
+export interface ConfirmDeps {
+  /** 주제(null이면 미분류)에 있는 노트 제목들 */
+  fetchTitles: (topicId: string | null) => Promise<ReadonlySet<string>>
+  confirm: (conversionId: string, input: ConversionConfirmation) => Promise<ConversionConfirmed>
+  /** 요청마다 새 멱등 키 */
+  newKey: () => string
+}
+
+export interface PdfNoteInput {
+  conversionId: string
+  resultRevision: number
+  title: string
+  topicId: string | null
+  markdown: string
+}
+
+/**
+ * 변환 결과로 노트를 만든다. 같은 주제에 같은 제목이 있으면 " (1)", " (2)"를 붙이고(여러 파일 가져오기와 같다),
+ * 그 사이 겹치면 다음 번호로 다시 보낸다. 번호를 붙였으면 renamed가 true다. 다른 오류는 그대로 던진다
+ */
+export async function createNoteFromConversion(
+  deps: ConfirmDeps,
+  input: PdfNoteInput,
+): Promise<{ confirmed: ConversionConfirmed; title: string; renamed: boolean }> {
+  const base = normalizeName(input.title)
+  const markdown = input.markdown.normalize('NFC')
+  const taken = new Set(await deps.fetchTitles(input.topicId))
+  for (let attempt = 0; ; attempt++) {
+    const title = numberedTitle(base, taken)
+    try {
+      const confirmed = await deps.confirm(input.conversionId, {
+        expectedResultRevision: input.resultRevision,
+        idempotencyKey: deps.newKey(),
+        title,
+        topicId: input.topicId,
+        markdown,
+        expectedMarkdownSha256: markdownSha256(markdown),
+      })
+      return { confirmed, title, renamed: title !== base }
+    } catch (e) {
+      if (isApiError(e, 'NOTE_TITLE_TAKEN') && attempt < TITLE_RETRIES) {
+        taken.add(title)
+        continue
+      }
+      throw e
+    }
+  }
+}
+
+/** 노트를 만든 결과 */
+export interface PdfDone {
+  noteId: string
+  title: string
+  /** 같은 제목이 있어 번호를 붙였는지 */
+  renamed: boolean
+  topicName: string
+}
+
+/** 화면이 지금 어느 단계인지. 훅이 모은 상태에서 정한다 */
+export type PdfPhase =
+  | { kind: 'pick'; error: string | null }
+  | { kind: 'uploading' }
+  | { kind: 'converting'; status: 'queued' | 'running' }
+  | { kind: 'failed'; failure: PdfFailure }
+  | { kind: 'pollError'; message: string }
+  | { kind: 'loadingResult' }
+  | { kind: 'review'; result: ConversionResult }
+  | ({ kind: 'done' } & PdfDone)
+
+export interface PdfFlowState {
+  /** 파일을 올리고 변환을 시작하는 중 */
+  uploading: boolean
+  /** 올리기·시작의 실패 문구 */
+  uploadError: string | null
+  conversionId: string | null
+  job: { data: ConversionJob | undefined; error: unknown }
+  result: { data: ConversionResult | undefined; error: unknown }
+  done: PdfDone | null
+}
+
+export function pdfPhase(s: PdfFlowState): PdfPhase {
+  if (s.done) return { kind: 'done', ...s.done }
+  if (s.uploading) return { kind: 'uploading' }
+  if (s.conversionId === null) return { kind: 'pick', error: s.uploadError }
+  if (s.job.error && !s.job.data)
+    return { kind: 'pollError', message: pdfPollErrorMessage(s.job.error) }
+  const job = s.job.data
+  if (!job || job.status === 'queued') return { kind: 'converting', status: 'queued' }
+  if (job.status === 'running') return { kind: 'converting', status: 'running' }
+  if (job.status === 'failed' || job.status === 'cancelled')
+    return { kind: 'failed', failure: pdfFailure(job) }
+  if (s.result.data) return { kind: 'review', result: s.result.data }
+  if (s.result.error) return { kind: 'pollError', message: pdfResultErrorMessage(s.result.error) }
+  return { kind: 'loadingResult' }
+}

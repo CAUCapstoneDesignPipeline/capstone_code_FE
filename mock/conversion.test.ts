@@ -180,6 +180,38 @@ describe('--conversion', () => {
     }
   })
 
+  it('이름에 실패·시간초과가 든 PDF는 그 이유로 변환이 실패한다', async () => {
+    await start({ conversion: true })
+    for (const [name, errorCode] of [
+      ['실패하는 파일.pdf', 'CONVERSION_FAILED'],
+      ['timeout.pdf', 'TIMEOUT'],
+    ] as const) {
+      const receipt = await upload(pdf([LONG]), name)
+      const started = await call('POST', '/conversions', {
+        fileId: receipt.data.fileId,
+        idempotencyKey: name,
+      })
+      const job = await settle(started.data.id)
+      expect(job).toMatchObject({ status: 'failed', errorCode, resultRevision: null })
+      expect(code(await call('GET', `/conversions/${job.id}/result`))).toBe('CONVERSION_CONFLICT')
+    }
+  })
+
+  it('쪽 객체가 압축 안에 있는 PDF는 쪽 트리의 /Count로 쪽 수를 센다', async () => {
+    await start({ conversion: true })
+    const tree = '%PDF-1.5\n3 0 obj\n<< /Type /Pages /Kids [4 0 R] /Count 7 >>\nendobj\n%%EOF'
+    const receipt = await upload(tree, '압축된 강의.pdf')
+    expect(receipt.data.pageCount).toBe(7)
+    const job = await settle(
+      (await call('POST', '/conversions', { fileId: receipt.data.fileId, idempotencyKey: 'z' }))
+        .data.id,
+    )
+    const result = (await call('GET', `/conversions/${job.id}/result`)).data
+    expect(result.pages).toHaveLength(7)
+    const over = await upload(tree.replace('/Count 7', '/Count 21'), '많은 쪽.pdf')
+    expect([over.status, code(over)]).toEqual([413, 'UPLOAD_LIMIT_EXCEEDED'])
+  })
+
   it('50,000자를 넘으면 넘치는 쪽부터 TEXT_LIMIT이고 앞 쪽까지만 담는다', async () => {
     await start({ conversion: true })
     const page = '가'.repeat(30_000)

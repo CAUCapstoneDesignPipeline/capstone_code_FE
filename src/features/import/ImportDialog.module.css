@@ -54,6 +54,17 @@
   background: var(--color-surface-selected);
 }
 
+/* PDF 입구: 옅은 면 위에 설명과 버튼. 변환을 쓸 수 있는 서버에서만 나온다 */
+.pdfEntrance {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+}
+
 .section {
   display: flex;
   flex-direction: column;

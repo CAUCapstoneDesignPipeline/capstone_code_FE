@@ -1,0 +1,73 @@
+/* PDF 가져오기 (docs #63 제안): 대화 상자 틀은 ImportDialog.module.css를 쓰고 이 파일에는 그 밖의 모양만 둔다 */
+
+/* 확인 단계는 내용이 길어 대화 상자 안에서 이 영역만 스크롤한다 */
+.body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: var(--space-16);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 쪽 상태: 옅은 면 위에 쪽 범위와 설명. 상태는 아이콘과 글자로만 구분한다 */
+.pageRuns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+  list-style: none;
+}
+
+.pageRun {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  font: var(--text-ui-body-sm);
+}
+
+.pageRange {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 뽑은 글: 고칠 수 있는 입력칸. 사이드바 입력칸과 같은 테두리 */
+.text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 180px;
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+  resize: vertical;
+}
+
+.titleInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-4) var(--space-12);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+}
+
+.text:focus,
+.titleInput:focus {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -1px;
+}
+
+.text:disabled,
+.titleInput:disabled {
+  color: var(--color-ink-muted);
+}
