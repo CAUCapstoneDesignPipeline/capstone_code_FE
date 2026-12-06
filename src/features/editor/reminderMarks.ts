@@ -173,19 +173,28 @@ export function reminderMarks(state: EditorState): ReminderMark[] {
   return out
 }
 
+/** 표시를 누른 클릭이 작은 창을 여는지: 왼쪽 버튼을 수정 키 없이, 글을 고르지 않은 채 눌렀을 때만 연다 */
+export function opensReminder(
+  event: Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>,
+  selectionEmpty: boolean,
+): boolean {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return false
+  }
+  return selectionEmpty
+}
+
 /**
- * 표시를 그냥 클릭하면(수정 키 없이, 글을 고르지 않고) onOpen을 부른다. 커서는 평소처럼 옮겨진다
+ * 표시를 그냥 클릭하면(opensReminder) onOpen을 부른다. 커서는 평소처럼 옮겨진다
  * (기본 동작을 막지 않는다). 창을 여는 것뿐이라 포커스는 편집기에 그대로 둔다.
  */
 function openOnClick(onOpen: (mark: ReminderMark, anchor: ReminderAnchor) => void) {
   return EditorView.domEventHandlers({
     click(event, view) {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-        return false
-      }
+      if (!opensReminder(event, view.state.selection.main.empty)) return false
       const target = event.target instanceof Element ? event.target : null
       const key = target?.closest('.cm-reminder')?.getAttribute('data-reminder-key')
-      if (!key || !view.state.selection.main.empty) return false
+      if (!key) return false
       const mark = reminderMarks(view.state).find((m) => m.keywordKey === key)
       const coords = mark && view.coordsAtPos(mark.from, 1)
       if (!mark || !coords) return false

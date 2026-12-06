@@ -6,6 +6,7 @@ import { useTopics } from '../../data/queries'
 import type { TopicColorKey } from '../../lib/topicColors'
 import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import styles from './ReminderPopover.module.css'
+import { reminderKeyAction } from './reminderFlow'
 import type { ReminderAnchor } from './reminderMarks'
 
 /** 작은 창의 머리 문구 (계약 Reminder.timing: earlier · unknown) */
@@ -124,16 +125,18 @@ export function ReminderPopover({
     }
     function onKeyDown(e: KeyboardEvent) {
       const inside = ref.current?.contains(document.activeElement) ?? false
-      if (e.key === 'Escape') {
-        if (inside) editorRef.current.restoreFocus()
+      const action = reminderKeyAction(e, {
+        editor: editorRef.current.hasFocus(),
+        inside,
+        onFirstButton: inside && document.activeElement === buttons()[0],
+      })
+      if (action === 'close' || action === 'closeToEditor') {
+        if (action === 'closeToEditor') editorRef.current.restoreFocus()
         onClose()
-        return
-      }
-      if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return
-      if (!e.shiftKey && editorRef.current.hasFocus()) {
+      } else if (action === 'enterPopover') {
         e.preventDefault()
         buttons()[0]?.focus()
-      } else if (e.shiftKey && inside && document.activeElement === buttons()[0]) {
+      } else if (action === 'backToEditor') {
         e.preventDefault()
         editorRef.current.restoreFocus()
       }

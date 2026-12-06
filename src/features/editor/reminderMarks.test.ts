@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { mathSyntax } from './mathPreview'
 import {
   locateReminders,
+  opensReminder,
   reminderMarking,
   reminderMarks,
   removeReminderMark,
@@ -203,5 +204,34 @@ describe('표시 (StateField)', () => {
       effects: setReminderMarks.of(locateReminders(state, [items[1]], 3, 3)),
     }).state
     expect(texts(next)).toEqual(['Round Robin'])
+  })
+})
+
+describe('표시를 눌러 작은 창을 여는 클릭', () => {
+  const click = (
+    mods: Partial<Record<'meta' | 'ctrl' | 'shift' | 'alt', boolean>> = {},
+    button = 0,
+  ) => ({
+    button,
+    metaKey: mods.meta ?? false,
+    ctrlKey: mods.ctrl ?? false,
+    shiftKey: mods.shift ?? false,
+    altKey: mods.alt ?? false,
+  })
+
+  it('왼쪽 버튼을 수정 키 없이 누르고 고른 글이 없으면 연다', () => {
+    expect(opensReminder(click(), true)).toBe(true)
+  })
+
+  it('글을 고르는 중이면 열지 않는다', () => {
+    expect(opensReminder(click(), false)).toBe(false)
+  })
+
+  it.each(['meta', 'ctrl', 'shift', 'alt'] as const)('%s를 함께 누르면 열지 않는다', (mod) => {
+    expect(opensReminder(click({ [mod]: true }), true)).toBe(false)
+  })
+
+  it.each([1, 2])('왼쪽이 아닌 버튼(%i)은 열지 않는다', (button) => {
+    expect(opensReminder(click({}, button), true)).toBe(false)
   })
 })

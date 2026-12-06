@@ -42,6 +42,7 @@ import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
 import styles from './NoteEditor.module.css'
 import { NoteSaver, type Draft, type SaveStatus } from './noteSaver'
 import { routeBodyChange } from './recommendDrop'
+import { analysisNewlySucceeded, reminderEvent, reminderItemsToDraw } from './reminderFlow'
 import type { ReminderAnchor } from './reminderMarks'
 import { REMINDER_DISMISS_FAILED, ReminderPopover } from './ReminderPopover'
 import { SaveStatusIndicator } from './SaveStatusIndicator'
@@ -141,7 +142,7 @@ export function NoteEditor({
   const closeReminder = useCallback(() => setOpenReminder(null), [])
   // 받은 목록이 바뀌거나 편집기를 새로 만들면 지금 본문에서 위치를 다시 찾는다
   useEffect(() => {
-    const items = reminderData?.items.filter((r) => !dismissedKeys.current.has(r.keywordKey)) ?? []
+    const items = reminderItemsToDraw(reminderData, dismissedKeys.current)
     bodyRef.current?.showReminders(items, reminderData?.noteVersion ?? null, saver.getVersion())
   }, [reminderData, saver, bodyDoc.key, reminderRedraw])
   // 저장 뒤 분석이 끝나면(가장 최근 분석 작업이 새로 성공하면) 다시 조회한다. 노트를 열 때와 창 포커스 복귀 때는 쿼리가 받는다
@@ -152,7 +153,7 @@ export function NoteEditor({
     if (analysis === undefined) return
     const previous = seenJob.current
     seenJob.current = succeededJob
-    if (previous !== undefined && succeededJob !== null && succeededJob !== previous) {
+    if (analysisNewlySucceeded(previous, succeededJob)) {
       void qc.invalidateQueries({ queryKey: keys.noteReminders(note.id) })
     }
   }, [analysis, succeededJob, qc, note.id])
@@ -162,22 +163,12 @@ export function NoteEditor({
     if (!reminder) return
     setOpenReminder({ reminder, anchor })
     // 열람 기록은 실패해도 알리지 않는다
-    recordReminderEvent.mutate({
-      noteId: note.id,
-      sourceNoteId: reminder.source.noteId,
-      keywordKey,
-      type: 'opened',
-    })
+    recordReminderEvent.mutate(reminderEvent(note.id, reminder, 'opened'))
   }
 
   function openReminderSource(reminder: Reminder) {
     closeReminder()
-    recordReminderEvent.mutate({
-      noteId: note.id,
-      sourceNoteId: reminder.source.noteId,
-      keywordKey: reminder.keywordKey,
-      type: 'navigated',
-    })
+    recordReminderEvent.mutate(reminderEvent(note.id, reminder, 'navigated'))
     if (onOpenReminderSource) onOpenReminderSource(reminder.source)
     else onOpenNote?.(reminder.source.noteId)
   }
