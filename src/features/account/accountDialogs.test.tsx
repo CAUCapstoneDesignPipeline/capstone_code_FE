@@ -241,7 +241,13 @@ describe('내보내기 창', () => {
   })
 
   it('네트워크 오류와 만료를 error.code로 가른다', () => {
-    expect(exportErrorMessage(apiError('NETWORK_ERROR'))).toContain('연결하지 못했습니다')
+    expect(
+      exportErrorMessage(new ApiError('NETWORK_ERROR', '서버에 연결할 수 없습니다.', 0)),
+    ).toContain('연결하지 못했습니다')
+    // 받기 시작한 뒤 끊겼다 (서버가 zip을 쓰다 실패하면 오류 본문 없이 끊는다)
+    expect(
+      exportErrorMessage(new ApiError('NETWORK_ERROR', '받는 도중 연결이 끊겼습니다.', 200)),
+    ).toContain('내려받는 도중 연결이 끊겨')
     expect(exportErrorMessage(apiError('UNAUTHENTICATED'))).toContain('로그인')
   })
 })

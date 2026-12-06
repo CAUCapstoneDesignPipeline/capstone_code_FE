@@ -49,6 +49,7 @@ API 주소는 `.env.local`의 `VITE_API_BASE_URL`로 정한다.
   - `npm run mock -- --fail-feedback`면 추천 카드의 답(feedback)이 모두 500 `INTERNAL`이다. 카드를 노트에 끌어다 놓은 뒤 '이해함'을 보내지 못하는 경우(다시 보내기 → 카드 위 안내)를 본다.
   - `npm run mock -- --fail-note-save`면 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL`이다. 카드를 넣은 뒤 저장이 실패하는 경우(카드 위 "아직 저장되지 않았어요" → 다시 시도)를 본다.
   - `npm run mock -- --fail-export`·`--fail-account-delete`면 내보내기·탈퇴가 모두 500 `INTERNAL`이다. 내보내기 창의 실패 안내와 다시 내려받기, 탈퇴가 실패해도 계정이 그대로인지를 본다.
+  - `--cut-export`면 내보내기가 받기 시작한 뒤 중간에 끊긴다(끊긴 받기 안내). `--batch-max-waiting <n>`은 일괄 분석 대기 상한을 줄여 일부만 접수되는 경우를 본다.
   - `npm run mock -- --ai-off`: 지금 BE(AI-off)와 같게 `GET /capabilities`가 모두 `false`이고, 분석 요청은 503 `AI_UNAVAILABLE`, 그래프 경로는 404다. 앱은 이때 분석 상태를 조회하지 않고 패널·그래프 화면에 "아직 사용할 수 없습니다"를 보인다.
 - `npm run mock:prism`: Prism. 계약의 예시 응답만 돌려주고 데이터를 저장하지 않는다. 응답 모양만 확인할 때 쓰고, 오류 응답은 요청 헤더 `Prefer: code=409`처럼 상태 코드를 지정해 받아 본다.
 

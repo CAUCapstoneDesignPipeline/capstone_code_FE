@@ -76,7 +76,8 @@ export interface paths {
         };
         /**
          * getConversion (개발 계약 채택)
-         * @description PDF 텍스트 변환(docs #63, 제안)은 스키마를 바꾸지 않고 errorCode 값 하나를 더 쓴다. 글자를 읽을 수 없는 파일은 status=failed, errorCode=NO_TEXT다(api/rules.md "PDF 텍스트 변환").
+         * @description PDF 텍스트 변환(docs #63, 제안)은 스키마를 바꾸지 않고 errorCode 값 둘을 더 쓴다. 글자를 읽을 수 없는 파일은 status=failed, errorCode=NO_TEXT다.
+         *     글을 읽은 쪽이 하나도 없이 변환 결과 한도를 넘는 파일은 status=failed, errorCode=TEXT_LIMIT다(api/rules.md "PDF 텍스트 변환").
          */
         get: operations["getConversion"];
         put?: never;
@@ -330,7 +331,9 @@ export interface paths {
          *     직접 쓴 노트만 넣는다. includeLinked=true면 연결된 노트(source=folder)도 넣는다. 연결된 노트는 정본이 바깥에 있어 기본으로는 넣지 않는다.
          *     파일은 "주제/하위 주제/제목.md"이고 미분류 노트는 맨 위에 둔다. 내용은 노트 본문 그대로다(UTF-8). 추천·답·분석 결과는 넣지 않는다.
          *     zip 항목의 경로는 '/'로 시작하지 않고 빈 조각과 '.'·'..' 조각이 없다. 못 쓰는 글자, 고치고 나면 비는 이름, Windows 예약 이름, 겹치는 이름을 다루는 순서는 api/rules.md "내보내기"에 있다.
+         *     폴더 경로가 3,000바이트(UTF-8)를 넘게 되는 깊은 주제는 더 들어가지 않고 그 폴더에 함께 둔다.
          *     노트가 하나도 없으면 빈 zip이다. 응답은 Cache-Control: no-store다.
+         *     zip을 쓰는 도중에 실패하면 오류 본문을 덧붙이지 않고 연결을 끊는다. 앱은 끊긴 받기를 실패로 알린다. 보내기 전의 실패는 500이다.
          */
         get: operations["exportAccountNotes"];
         put?: never;
@@ -702,6 +705,7 @@ export interface paths {
          * @description 팀이 쓴 예시 노트 묶음을 이 계정에 복사해 넣는다 (docs #63, 제안). 규칙은 api/rules.md "예시 노트"를 따른다.
          *     넣은 노트는 직접 쓴 노트와 같고(고치고 지울 수 있다) Note·NoteSummary에 example=true가 붙는다. 묶음의 과목마다 최상위 주제를 만들고, 같은 이름의 최상위 주제가 있으면 그 주제에 넣는다.
          *     같은 주제에 같은 제목의 노트가 이미 있으면 그 노트는 넣지 않는다. 이 계정에 예시 노트가 이미 있으면 더 넣지 않고 200으로 지금 수를 준다.
+         *     묶음의 노트가 모두 같은 제목과 겹쳐 하나도 넣지 못한 경우도 200이고 noteCount는 0이다.
          *     분석 작업은 만들지 않는다. 앱이 이어서 POST /analysis/batch를 보낸다. 추천을 미리 만들어 넣지 않는다.
          *     확인 순서는 인증 → 플래그다. 기능 플래그 connections_home이 이 계정에 꺼져 있으면 404다.
          */
@@ -755,9 +759,11 @@ export interface paths {
          * @description 여러 노트의 분석을 한 번에 접수한다 (docs #63, 제안). 폴더를 동기화한 뒤와 예시 노트를 넣은 뒤에 앱이 보낸다. 사용자의 명시 요청이며 서버가 저장만으로 스스로 접수하지는 않는다.
          *     noteIds를 보내지 않으면 이 사용자의 노트 가운데 지금 본문이 분석되지 않았고 대기·진행 중이 아닌 것 전부가 대상이다. 보내면 그 노트들만 본다.
          *     본문이 비었거나 50,000자를 넘는 노트, 지금 본문이 이미 분석된 노트, 이미 대기·진행 중인 노트는 접수하지 않고 넘어간다(오류가 아니다). 다시 보내도 같은 노트가 두 번 들어가지 않는다.
+         *     계정마다 대기·진행 중인 일괄 작업은 서버가 정한 수(시작값 1,000개)까지다. 자리가 모자라면 최근에 고친 노트부터 접수하고 나머지는 넘어가며 accepted에 세지 않는다.
          *     접수한 노트마다 분석 작업을 바로 만들고 일괄 작업으로 구분한다. 일괄 작업은 노트 하나를 요청한 작업보다 뒤에 api/rules.md "일괄 분석 접수와 분석 순서"의 순서로 돌며, 마감(15분)은 실행을 시작할 때부터 센다. 접수하고 24시간 안에 시작하지 못하면 시간 초과로 끝난다.
          *     확인 순서는 인증 → 플래그 → 입력 검증 → 노트 소유 → AI 사용 가능 여부다. 기능 플래그 connections_home과 folder_link가 이 계정에 모두 꺼져 있으면 본문이 틀려도 404다.
          *     noteIds에 없는 노트나 다른 사용자의 노트가 하나라도 있으면 404이고 아무것도 접수하지 않는다. AI가 꺼져 있으면 requestRecommendationJob과 같은 503이고 접수하지 않는다.
+         *     요청 본문이 64KiB를 넘으면 읽지 않고 400이다(field body, reason too_large).
          */
         post: operations["requestAnalysisBatch"];
         delete?: never;
@@ -1258,7 +1264,7 @@ export interface paths {
          * @description 폴더 연결 하나를 만든다 (docs #63, 제안). 노트는 아직 들어오지 않으며 이어서 동기화(POST /note-links/{linkId}/syncs)로 넣는다.
          *     name은 사용자에게 보일 이름이고 앱은 고른 폴더의 이름을 넣는다. 같은 이름의 연결을 여러 개 만들 수 있다.
          *     확인 순서는 인증 → 플래그 → 입력 검증이다. 기능 플래그 folder_link가 이 계정에 꺼져 있으면 본문이 틀려도 404다.
-         *     연결은 계정당 10개까지다. 넘으면 409 NOTE_LINK_LIMIT_EXCEEDED다.
+         *     연결은 계정당 10개까지다. 넘으면 409 NOTE_LINK_LIMIT_EXCEEDED다. 요청 본문이 64KiB를 넘으면 읽지 않고 400이다(field body, reason too_large).
          */
         post: operations["createNoteLink"];
         delete?: never;
@@ -1344,7 +1350,10 @@ export interface paths {
          *     서버는 경로로 노트를 찾는다. 노트가 없으면 만들고(created), sha256이 저장된 값과 다르면 본문을 바꾸며(updated), 같으면 그대로 둔다(unchanged). 본문을 바꾸면 version이 1 오른다.
          *     results는 요청의 files와 같은 순서, 같은 개수다. 받을 수 없는 파일은 요청을 거절하지 않고 그 파일만 skipped로 답한다.
          *     경로 형식이 틀렸거나 한 요청 안에 같은 경로가 두 번 있으면 400이고 그 요청의 파일은 하나도 반영하지 않는다. field는 files[순번].path 꼴이다.
+         *     폴더가 limits.maxFolderDepth단계를 넘는 경로도 형식 오류다(reason too_deep).
          *     한 요청의 파일 수나 본문 크기가 limits를 넘거나, 새 노트를 만들면 연결의 노트 수 한도(limits.maxNotes)를 넘게 되면 413 UPLOAD_LIMIT_EXCEEDED이고 그 요청은 반영하지 않는다.
+         *     한 요청이 새로 만드는 주제가 limits.maxNewTopicsPerRequest를 넘거나, 새 주제를 만들면 계정의 주제가 limits.maxTopics를 넘게 되거나,
+         *     새 노트를 만들면 계정의 연결된 노트(끊고 남긴 노트 포함, 시작값 50,000개)가 한도를 넘게 될 때도 같은 413이다.
          *     body를 넣으면 그 파일 하나만으로 요청이 limits.maxRequestBytes를 넘는 파일은 앱이 body를 보내지 않는다(본문이 limits.maxBodyChars 안이어도 그럴 수 있다).
          *     그런 파일은 body 없이 목록에만 넣어 이번 동기화에서 본 경로가 되게 하고, 화면에는 너무 커서 넘긴 파일로 보인다. 서버의 결과는 needs_body로 남는다.
          *     확인 순서는 인증 → 플래그 → 연결 소유 → 동기화 id → 입력 검증이다. syncId가 이 연결의 진행 중인 동기화가 아니면(끝났거나, 새로 시작해 바뀌었거나, 없는 id) 409 NOTE_LINK_SYNC_CONFLICT다.
@@ -3502,7 +3511,10 @@ export interface components {
          *         "maxRequestBytes": 4194304,
          *         "maxNotes": 5000,
          *         "maxBodyChars": 1000000,
-         *         "maxAnalyzableChars": 50000
+         *         "maxAnalyzableChars": 50000,
+         *         "maxFolderDepth": 10,
+         *         "maxNewTopicsPerRequest": 200,
+         *         "maxTopics": 2000
          *       }
          *     }
          */
@@ -3530,6 +3542,12 @@ export interface components {
             maxBodyChars: number;
             /** @description 분석할 수 있는 본문 길이. 넘는 파일은 노트로는 들어오되 분석 대상에서 빠진다 */
             maxAnalyzableChars: number;
+            /** @description 경로의 폴더 단계 수 상한(파일 이름 앞 조각 수). 넘는 경로가 있는 요청은 400(too_deep)이다. 앱은 넘는 파일을 미리 거른다 */
+            maxFolderDepth: number;
+            /** @description 파일 보내기 한 요청이 새로 만들 수 있는 주제 수. 넘으면 413이다. 이미 있는 주제에 넣는 파일은 세지 않는다 */
+            maxNewTopicsPerRequest: number;
+            /** @description 동기화가 새 주제를 만들 때 계정의 주제 수 상한. 넘게 되는 요청은 413이다. 직접 만드는 주제는 이 한도를 보지 않는다 */
+            maxTopics: number;
         };
         /** @description 동기화 파일 묶음 (docs */
         NoteLinkSyncFiles: {
@@ -3546,7 +3564,8 @@ export interface components {
         NoteLinkSyncFile: {
             /**
              * @description 연결한 폴더를 기준으로 한 상대 경로. 구분자는 '/'다. 서버가 NFC로 맞춘 뒤 검사하고 그 값으로 저장·비교한다(대소문자 구별).
-             *     '/'로 시작하거나 끝나는 경로, 빈 조각, '.'·'..' 조각, 역슬래시, 제어 문자(U+0000~U+001F, U+007F)가 있는 경로, 255자를 넘는 조각은 형식 오류(400)다.
+             *     '/'로 시작하거나 끝나는 경로, 빈 조각, '.'·'..' 조각, 역슬래시, 쓸 수 없는 글자가 있는 경로, 255자를 넘는 조각, 폴더가 limits.maxFolderDepth단계를 넘는 경로는 형식 오류(400)다.
+             *     쓸 수 없는 글자는 제어 문자(U+0000~U+001F, U+007F~U+009F), 줄·문단 구분자(U+2028, U+2029), 짝 없는 서로게이트, 형식 문자다. 형식 문자 가운데 U+200C·U+200D는 받는다.
              *     서버는 이 값을 파일 시스템 경로로 쓰지 않는다
              */
             path: string;
@@ -3596,7 +3615,7 @@ export interface components {
             noteId?: string;
             /**
              * @description status가 skipped일 때만 온다.
-             *     unsupported_type - 확장자가 .md·.markdown·.txt가 아니다.
+             *     unsupported_type - 확장자가 .md·.markdown·.txt가 아니다. 또는 body에 U+0000이나 짝 없는 서로게이트가 있어 글로 저장할 수 없다.
              *     hidden - 경로에 점(.)으로 시작하는 폴더나 파일이 있다(.obsidian, .trash 등).
              *     invalid_name - 폴더 이름이 주제 이름 규칙(1~50자)에, 또는 확장자를 뺀 파일 이름이 노트 제목 규칙(1~200자)에 맞지 않는다.
              *     title_conflict - 같은 주제에 같은 제목의 노트가 있고 번호를 붙여도 자리를 찾지 못했다.
@@ -5342,7 +5361,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 이미 예시 노트가 있어 더 넣지 않음 */
+            /** @description 이번 요청으로 넣은 노트가 없음. 이미 예시 노트가 있거나, 모두 같은 제목과 겹쳐 하나도 넣지 못했다(noteCount 0) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6280,7 +6299,7 @@ export interface operations {
                 };
             };
             409: components["responses"]["NoteLinkSyncConflict"];
-            /** @description UPLOAD_LIMIT_EXCEEDED. 한 요청의 파일 수·본문 크기 또는 연결의 노트 수 한도 초과 (문구 안) */
+            /** @description UPLOAD_LIMIT_EXCEEDED. 한 요청의 파일 수·본문 크기·새 주제 수, 연결의 노트 수, 계정의 주제 수·연결된 노트 수 한도 초과 (문구 안) */
             413: {
                 headers: {
                     [name: string]: unknown;

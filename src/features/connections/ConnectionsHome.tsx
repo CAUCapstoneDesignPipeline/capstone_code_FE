@@ -21,6 +21,7 @@ import {
 import {
   ANALYZE_REST_TEXT,
   analysisBatchErrorText,
+  analysisBatchLeftText,
   analysisProgressText,
   analyzableRest,
   CONNECTIONS_EMPTY_HINT,
@@ -30,6 +31,7 @@ import {
   DELETE_EXAMPLES_CONFIRM,
   DELETE_EXAMPLES_TEXT,
   EXAMPLES_DELETED_TOAST,
+  EXAMPLES_NONE_TOAST,
   hasExampleNotes,
   isAnalysisBusy,
   NO_NOTES_HINT,
@@ -87,12 +89,24 @@ export function ConnectionsHome({
   }, [analyzed, qc])
 
   function analyze() {
-    batch.mutate(undefined, { onError: (e) => toast('error', analysisBatchErrorText(e)) })
+    batch.mutate(undefined, {
+      onSuccess: (res) => {
+        // 계정의 대기 상한에 닿으면 일부만 받는다. 받은 노트는 대기·진행으로 세므로 남은 수가 그대로 남는다
+        const left = analysisBatchLeftText(res)
+        if (left) toast('info', left)
+      },
+      onError: (e) => toast('error', analysisBatchErrorText(e)),
+    })
   }
 
   async function tryExamples() {
     try {
-      await install.mutateAsync()
+      const installed = await install.mutateAsync()
+      // 묶음의 노트가 모두 이미 있는 제목과 겹치면 하나도 넣지 못하고 200, noteCount 0이다
+      if (installed.noteCount === 0) {
+        toast('info', EXAMPLES_NONE_TOAST)
+        return
+      }
     } catch (e) {
       toast('error', `예시 노트를 넣지 못했습니다. ${(e as Error).message}`)
       return

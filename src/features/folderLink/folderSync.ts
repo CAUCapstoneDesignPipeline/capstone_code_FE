@@ -19,8 +19,11 @@ const SUPPORTED = /\.(md|markdown|txt)$/i
 /** 경로 형식 검사와 같은 값 (docs: 한 요청이 통째로 400이 되지 않게 미리 거른다) */
 const PATH_MAX = 1024
 const SEGMENT_MAX = 255
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f]/
+/**
+ * 경로에 쓸 수 없는 글자 (docs NoteLinkSyncFile.path): 제어 문자(C0·C1), 줄·문단 구분자, 짝 없는 서로게이트,
+ * 형식 문자(방향 덮어쓰기, 폭 없는 공백 등). 형식 문자 가운데 이모지 조합에 쓰는 U+200C·U+200D는 받는다
+ */
+const FORBIDDEN = /[\p{Cc}\p{Cs}\u2028\u2029]|(?![\u200c\u200d])\p{Cf}/u
 /** 이보다 큰 파일은 통째로 올리지 않고 조각씩 읽어 해시를 낸다 (메모리를 파일 크기만큼 쓰지 않게) */
 const HASH_IN_MEMORY_MAX = 8 * 1024 * 1024
 const HASH_CHUNK_BYTES = 4 * 1024 * 1024
@@ -68,7 +71,13 @@ export interface LocalFile {
 }
 
 /** 앱이 보내지 않고 넘긴 이유. 서버가 넘긴 이유(NoteLinkSyncSkipReason)에 더한다 */
-export type LocalSkipReason = 'request_too_large' | 'not_utf8' | 'read_failed' | 'invalid_name'
+export type LocalSkipReason =
+  | 'request_too_large'
+  | 'not_utf8'
+  | 'read_failed'
+  | 'invalid_name'
+  /** 폴더가 limits.maxFolderDepth단계를 넘는다 (보내면 요청 전체가 400 too_deep이다) */
+  | 'too_deep'
 
 export interface CollectedFolder {
   files: LocalFile[]
@@ -109,7 +118,7 @@ export async function fileSha256(
 }
 
 function badSegment(name: string): boolean {
-  return name.includes('\\') || CONTROL.test(name) || name.length > SEGMENT_MAX
+  return name.includes('\\') || FORBIDDEN.test(name) || name.length > SEGMENT_MAX
 }
 
 /**
@@ -261,6 +270,52 @@ function countChars(text: string): number {
   return n
 }
 
+/** 경로의 폴더 단계 수 (파일 이름 앞 조각 수). 연결한 폴더 바로 아래 파일은 0 */
+export function folderDepth(path: string): number {
+  return path.split('/').length - 1
+}
+
+/** 경로가 지나는 폴더들 ('가/나/파일.md' → '가', '가/나'). 폴더 하나가 주제 하나가 된다 */
+function folderPrefixes(path: string): string[] {
+  const segments = path.split('/').slice(0, -1)
+  return segments.map((_, i) => segments.slice(0, i + 1).join('/'))
+}
+
+/**
+ * 본문 요청 한 번이 새로 만들 수 있는 주제 수(limits.maxNewTopicsPerRequest)를 지킨다.
+ * 서버에 이미 있는 주제인지는 모르므로, 이번 동기화에서 앞 요청에 실려 보낸 적 없는 폴더는 모두 새 주제로 센다
+ * (새 노트를 만드는 요청만 주제를 만든다. 목록 요청은 세지 않는다)
+ */
+class NewTopics {
+  /** 앞 요청에서 보낸 폴더: 그 요청이 반영됐으면 주제가 이미 있다 */
+  private readonly known = new Set<string>()
+  /** 지금 묶음이 새로 만들 수 있는 폴더 */
+  private readonly pending = new Set<string>()
+  private readonly max: number
+  constructor(max: number) {
+    this.max = max
+  }
+
+  private fresh(path: string): string[] {
+    return folderPrefixes(path).filter((f) => !this.known.has(f) && !this.pending.has(f))
+  }
+
+  /** 지금 묶음에 더 실어도 한도 안이다. 빈 묶음이면 늘 싣는다 (파일 하나만으로 넘으면 서버가 413으로 알린다) */
+  fits(path: string): boolean {
+    return this.pending.size === 0 || this.pending.size + this.fresh(path).length <= this.max
+  }
+
+  add(path: string) {
+    for (const f of this.fresh(path)) this.pending.add(f)
+  }
+
+  /** 묶음을 보냈다 */
+  sent() {
+    for (const f of this.pending) this.known.add(f)
+    this.pending.clear()
+  }
+}
+
 /** 동기화에 쓰는 요청. 화면은 실제 API를, 테스트는 모의 서버를 부르는 함수를 넘긴다 */
 export interface FolderSyncApi {
   start(linkId: string): Promise<NoteLinkSync>
@@ -299,7 +354,7 @@ export interface SyncSummary {
   missingCount: number | null
   /** 읽지 못해 목록에 넣지 못한 파일 수 */
   unreadCount: number
-  /** 분석을 맡길 노트: 새로 들어왔거나 바뀌었고 분석 한도 안인 노트 */
+  /** 분석을 맡길 노트: 새로 들어왔거나 바뀌었고 본문이 비지 않았으며 분석 한도 안인 노트 */
   analyzeNoteIds: string[]
 }
 
@@ -317,13 +372,21 @@ export async function runFolderSync(
 ): Promise<SyncSummary> {
   const sync = await api.start(linkId)
   const { limits } = sync
-  const byPath = new Map(folder.files.map((f) => [f.path, f]))
   const final = new Map<string, NoteLinkSyncFileResult>()
   const skipped: SyncSummary['skipped'] = [...folder.skipped]
   const unreadCount = folder.skipped.filter((s) => s.reason === 'read_failed').length
 
+  // 폴더가 서버의 단계 한도를 넘는 파일은 보내지 않는다 (한 파일이라도 실리면 그 요청 전체가 400 too_deep이다)
+  const files: LocalFile[] = []
+  for (const f of folder.files) {
+    if (folderDepth(f.path) > limits.maxFolderDepth)
+      skipped.push({ path: f.path, reason: 'too_deep' })
+    else files.push(f)
+  }
+  const byPath = new Map(files.map((f) => [f.path, f]))
+
   // 1. 목록: 경로·수정 시각·해시만. 넘긴 파일과 본문을 기다리는 파일도 이번에 본 경로가 된다
-  const listing = folder.files.map(({ path, modifiedAt, sha256 }) => ({ path, modifiedAt, sha256 }))
+  const listing = files.map(({ path, modifiedAt, sha256 }) => ({ path, modifiedAt, sha256 }))
   const meta = packBatches(listing, limits)
   // 경로만으로 한 요청을 넘는 일은 경로 길이 한도 때문에 없지만, 있으면 넘긴 파일로 보인다
   for (const f of meta.tooLarge) skipped.push({ path: f.path, reason: 'request_too_large' })
@@ -346,11 +409,14 @@ export async function runFolderSync(
     final.delete(path)
     done++
   }
+  const blank = new Set<string>()
   const batch = new Batch<NoteLinkSyncFile>(limits)
+  const topics = new NewTopics(limits.maxNewTopicsPerRequest)
   const flush = async () => {
     if (batch.items.length === 0) return
     const files = batch.take()
     const res = await api.send(linkId, sync.id, files)
+    topics.sent()
     for (const r of res.results) final.set(r.path, r)
     done += files.length
     onProgress?.({ phase: 'sending', done, total })
@@ -374,6 +440,8 @@ export async function runFolderSync(
       skip(path, decoded.reason)
       continue
     }
+    // 빈 본문(공백뿐 포함)은 노트로는 들어오되 분석 대상이 아니다. 일괄 접수에 넣지 않는다
+    if (decoded.text.trim() === '') blank.add(path)
     if (countChars(decoded.text) > limits.maxBodyChars) {
       skip(path, 'too_large')
       continue
@@ -389,8 +457,9 @@ export async function runFolderSync(
       skip(path, 'request_too_large')
       continue
     }
-    if (!batch.fits(size)) await flush()
+    if (!batch.fits(size) || !topics.fits(path)) await flush()
     batch.add(entry, size)
+    topics.add(path)
   }
   await flush()
 
@@ -418,7 +487,7 @@ export async function runFolderSync(
     if (r.status === 'created' || r.status === 'updated') {
       summary[r.status].push(r.path)
       if (r.tooLongToAnalyze) summary.tooLongToAnalyze.push(r.path)
-      else if (r.noteId) summary.analyzeNoteIds.push(r.noteId)
+      else if (r.noteId && !blank.has(r.path)) summary.analyzeNoteIds.push(r.noteId)
     } else if (r.status === 'unchanged') {
       summary.unchangedCount++
     } else if (r.status === 'skipped') {
@@ -431,12 +500,14 @@ export async function runFolderSync(
 
 /** 넘긴 이유를 화면 문구로 */
 export const SKIP_REASON_LABEL: Record<SkipReason, string> = {
-  unsupported_type: '지원하지 않는 형식',
+  // 앱은 .md·.markdown·.txt만 보내므로, 서버가 이 이유로 넘겼으면 본문에 글로 저장할 수 없는 글자가 있는 파일이다
+  unsupported_type: '본문에 저장할 수 없는 글자가 있음 (다른 인코딩으로 저장된 파일일 수 있음)',
   hidden: '숨김 폴더나 파일',
   invalid_name: '쓸 수 없거나 다른 파일과 겹치는 이름',
   title_conflict: '같은 제목이 너무 많음',
   too_large: '본문이 너무 김',
   request_too_large: '파일이 너무 커서 보낼 수 없음',
+  too_deep: '폴더가 너무 깊은 파일',
   not_utf8: 'UTF-8로 저장된 파일이 아님',
   read_failed: '파일을 읽지 못함',
 }
