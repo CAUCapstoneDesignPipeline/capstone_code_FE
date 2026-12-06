@@ -1,0 +1,198 @@
+/* "찾은 연결" (design.md 찾은 연결, docs #63 제안): "발견"과 같은 상단 막대와 가운데 폭. 항목은 묶지 않고 최근 순 한 줄 */
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.topBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--layout-topbar-height);
+  min-width: 0;
+  padding: 0 calc(var(--space-16) + var(--panel-expand-space, 0px)) 0
+    calc(var(--space-16) + var(--sidebar-expand-space, 0px));
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.title {
+  flex: none;
+  margin: 0;
+  font: var(--text-ui-body-sm-strong);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-16) var(--space-16) var(--space-48);
+}
+
+.body > * {
+  width: 100%;
+  max-width: var(--layout-editor-width);
+  margin-inline: auto;
+}
+
+/* 분석 현황 한 줄: 글 + 고스트 버튼. 막대나 퍼센트 그림은 쓰지 않는다 */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 32px;
+  margin-bottom: var(--space-12);
+}
+
+.progress {
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-body-sm);
+}
+
+.statusActions {
+  display: flex;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  padding-top: var(--space-48);
+  color: var(--color-ink-muted);
+  text-align: center;
+}
+
+.emptyTitle {
+  margin: 0;
+  color: var(--color-ink);
+  font: var(--text-ui-label);
+}
+
+.hint {
+  max-width: 420px;
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-body-sm);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding-right: var(--space-8);
+  border-radius: var(--radius-card);
+}
+
+.row:has(> .item:hover) {
+  background: var(--color-surface-emphasis);
+}
+
+.item {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+  padding: var(--space-8);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+.itemBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* 결론은 두 줄까지 (전체 문장은 패널의 카드에서 본다) */
+.conclusion {
+  display: -webkit-box;
+  overflow: hidden;
+  font: var(--text-ui-body-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.notes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+}
+
+.note {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.noteTitle {
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.smallIcon {
+  width: 12px;
+  height: 12px;
+  mask-size: 12px 12px;
+}
+
+.copy {
+  flex: none;
+}
+
+/* "N개 더 보기" */
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-8);
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  cursor: pointer;
+}
+
+.more:hover {
+  text-decoration: underline;
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}

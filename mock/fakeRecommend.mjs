@@ -175,8 +175,9 @@ const ANALOGY_CARD_LIMIT = 3
  * 끝난 작업의 recommendations는 조회할 때 그 노트가 근거인 답할 수 있는 추천이다 (docs api/rules.md "추천 노출과 답").
  * outcome은 추천 있음 RECOMMENDED · 없음 NO_RECOMMENDATIONS. fail이면 RECOMMENDATION_FAILED + 빈 배열로 끝난다 (--fail-analysis).
  * @param {{ getNote: (id: string) => NoteLike | undefined, allNotes: () => NoteLike[], now: () => string,
- *   topicOf?: (noteId: string) => { id: string, name: string }, analogy?: { on: () => boolean } | null }} deps
- *   topicOf는 노트의 지금 최상위 주제 (미분류는 none). analogy는 --analogy일 때만 있다: 켜져 있으면 모든 카드에 kind를 주고
+ *   topicOf?: (noteId: string) => { id: string, name: string }, analogy?: { on: () => boolean } | null, connections?: { cardLimit: () => number | null } | null }} deps
+ *   topicOf는 노트의 지금 최상위 주제 (미분류는 none). connections는 connections_home(docs #63)이 켜진 때 카드 장수를 주는 함수다: 켜져 있으면
+ *   새 결론 카드에 checkRank를 주고 추천 작업 조회는 그 순서로 앞에서 장수만큼만 준다. 없거나 null이면 지금처럼 최신순 5장이다. analogy는 --analogy일 때만 있다: 켜져 있으면 모든 카드에 kind를 주고
  *   비슷한 개념 카드(kind=analogy)를 보인다. 없거나 꺼져 있으면 비슷한 개념 카드는 없는 추천과 같고 kind·analogy도 어디에도 없다
  * @param {{ runMs?: number, fail?: boolean, external?: boolean }} [options]
  */
@@ -278,15 +279,37 @@ export function createRecommendationQueue(deps, options = {}) {
         answeredSameNotes: answeredPairs.get(pairOf(card)) ?? 0,
       })
     }
-    return out.sort((x, y) => y.createdAt.localeCompare(x.createdAt) || x.id.localeCompare(y.id))
+    out.sort((x, y) => y.createdAt.localeCompare(x.createdAt) || x.id.localeCompare(y.id))
+    // connections_home이 켜진 계정에만: 새 결론 추천을 검사 결과 순으로 줄 세운 자리. 목록 자체의 순서(최신순)는 그대로다.
+    // 가짜 서버에는 검사 판정이 없어 카드 id에서 정한 값으로 순서를 만든다 (같은 카드는 늘 같은 자리, 자리는 겹치지 않는다)
+    if (deps.connections?.cardLimit() == null) return out
+    const ranked = out
+      .filter((r) => r.kind !== 'analogy')
+      .sort((x, y) => checkKey(x.id).localeCompare(checkKey(y.id)))
+    return out.map((r) => {
+      const at = ranked.indexOf(r)
+      return at < 0 ? r : { ...r, checkRank: at }
+    })
   }
+
+  /** 검사 결과 순을 흉내 내는 키 @param {string} id */
+  const checkKey = (id) => fingerprintId(`check|${id}`)
 
   /** 이 노트가 근거인 카드. evidenceA가 이 노트가 되게 돌린다 @param {string} noteId */
   function cardsFor(noteId) {
     return open()
       .filter((r) => r.evidenceA.noteId === noteId || r.evidenceB.noteId === noteId)
+      .sort((x, y) => (x.checkRank ?? 0) - (y.checkRank ?? 0))
       .map(
-        ({ status: _s, topicA: _a, topicB: _b, createdAt: _c, answeredSameNotes: _n, ...card }) =>
+        ({
+          status: _s,
+          topicA: _a,
+          topicB: _b,
+          createdAt: _c,
+          answeredSameNotes: _n,
+          checkRank: _r,
+          ...card
+        }) =>
           card.evidenceA.noteId === noteId
             ? card
             : {
@@ -306,6 +329,12 @@ export function createRecommendationQueue(deps, options = {}) {
   }
 
   return {
+    /** 탈퇴: 추천 작업·카드·답을 모두 지운다 */
+    reset() {
+      for (const map of [jobs, active, feedback, answeredAt, rounds, revisions, cards, createdAt])
+        map.clear()
+    },
+
     /** @param {NoteLike} note */
     request(note) {
       const running = active.get(note.id)
@@ -456,9 +485,12 @@ export function createRecommendationQueue(deps, options = {}) {
       if (!job) return undefined
       if (job.status !== 'completed' || job.outcome === 'RECOMMENDATION_FAILED') return { ...job }
       const mine = cardsFor(job.noteId)
-      // 켜져 있으면 새 결론 추천 최대 5개 뒤에 비슷한 개념 추천 최대 3개 (옵션이 없으면 비슷한 개념 카드가 없어 앞의 5개만 남는다)
+      // 켜져 있으면 새 결론 추천 최대 5개 뒤에 비슷한 개념 추천 최대 3개 (옵션이 없으면 비슷한 개념 카드가 없어 앞의 5개만 남는다).
+      // connections_home이 켜진 계정은 검사 결과 순으로 앞에서 설정한 장수만큼이다 (여기서는 카드 수로 센다)
       const recommendations = [
-        ...mine.filter((r) => r.kind !== 'analogy').slice(0, JOB_CARD_LIMIT),
+        ...mine
+          .filter((r) => r.kind !== 'analogy')
+          .slice(0, deps.connections?.cardLimit() ?? JOB_CARD_LIMIT),
         ...mine.filter((r) => r.kind === 'analogy').slice(0, ANALOGY_CARD_LIMIT),
       ]
       return {

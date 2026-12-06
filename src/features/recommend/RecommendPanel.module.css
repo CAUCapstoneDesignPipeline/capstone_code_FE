@@ -85,6 +85,11 @@
   font: var(--text-ui-label);
 }
 
+/* 결론 아래 오른쪽의 "결론 복사" (찾은 연결이 켜진 계정만) */
+.copyConclusion {
+  align-self: flex-end;
+}
+
 /* 답 버튼은 패널 맨 아래에 붙인다 (Figma Spacer) */
 .footer {
   display: flex;
@@ -109,6 +114,12 @@
 }
 
 /* W3-16: 쌓인 카드가 있을 때 헤더 아래 줄의 분석 중 표시 (AnalysisStatus 모양). 알약 안쪽 여백만큼 당겨 제목과 왼쪽을 맞춘다 */
+/* 헤더 아래: 한도 밖의 묶음을 펼치는 "N개 더 보기" (noteCardLimit을 받은 계정만) */
+.moreRow {
+  display: flex;
+  flex: none;
+}
+
 .statusRow {
   display: flex;
   flex: none;

@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many --analogy --reminder]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --note-card-limit 1 --conversion]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -36,6 +36,10 @@
 //   /developer/features/reminder, audience). 플래그를 PUT으로 끄면 reminderEnabled가 없고 조회는 빈 목록, 나머지 둘은 404다. 없으면 이 옵션이 생기기 전과 응답이 같다
 //   (새 경로 셋은 404). 데모 주제 일부에 수강 학기(termYear·term, docs #61)가 들어 있고 알림의 timing은 그 학기로 가린다(앞이면 earlier, 같거나 한쪽이 없으면 unknown, 뒤면 뺀다).
 //   주제의 학기를 PATCH로 고치면 다음 조회에 바로 반영된다. 자세한 내용은 fakeReminder.mjs 맨 위 주석.
+//   --connections-home · --folder-link · --note-card-limit <1~5> · --conversion: 연결한 노트(docs #63, 팀 확인 전 제안). 기능 플래그 connections_home(찾은 연결: 예시 노트,
+//   분석 진행 현황·일괄 접수, 추천의 noteCardLimit·checkRank)과 folder_link(폴더 연결과 동기화)를 따로 켠다(PUT /developer/features/{key}로 끄고 켠다).
+//   --conversion은 GET /features의 conversionEnabled와 가져오기 변환(PDF 텍스트)을 준다. 연결 목록·끊기, 예시 노트 지우기, 내보내기, 탈퇴는 플래그와 무관하게 늘 있고,
+//   연결된 노트의 고치기·옮기기는 409 NOTE_READ_ONLY다. 옵션이 없으면 만드는 경로는 404라 이 기능이 생기기 전과 응답이 같다. 자세한 내용은 fakeConnections.mjs·fakeConversion.mjs 맨 위 주석.
 
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -44,10 +48,18 @@ import { createAnalysisQueue, createConceptRegistry } from './fakeAnalysis.mjs'
 import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat.mjs'
 import { createAnalogyFlag, seedAnalogyDemo } from './fakeAnalogy.mjs'
 import { createReminderFlag, seedReminderDemo } from './fakeReminder.mjs'
+import {
+  DEFAULT_SYNC_LIMITS,
+  createConnectionFlags,
+  createConnections,
+  emptyConnectionsConfig,
+} from './fakeConnections.mjs'
+import { createConversions, parseMultipartFile } from './fakeConversion.mjs'
 import { createDeveloperDemo } from './fakeDeveloper.mjs'
 import { GRAPH_V2_VARIANTS, seedBridgesDemo } from './fakeBridges.mjs'
 import { seedGalaxyDemo } from './fakeGalaxy.mjs'
 import { createRecommendationQueue } from './fakeRecommend.mjs'
+import { HttpError, invalid, notFound } from './httpError.mjs'
 
 /**
  * colorSlot: 주제 색 칸 1~24 (docs api/rules.md "주제 색", BE #204). 최상위 주제만 값을 가진다.
@@ -56,7 +68,8 @@ import { createRecommendationQueue } from './fakeRecommend.mjs'
  * @typedef {{ id: string, parentId: string | null, name: string, sortOrder: number, colorSlot: number | null, termYear?: number, term?: TermName, createdAt: string }} Topic
  * @typedef {{ id: string, topicId: string | null, title: string, body: string, version: number, createdAt: string, updatedAt: string }} Note
  * stream이 있으면 본문 대신 SSE 이벤트를 차례로 보낸다 (추천 챗봇).
- * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[] }} Reply
+ * raw가 있으면 JSON 대신 파일을 보낸다 (내보내기 zip, 내려받기).
+ * @typedef {{ status: number, body?: unknown, cookie?: string, stream?: { event: string, data: unknown }[], raw?: { contentType: string, body: Buffer, headers: Record<string, string> } }} Reply
  */
 
 const NAME_MAX = 50
@@ -70,27 +83,6 @@ const TITLE_MAX = 200
 const BODY_MAX = 1_000_000
 const Q_MAX = 100
 const SNIPPET_LEN = 80
-
-class HttpError extends Error {
-  /**
-   * @param {number} status
-   * @param {string} code
-   * @param {string} message
-   * @param {Record<string, unknown>} [details]
-   */
-  constructor(status, code, message, details) {
-    super(message)
-    this.status = status
-    this.code = code
-    this.details = details
-  }
-}
-
-/** @param {string} field @param {string} reason @param {string} message */
-const invalid = (field, reason, message) =>
-  new HttpError(400, 'VALIDATION_FAILED', message, { fields: [{ field, reason }] })
-
-const notFound = () => new HttpError(404, 'NOT_FOUND', '찾을 수 없습니다.')
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -146,8 +138,13 @@ function snippet(text, q) {
  * analogy는 --analogy의 기능 플래그 (fakeAnalogy.mjs createAnalogyFlag). 없으면 비슷한 개념 추천이 없다
  * @param {import('./fakeAnalysis.mjs').AnalysisOptions} [analysisOptions]
  * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy]
+ * @param {import('./fakeConnections.mjs').ConnectionsConfig} [connectionsConfig] 연결한 노트(docs #63)의 옵션. 없으면 모두 꺼져 있다
  */
-export function createStore(analysisOptions, analogy = null) {
+export function createStore(
+  analysisOptions,
+  analogy = null,
+  connectionsConfig = emptyConnectionsConfig(),
+) {
   /** @type {Map<string, Topic>} */
   const topics = new Map()
   /** @type {Map<string, Note>} */
@@ -175,6 +172,10 @@ export function createStore(analysisOptions, analogy = null) {
     }
     return topic ? { id: topic.id, name: topic.name } : { id: 'none', name: '미분류' }
   }
+  /** 연결한 노트 (아래 store를 만든 뒤 채운다. 요청이 올 때만 쓰인다) */
+  let conn = /** @type {ReturnType<typeof createConnections>} */ (
+    /** @type {unknown} */ (undefined)
+  )
   const recommendations = createRecommendationQueue(
     {
       getNote: (id) => notes.get(id),
@@ -182,6 +183,7 @@ export function createStore(analysisOptions, analogy = null) {
       now,
       topicOf: rootTopicOf,
       analogy,
+      connections: { cardLimit: () => conn.cardLimit() },
     },
     {
       runMs: analysisOptions?.runMs,
@@ -326,7 +328,11 @@ export function createStore(analysisOptions, analogy = null) {
     }
   }
 
-  return {
+  const store = {
+    /** 연결한 노트 (fakeConnections.mjs) */
+    get connections() {
+      return conn
+    },
     /** Galaxy 데모의 피드백 표시. @param {string} label */
     isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
     /** Galaxy 데모의 지식 노드 (fakeRecommend answeredKnowledge·register) */
@@ -336,7 +342,14 @@ export function createStore(analysisOptions, analogy = null) {
     /** 그래프 v2 데모의 연결: 답한 추천 (fakeRecommend answered) */
     answeredRecommendations: () => recommendations.answered(),
     /** GET /recommendations: 답할 수 있는 추천 전체 (docs api/rules.md "추천 노출과 답") */
-    listRecommendations: () => ({ recommendations: recommendations.open() }),
+    listRecommendations: () => {
+      // noteCardLimit은 connections_home이 켜진 계정에만 온다 (꺼져 있으면 필드가 없다)
+      const limit = conn.cardLimit()
+      return {
+        recommendations: recommendations.open(),
+        ...(limit !== null && { noteCardLimit: limit }),
+      }
+    },
 
     /** 모든 깊이의 주제를 한 배열로. 앱이 parentId로 트리를 만든다 (docs Topic, BE #141) */
     listTopics() {
@@ -552,6 +565,7 @@ export function createStore(analysisOptions, analogy = null) {
           snippet: snippet(n.body, needle),
           version: n.version,
           updatedAt: n.updatedAt,
+          ...conn.summaryExtras(n.id),
         })),
       }
     },
@@ -576,12 +590,12 @@ export function createStore(analysisOptions, analogy = null) {
       }
       notes.set(note.id, note)
       if (text) analysis.inputChanged(note)
-      return { ...note }
+      return conn.noteView(note)
     },
 
     /** @param {string} id */
     getNote(id) {
-      return { ...noteOr404(id) }
+      return conn.noteView(noteOr404(id))
     },
 
     /** @param {string} id @param {unknown} input */
@@ -595,22 +609,35 @@ export function createStore(analysisOptions, analogy = null) {
         throw invalid('version', 'invalid', 'version이 필요합니다.')
       }
       const note = noteOr404(id)
+      // 연결된 노트는 읽기 전용이다. 노트 소유를 확인한 바로 뒤, version 비교와 제목 중복 검사보다 먼저 본다
+      const readOnly = conn.readOnlyError(id)
+      if (readOnly) throw readOnly
       if (body.version !== note.version) {
         throw new HttpError(409, 'NOTE_CONFLICT', '다른 곳에서 이 노트가 먼저 수정되었습니다.', {
-          current: { ...note },
+          current: conn.noteView(note),
         })
       }
       assertTitleFree(note.topicId, title, id)
       Object.assign(note, { title, body: text, version: note.version + 1, updatedAt: now() })
       analysis.inputChanged(note)
-      return { ...note }
+      return conn.noteView(note)
     },
 
-    /** @param {string} id */
+    /** 근거로 쓰인 노트도 지울 수 있다 (docs #63: 더는 409 NOTE_DELETE_BLOCKED가 아니다). 추천은 근거를 잃으면 목록에서 빠진다 @param {string} id */
     deleteNote(id) {
       noteOr404(id)
       notes.delete(id)
       analysis.forget(id)
+      conn.noteDeleted(id)
+    },
+
+    /** 탈퇴: 이 사용자의 노트·주제·분석·추천 답·연결을 모두 지운다 (사용자는 한 명이다) */
+    reset() {
+      for (const id of [...notes.keys()]) analysis.forget(id)
+      notes.clear()
+      topics.clear()
+      recommendations.reset()
+      conn.reset()
     },
 
     /** @param {string} id @param {unknown} input */
@@ -618,6 +645,8 @@ export function createStore(analysisOptions, analogy = null) {
       const body = asObject(input)
       if (!('topicId' in body)) throw invalid('topicId', 'invalid', 'topicId가 필요합니다.')
       const note = noteOr404(id)
+      const readOnly = conn.readOnlyError(id)
+      if (readOnly) throw readOnly
       const topicId = checkTopicId(body.topicId)
       assertTitleFree(topicId, note.title, id)
       if (note.topicId !== topicId) {
@@ -625,7 +654,7 @@ export function createStore(analysisOptions, analogy = null) {
         // version은 그대로지만 근거의 주제가 바뀌므로 다시 분석한다 (입력 revision)
         if (note.version > 0 || note.body) analysis.inputChanged(note)
       }
-      return { ...note }
+      return conn.noteView(note)
     },
 
     /** 가장 최근 분석 작업 (draft). 분석한 적이 없으면 null @param {string} id */
@@ -636,7 +665,10 @@ export function createStore(analysisOptions, analogy = null) {
 
     /** 명시적 분석 요청 (draft) @param {string} id */
     requestNoteAnalysis(id) {
-      return analysis.request(noteOr404(id))
+      const note = noteOr404(id)
+      // 기다리던 일괄 작업의 노트를 직접 요청하면 그 작업을 단건으로 올린다
+      conn.promote(id)
+      return analysis.request(note)
     },
 
     /**
@@ -758,6 +790,24 @@ export function createStore(analysisOptions, analogy = null) {
       return { noteId: id, analysis: analysis.latestJob(id), ...analysis.result(id) }
     },
   }
+
+  conn = createConnections(
+    {
+      notes,
+      topics,
+      notesIn,
+      childrenOf,
+      createTopic: (input) => store.createTopic(input),
+      deleteTopic: (id) => store.deleteTopic(id),
+      deleteNote: (id) => store.deleteNote(id),
+      analysis,
+      rootTopicId: (noteId) => rootTopicOf(noteId).id,
+      now,
+      aiOff: analysisOptions?.off === true,
+    },
+    connectionsConfig,
+  )
+  return store
 }
 
 /** @typedef {ReturnType<typeof createStore>} Store */
@@ -816,6 +866,13 @@ export function createAuth() {
         throw Object.assign(e, { cookie: cookie('', 0) })
       }
       return { status: 200, body: issue(), cookie: newRefreshCookie() }
+    },
+
+    /** 탈퇴: 발급한 액세스·refresh 토큰을 모두 무효로 하고 만료시킨 refresh 쿠키를 돌려준다 */
+    revokeAll() {
+      accessTokens.clear()
+      refreshTokens.clear()
+      return cookie('', 0)
     },
 
     /** @param {string | undefined} refresh @returns {Reply} */
@@ -892,6 +949,7 @@ function consentRoute(auth, req, parts, body) {
  * @param {ReturnType<typeof seedBridgesDemo> | null} [bridges] --graph-v2-demo일 때만 있다
  * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy] --analogy일 때만 있다
  * @param {{ flag: ReturnType<typeof createReminderFlag>, demo: ReturnType<typeof seedReminderDemo> } | null} [reminder] --reminder일 때만 있다
+ * @param {ReturnType<typeof createConversions> | null} [conversions] --conversion일 때만 있다
  * @returns {Reply}
  */
 function route(
@@ -907,11 +965,14 @@ function route(
   bridges = null,
   analogy = null,
   reminder = null,
+  conversions = null,
 ) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
   const [resource, id, sub, ...rest] = parts
-  if (rest.length) throw notFound()
+  // 동기화의 files·finish만 경로가 더 길다 (/note-links/{linkId}/syncs/{syncId}/files)
+  if (rest.length && resource !== 'note-links') throw notFound()
+  const connections = store.connections.config
 
   if (resource === 'auth') {
     const refresh = readCookie(req.headers.cookie, REFRESH_COOKIE)
@@ -950,6 +1011,10 @@ function route(
         ...features,
         ...(analogy?.on() && { analogyEnabled: true }),
         ...(reminder?.flag.on() && { reminderEnabled: true }),
+        // 연결한 노트(docs #63): 켜져 있을 때만 온다 (conversionEnabled는 계정이 아니라 서버를 따른다)
+        ...(connections.home?.on() && { connectionsHomeEnabled: true }),
+        ...(connections.folder?.on() && { folderLinkEnabled: true }),
+        ...(connections.conversion && { conversionEnabled: true }),
       },
     }
   }
@@ -958,9 +1023,19 @@ function route(
   // 그때는 --developer-demo 없이도 개발 사용자를 개발자로 본다 (플래그를 켜 보려고 다른 옵션을 함께 줄 필요가 없게)
   // --analogy만 줘도 있다: 이때 목록은 analogy 행뿐이다 (다른 플래그의 상태는 --graph-v2-demo가 가진다)
   // --reminder만 줘도 있다 (analogy와 같다). 세 단계 플래그의 행은 analogy, reminder, 나머지 순서다
-  if (resource === 'developer' && id === 'features' && (bridges || analogy || reminder)) {
+  // --connections-home·--folder-link도 같다. 세 단계 플래그의 행은 analogy, reminder, connections_home, folder_link, 나머지 순서다
+  if (
+    resource === 'developer' &&
+    id === 'features' &&
+    (bridges || analogy || reminder || connections.home || connections.folder)
+  ) {
     if (!sub && method === 'GET') {
-      const rows = [analogy?.row(), reminder?.flag.row()].filter((r) => r !== undefined)
+      const rows = [
+        analogy?.row(),
+        reminder?.flag.row(),
+        connections.home?.row(),
+        connections.folder?.row(),
+      ].filter((r) => r !== undefined)
       return {
         status: 200,
         body: rows.length
@@ -969,7 +1044,15 @@ function route(
       }
     }
     const audienceFlag =
-      sub === 'analogy' && analogy ? analogy : sub === 'reminder' && reminder ? reminder.flag : null
+      sub === 'analogy' && analogy
+        ? analogy
+        : sub === 'reminder' && reminder
+          ? reminder.flag
+          : sub === 'connections_home' && connections.home
+            ? connections.home
+            : sub === 'folder_link' && connections.folder
+              ? connections.folder
+              : null
     if (audienceFlag && method === 'PUT') {
       const result = audienceFlag.update(body, user)
       if (result.row) return { status: 200, body: result.row }
@@ -980,14 +1063,14 @@ function route(
       )
     }
     if (sub && method === 'PUT') {
-      // audience는 analogy·reminder에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
+      // audience는 analogy·reminder·connections_home·folder_link에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
       const hasAudience =
         typeof body === 'object' &&
         body !== null &&
         'audience' in body &&
         body.audience !== undefined
       if (
-        (analogy || reminder) &&
+        (analogy || reminder || connections.home || connections.folder) &&
         hasAudience &&
         bridges?.developerFeatures().features.some((f) => f.key === sub)
       )
@@ -1036,6 +1119,60 @@ function route(
     if (result.field)
       throw invalid(result.field, 'invalid', result.message ?? '요청이 올바르지 않습니다.')
     return { status: 204 }
+  }
+
+  // 탈퇴 (계약 POST /account/delete). 플래그가 없다. 확인 문구가 맞으면 계정과 모든 자료를 지우고 토큰을 모두 무효로 한다.
+  // 이 가짜 서버는 사용자가 한 명이라 다시 로그인하면 빈 계정이다
+  if (resource === 'account' && id === 'delete' && !sub && method === 'POST') {
+    store.connections.checkDeleteConfirm(body)
+    store.reset()
+    conversions?.reset()
+    return { status: 204, cookie: auth.revokeAll() }
+  }
+
+  // 연결한 노트 (docs #63): 분석 진행 현황·일괄 접수, 예시 노트, 폴더 연결과 동기화, 내보내기.
+  // 만드는 요청은 플래그가 꺼져 있으면 404, 치우는 요청(연결 목록·끊기, 예시 노트 지우기)과 내보내기는 플래그를 보지 않는다
+  const connected =
+    store.connections.route({ method, parts, params, body }) ??
+    store.connections.routeSync({ method, parts, body })
+  if (connected) return connected
+
+  // 가져오기 변환 (계약 /source-files, /conversions). --conversion이 아니면 경로가 없다(404)
+  if (conversions) {
+    if (resource === 'source-files' && !id && method === 'POST')
+      return {
+        status: 201,
+        body: conversions.upload(
+          /** @type {{ upload?: { filename: string, data: Buffer } | null } | undefined} */ (body)
+            ?.upload ?? null,
+        ),
+      }
+    if (resource === 'source-files' && id && !sub && method === 'GET') {
+      const file = conversions.download(id)
+      return {
+        status: 200,
+        raw: {
+          contentType: 'application/octet-stream',
+          body: file.data,
+          headers: {
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+            'Cache-Control': 'no-store',
+          },
+        },
+      }
+    }
+    if (resource === 'source-files' && id && !sub && method === 'DELETE')
+      return (conversions.removeFile(id), { status: 204 })
+    if (resource === 'conversions' && !id && method === 'POST')
+      return { status: 202, body: conversions.start(body) }
+    if (resource === 'conversions' && id && !sub && method === 'GET')
+      return { status: 200, body: conversions.get(id) }
+    if (resource === 'conversions' && id && !sub && method === 'DELETE')
+      return (conversions.cancel(id), { status: 204 })
+    if (resource === 'conversions' && id && sub === 'result' && method === 'GET')
+      return { status: 200, body: conversions.result(id) }
+    if (resource === 'conversions' && id && sub === 'confirm' && method === 'POST')
+      return { status: 201, body: conversions.confirm(id, body) }
   }
 
   if (aiOff) {
@@ -1139,13 +1276,20 @@ function route(
   throw new HttpError(404, 'NOT_FOUND', `없는 경로입니다: ${method} /${parts.join('/')}`)
 }
 
-/** @param {import('node:http').IncomingMessage} req */
-async function readBody(req) {
+/**
+ * multipart는 파일 올리기(POST /source-files)만 받는다 (--conversion일 때). 그때 본문은 { upload: { filename, data } | null }이다
+ * @param {import('node:http').IncomingMessage} req @param {boolean} multipart
+ */
+async function readBody(req, multipart = false) {
   // 조각(Buffer)을 모은 뒤 한 번에 읽는다. 조각마다 문자열로 바꾸면 경계에서 한글이 깨진다
   /** @type {Buffer[]} */
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  const text = Buffer.concat(chunks).toString('utf8')
+  const raw = Buffer.concat(chunks)
+  const contentType = req.headers['content-type'] ?? ''
+  if (multipart && /^multipart\/form-data/i.test(contentType))
+    return { upload: parseMultipartFile(raw, contentType) }
+  const text = raw.toString('utf8')
   if (!text) return undefined
   try {
     return JSON.parse(text)
@@ -1158,7 +1302,9 @@ async function readBody(req) {
  * graphV2: --graph-v2-demo의 변형 (fakeBridges.mjs). 없으면 전체 그래프 v2와 기능 플래그 API가 없다
  * analogy: --analogy (비슷한 개념 추천, fakeAnalogy.mjs). 없으면 이 기능이 생기기 전과 응답이 같다
  * reminder: --reminder (전에 배운 내용 알림, fakeReminder.mjs). 없으면 이 기능이 생기기 전과 응답이 같다. 있으면 돌려 주는 서버에 reminderEvents()(쌓인 열람 기록)가 붙는다
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean }} [options]
+ * connectionsHome·folderLink·noteCardLimit·conversion·syncLimits: 연결한 노트 (docs #63, fakeConnections.mjs·fakeConversion.mjs). 없으면 만드는 경로가 404라 이 기능이 생기기 전과 응답이 같다.
+ *   syncLimits는 동기화 한도(NoteLinkSyncLimits)를 줄여 쓸 때다 (테스트)
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, noteCardLimit?: number, conversion?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS> }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1169,12 +1315,32 @@ export function createMockServer({
   legacyTopicColors = false,
   analogy: analogyOn = false,
   reminder: reminderOn = false,
+  connectionsHome = false,
+  folderLink = false,
+  noteCardLimit = 1,
+  conversion: conversionOn = false,
+  syncLimits,
 } = {}) {
   /** 챗봇 SSE 조각 사이 간격 (ms). 테스트(runMs가 짧음)에서는 줄인다 */
   const chatChunkMs = (analysis?.runMs ?? 1500) < 100 ? 1 : 60
   const analogy = analogyOn ? createAnalogyFlag(now) : null
-  const store = createStore(analysis, analogy)
+  const connections = {
+    ...emptyConnectionsConfig(),
+    ...createConnectionFlags(now, { home: connectionsHome, folder: folderLink }),
+    noteCardLimit,
+    syncLimits: { ...DEFAULT_SYNC_LIMITS, ...syncLimits },
+    conversion: conversionOn,
+  }
+  const store = createStore(analysis, analogy, connections)
   const auth = createAuth()
+  // 가져오기 변환 (--conversion): 변환은 분석과 같은 시간(runMs)이 걸린다
+  const conversions = conversionOn
+    ? createConversions({
+        now,
+        runMs: analysis?.runMs ?? 1500,
+        createNote: (input) => store.createNote(input),
+      })
+    : null
   const developer = developerMode
     ? createDeveloperDemo(developerMode === 'empty', analogy !== null)
     : null
@@ -1210,14 +1376,18 @@ export function createMockServer({
       parts[0] === 'developer' ||
       (parts[0] === 'graph' && parts[1] === 'bridges') ||
       (parts[0] === 'recommendations' && parts.length === 1) ||
-      (reminderOn && parts[0] === 'notes' && parts[2] === 'reminders')
+      (reminderOn && parts[0] === 'notes' && parts[2] === 'reminders') ||
+      ((connectionsHome || folderLink) && parts[0] === 'analysis' && parts[1] === 'progress')
     )
       res.setHeader('Cache-Control', 'no-store')
 
     /** @type {Reply} */
     let reply
     try {
-      const body = await readBody(req)
+      const body = await readBody(
+        req,
+        conversionOn && req.method === 'POST' && parts[0] === 'source-files',
+      )
       reply = route(
         store,
         auth,
@@ -1231,6 +1401,7 @@ export function createMockServer({
         bridges,
         analogy,
         reminder,
+        conversions,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -1267,6 +1438,11 @@ export function createMockServer({
       res.end()
       return
     }
+    if (reply.raw) {
+      res.writeHead(reply.status, { 'Content-Type': reply.raw.contentType, ...reply.raw.headers })
+      res.end(reply.raw.body)
+      return
+    }
     if (reply.body === undefined) {
       res.writeHead(reply.status).end()
     } else {
@@ -1274,7 +1450,11 @@ export function createMockServer({
       res.end(JSON.stringify(reply.body))
     }
   })
-  return Object.assign(server, { reminderEvents: () => reminder?.demo.events() ?? [] })
+  return Object.assign(server, {
+    reminderEvents: () => reminder?.demo.events() ?? [],
+    /** 일괄 분석이 고른 노트의 순서 (테스트용) */
+    batchOrder: () => store.connections.pickedOrder(),
+  })
 }
 
 /** @param {string[]} argv @param {string} name @param {number} fallback */
@@ -1313,6 +1493,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       process.exit(1)
     }
   }
+  const cardLimit = numberArg(argv, 'note-card-limit', 1)
+  if (!Number.isInteger(cardLimit) || cardLimit < 1 || cardLimit > 5) {
+    console.error(`--note-card-limit의 값은 1~5입니다: ${cardLimit}`)
+    process.exit(1)
+  }
   createMockServer({
     delayMs,
     log: true,
@@ -1321,12 +1506,20 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     legacyTopicColors: argv.includes('--legacy-topic-colors'),
     analogy: argv.includes('--analogy'),
     reminder: argv.includes('--reminder'),
+    connectionsHome: argv.includes('--connections-home'),
+    folderLink: argv.includes('--folder-link'),
+    noteCardLimit: cardLimit,
+    conversion: argv.includes('--conversion'),
     developer: argv.includes('--developer-empty')
       ? 'empty'
       : argv.includes('--developer-demo')
         ? 'demo'
-        : // --graph-v2-demo·--analogy·--reminder만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
-          graphV2 || argv.includes('--analogy') || argv.includes('--reminder')
+        : // --graph-v2-demo·--analogy·--reminder·--connections-home·--folder-link만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
+          graphV2 ||
+            argv.includes('--analogy') ||
+            argv.includes('--reminder') ||
+            argv.includes('--connections-home') ||
+            argv.includes('--folder-link')
           ? 'empty'
           : undefined,
   }).listen(port, '127.0.0.1', () => {
@@ -1345,6 +1538,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(
         '전에 배운 내용 알림 데모. 플래그 reminder는 켜져 있다: PUT /developer/features/reminder {"enabled":false}로 끈다.',
       )
+    if (argv.includes('--connections-home') || argv.includes('--folder-link'))
+      console.log(
+        '연결한 노트 데모. 켜진 플래그는 PUT /developer/features/{connections_home|folder_link} {"enabled":false}로 끈다.',
+      )
+    if (argv.includes('--conversion')) console.log('가져오기 변환(PDF 텍스트) 데모 (--conversion).')
     console.log('데이터는 메모리에만 있다. 끄면 사라진다.')
   })
 }

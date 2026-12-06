@@ -5,21 +5,21 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { useDeveloperFeatures, useSetDeveloperFeature } from '../../data/queries'
 import {
   AUDIENCE_CONFIRM_LABELS,
+  AUDIENCE_FEATURE_KEYS,
   AUDIENCE_FEATURES,
   AUDIENCE_LEVELS,
   DEVELOPER_FEATURE_KEYS,
   DEVELOPER_FEATURE_LABELS,
   audienceConfirmText,
   audienceLevelOf,
-  audienceLevelReducer,
   audienceLevelRequest,
+  audienceLevelsReducer,
   featureConfirmText,
   featureSwitchesReducer,
-  initialAudienceLevelState,
+  initialAudienceLevelStates,
   initialFeatureSwitches,
   objectParticle,
   type AudienceLevel,
-  type AudienceLevelAction,
   type AudienceLevelState,
   type FeatureSwitchState,
   type FeatureSwitchStates,
@@ -32,13 +32,9 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
   const list = useDeveloperFeatures(userId)
   const setFeature = useSetDeveloperFeature(userId)
   const [states, dispatch] = useReducer(featureSwitchesReducer, initialFeatureSwitches)
-  const [analogyState, analogyDispatch] = useReducer(
-    audienceLevelReducer,
-    initialAudienceLevelState,
-  )
-  const [reminderState, reminderDispatch] = useReducer(
-    audienceLevelReducer,
-    initialAudienceLevelState,
+  const [audienceStates, audienceDispatch] = useReducer(
+    audienceLevelsReducer,
+    initialAudienceLevelStates,
   )
 
   function confirm(key: FeatureKey) {
@@ -54,22 +50,26 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
     )
   }
 
-  function confirmAudience(
-    key: AudienceFeatureKey,
-    state: AudienceLevelState,
-    audienceDispatch: (action: AudienceLevelAction) => void,
-  ) {
-    const level = state.confirming
+  function confirmAudience(key: AudienceFeatureKey) {
+    const level = audienceStates[key].confirming
     if (level === null) return
-    audienceDispatch({ type: 'confirm' })
+    audienceDispatch({ key, action: { type: 'confirm' } })
     setFeature.mutate(
       { key, ...audienceLevelRequest(level) },
       {
-        onSuccess: () => audienceDispatch({ type: 'saved' }),
-        onError: (e) => audienceDispatch({ type: 'failed', message: e.message }),
+        onSuccess: () => audienceDispatch({ key, action: { type: 'saved' } }),
+        onError: (e) => audienceDispatch({ key, action: { type: 'failed', message: e.message } }),
       },
     )
   }
+
+  /** 세 단계 줄 하나의 흐름 */
+  const controlsFor = (key: AudienceFeatureKey): AudienceControls => ({
+    state: audienceStates[key],
+    onRequest: (level) => audienceDispatch({ key, action: { type: 'request', level } }),
+    onConfirm: () => confirmAudience(key),
+    onCancel: () => audienceDispatch({ key, action: { type: 'cancel' } }),
+  })
 
   return (
     <DeveloperFeaturesView
@@ -80,23 +80,15 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
       onRequest={(key, enabled) => dispatch({ key, action: { type: 'request', enabled } })}
       onConfirm={confirm}
       onCancel={(key) => dispatch({ key, action: { type: 'cancel' } })}
-      analogy={{
-        state: analogyState,
-        onRequest: (level) => analogyDispatch({ type: 'request', level }),
-        onConfirm: () => confirmAudience('analogy', analogyState, analogyDispatch),
-        onCancel: () => analogyDispatch({ type: 'cancel' }),
-      }}
-      reminder={{
-        state: reminderState,
-        onRequest: (level) => reminderDispatch({ type: 'request', level }),
-        onConfirm: () => confirmAudience('reminder', reminderState, reminderDispatch),
-        onCancel: () => reminderDispatch({ type: 'cancel' }),
-      }}
+      analogy={controlsFor('analogy')}
+      reminder={controlsFor('reminder')}
+      connectionsHome={controlsFor('connections_home')}
+      folderLink={controlsFor('folder_link')}
     />
   )
 }
 
-/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
+/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림·찾은 연결 첫 화면·폴더 연결)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
 export interface AudienceControls {
   state: AudienceLevelState
   onRequest: (level: AudienceLevel) => void
@@ -122,6 +114,8 @@ export function DeveloperFeaturesView({
   onCancel,
   analogy,
   reminder,
+  connectionsHome,
+  folderLink,
 }: {
   features: DeveloperFeature[] | undefined
   loading: boolean
@@ -134,10 +128,18 @@ export function DeveloperFeaturesView({
   analogy?: AudienceControls
   /** 없으면 전에 배운 내용 알림 줄을 그리지 않는다 */
   reminder?: AudienceControls
+  /** 없으면 찾은 연결 첫 화면 줄을 그리지 않는다 */
+  connectionsHome?: AudienceControls
+  /** 없으면 폴더 연결 줄을 그리지 않는다 */
+  folderLink?: AudienceControls
 }) {
   const asking = DEVELOPER_FEATURE_KEYS.find((key) => states[key].confirming !== null)
-  const analogyFeature = features?.find((f) => f.key === 'analogy')
-  const reminderFeature = features?.find((f) => f.key === 'reminder')
+  const audienceControls: Record<AudienceFeatureKey, AudienceControls | undefined> = {
+    analogy,
+    reminder,
+    connections_home: connectionsHome,
+    folder_link: folderLink,
+  }
   return (
     <section className={`${styles.card} ${styles.features}`} aria-labelledby="developer-features">
       <h2 id="developer-features" className={styles.featuresTitle}>
@@ -164,12 +166,15 @@ export function DeveloperFeaturesView({
           />
         ))
       )}
-      {!loading && !loadError && analogy && analogyFeature && (
-        <AudienceRow featureKey="analogy" feature={analogyFeature} controls={analogy} />
-      )}
-      {!loading && !loadError && reminder && reminderFeature && (
-        <AudienceRow featureKey="reminder" feature={reminderFeature} controls={reminder} />
-      )}
+      {!loading &&
+        !loadError &&
+        AUDIENCE_FEATURE_KEYS.map((key) => {
+          const controls = audienceControls[key]
+          const feature = features?.find((f) => f.key === key)
+          return controls && feature ? (
+            <AudienceRow key={key} featureKey={key} feature={feature} controls={controls} />
+          ) : null
+        })}
       {asking && (
         <ConfirmDialog
           title={`${DEVELOPER_FEATURE_LABELS[asking]} ${states[asking].confirming ? '켜기' : '끄기'}`}
@@ -179,8 +184,9 @@ export function DeveloperFeaturesView({
           onCancel={() => onCancel(asking)}
         />
       )}
-      <AudienceDialog featureKey="analogy" controls={analogy} />
-      <AudienceDialog featureKey="reminder" controls={reminder} />
+      {AUDIENCE_FEATURE_KEYS.map((key) => (
+        <AudienceDialog key={key} featureKey={key} controls={audienceControls[key]} />
+      ))}
     </section>
   )
 }
@@ -280,7 +286,7 @@ function AudienceRow({
   const { label: featureLabel, allWarning } = AUDIENCE_FEATURES[featureKey]
   const current = audienceLevelOf(feature)
   const saving = state.saving !== null
-  const nameId = `developer-feature-${featureKey}`
+  const nameId = `developer-feature-${featureKey.replaceAll('_', '-')}`
   const warningId = `${nameId}-warning`
   return (
     <>

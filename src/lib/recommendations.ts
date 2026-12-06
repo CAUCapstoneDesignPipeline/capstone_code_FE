@@ -101,7 +101,8 @@ export function groupByNotePair<
 
 /**
  * 쌓인 카드를 보이는 카드와 대기 카드로 나눈다 (W3-09, 11/04 회의).
- * 답한 카드를 뺀 뒤 같은 두 노트의 카드를 한 묶음으로 세어, 앞 5묶음의 카드가 보이고 나머지는 대기한다 (#110).
+ * 답한 카드를 뺀 뒤 같은 두 노트의 카드를 한 묶음으로 세어, 앞 limit묶음(기본 5)의 카드가 보이고 나머지는 대기한다 (#110).
+ * limit은 서버가 준 노트별 카드 장수다 (noteCardLimitOf, docs #63). 주지 않으면 지금처럼 5다.
  * 비슷한 개념 추천은 따로 세어 앞 3묶음이 보인다. 새 결론 추천의 5묶음은 줄지 않는다.
  * 한 노트 쌍이 패널을 다 차지하지 않는다. 답해서 묶음이 비면 대기 묶음이 차례로 끝에 붙는다.
  * 답을 보내지 못해 답이 되돌려지면 그 카드는 원래 자리로 돌아온다.
@@ -109,16 +110,16 @@ export function groupByNotePair<
 export function splitRecommendations(
   cards: readonly Recommendation[],
   answers: Readonly<Record<string, RecommendationAnswer>>,
+  limit: number = MAX_VISIBLE_RECOMMENDATIONS,
 ): { visible: Recommendation[]; waiting: Recommendation[] } {
   const remaining = remainingRecommendations(cards, answers)
   const groups = groupByNotePair(remaining)
-  const ofKind = (kind: RecommendationKind, limit: number) =>
-    groups.filter((g) => recommendationKind(g[0]) === kind).slice(0, limit)
+  const ofKind = (kind: RecommendationKind, max: number) =>
+    groups.filter((g) => recommendationKind(g[0]) === kind).slice(0, max)
   const shown = new Set(
-    [
-      ...ofKind('conclusion', MAX_VISIBLE_RECOMMENDATIONS),
-      ...ofKind('analogy', MAX_VISIBLE_ANALOGIES),
-    ].map((g) => notePairKey(g[0])),
+    [...ofKind('conclusion', limit), ...ofKind('analogy', MAX_VISIBLE_ANALOGIES)].map((g) =>
+      notePairKey(g[0]),
+    ),
   )
   return {
     visible: remaining.filter((r) => shown.has(notePairKey(r))),
@@ -172,6 +173,7 @@ function reconcile(
  *   고정 구간 안에 있으면 그 자리에, 보고 있는 카드 뒤에 있었으면 바로 뒤에 둔다. 전송이 실패해 답이 되돌려지면
  *   그 자리에 다시 보이고("카드를 다시 넣었습니다"), 성공하면 removeRecommendation으로 뺀다.
  * cards는 쌓인 카드 전체(보이는 카드 + 대기 카드)다. 결과에서 보이는 카드는 splitRecommendations로 나눈다.
+ * limit은 splitRecommendations와 같은 노트별 묶음 수다 (기본 5).
  * 돌려주는 값:
  * - currentId: 합친 뒤 보고 있는 카드 (카드가 없으면 null)
  * - added: 이전 목록(대기 포함)에 없던 id 수 ("새 추천 N개")
@@ -184,6 +186,7 @@ export function mergeRecommendations(
   incoming: readonly Recommendation[],
   answers: Readonly<Record<string, RecommendationAnswer>>,
   sending: ReadonlySet<string> = new Set(),
+  limit: number = MAX_VISIBLE_RECOMMENDATIONS,
 ): {
   cards: Recommendation[]
   currentId: string | null
@@ -195,7 +198,7 @@ export function mergeRecommendations(
   const fresh = new Map(incoming.map((r) => [r.id, r]))
   const old = new Map(cards.map((r) => [r.id, r]))
   let refreshed = 0
-  const { visible, waiting } = splitRecommendations(cards, answers)
+  const { visible, waiting } = splitRecommendations(cards, answers, limit)
   const viewing = visible[viewingIndex(visible, waiting, currentId)]?.id ?? null
   // 고정 구간은 쌓인 카드에서 보고 있는 카드까지 (숨긴 전송 중 카드 포함)
   const end = viewing === null ? 0 : cards.findIndex((r) => r.id === viewing) + 1

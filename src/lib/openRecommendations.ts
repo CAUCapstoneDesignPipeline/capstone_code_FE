@@ -1,8 +1,18 @@
 // 답할 수 있는 추천 목록(GET /recommendations)을 화면별로 나누는 순수 함수 (docs api/rules.md "추천 노출과 답").
 // 노트 패널의 카드, 사이드바 노트 줄의 답 대기 수, "발견" 목록, 그래프 v2 패널의 카드가 같은 목록을 쓴다.
-import type { OpenRecommendation, Recommendation, RecommendationAnalogy } from '../api'
+import type {
+  OpenRecommendation,
+  OpenRecommendationList,
+  Recommendation,
+  RecommendationAnalogy,
+} from '../api'
 import { josaWa } from './korean'
-import { groupByNotePair, notePairKey, type RecommendationAnswer } from './recommendations'
+import {
+  groupByNotePair,
+  MAX_VISIBLE_RECOMMENDATIONS,
+  notePairKey,
+  type RecommendationAnswer,
+} from './recommendations'
 
 /** 미분류를 가리키는 주제 id (BridgeTopicRef와 같다) */
 const UNASSIGNED_ID = 'none'
@@ -64,6 +74,70 @@ export function cardsForNote(
       })
   }
   return groupByNotePair(out).flat()
+}
+
+/**
+ * 노트 패널에 한 번에 보일 새 결론 추천 묶음 수 (docs api/rules.md "노트별 카드 장수와 순서").
+ * 서버가 noteCardLimit(1~5)을 주면 그 값, 없으면(connections_home이 꺼진 계정·옛 서버·아직 받지 못함) 지금처럼 5다.
+ * 범위 밖이거나 정수가 아니면 받지 않은 것으로 본다
+ */
+export function noteCardLimitOf(
+  list: Pick<OpenRecommendationList, 'noteCardLimit'> | undefined,
+): number {
+  return receivedNoteCardLimit(list) ?? MAX_VISIBLE_RECOMMENDATIONS
+}
+
+/** 서버가 준 noteCardLimit. 없거나 계약 범위(1~5) 밖이면 null (connections_home이 꺼진 계정) */
+export function receivedNoteCardLimit(
+  list: Pick<OpenRecommendationList, 'noteCardLimit'> | undefined,
+): number | null {
+  const limit = list?.noteCardLimit
+  return typeof limit === 'number' &&
+    Number.isInteger(limit) &&
+    limit >= 1 &&
+    limit <= MAX_VISIBLE_RECOMMENDATIONS
+    ? limit
+    : null
+}
+
+/**
+ * 노트 패널이 실제로 쓰는 묶음 수. noteCardLimit을 받은 계정이 "더 보기"를 눌렀으면 한도 없이 모두 보인다
+ * (docs api/rules.md "노트별 카드 장수와 순서": 넘는 묶음은 "더 보기"에 둔다). 받지 않은 계정은 moreShown과 무관하게 5다
+ */
+export function panelCardLimit(
+  list: Pick<OpenRecommendationList, 'noteCardLimit'> | undefined,
+  moreShown: boolean,
+): number {
+  const limit = receivedNoteCardLimit(list)
+  if (limit === null) return MAX_VISIBLE_RECOMMENDATIONS
+  return moreShown ? Infinity : limit
+}
+
+/**
+ * 목록을 검사 결과 순(checkRank)으로 놓는다 (docs api/rules.md "노트별 카드 장수와 순서"). 패널은 이 순서로 묶어 앞에서 장수만큼 보인다.
+ * checkRank가 있는 항목을 작은 값부터 앞에 두고, 없는 항목(비슷한 개념 추천)은 그 뒤에 받은 순서 그대로 둔다.
+ * 어느 항목에도 checkRank가 없으면(connections_home이 꺼진 계정) 받은 목록을 그대로 돌려준다
+ */
+export function byCheckRank<T extends Pick<OpenRecommendation, 'checkRank'>>(
+  list: readonly T[],
+): readonly T[] {
+  if (!list.some((r) => r.checkRank !== undefined)) return list
+  const ranked = list.filter((r) => r.checkRank !== undefined)
+  ranked.sort((a, b) => a.checkRank! - b.checkRank!)
+  return [...ranked, ...list.filter((r) => r.checkRank === undefined)]
+}
+
+/**
+ * "찾은 연결" 목록 (design.md 찾은 연결): 답 대기 추천을 묶지 않고 최근 순 한 줄로 둔다.
+ * 서버 목록이 이미 최신순이지만, 같은 시각은 받은 순서를 지키며 createdAt으로 한 번 더 맞춘다
+ */
+export function recentConnections(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+): OpenRecommendation[] {
+  return waitingRecommendations(list, answers).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  )
 }
 
 /** 아직 답하지 않은 추천인지. 이 화면에서 이미 답했으면(전송 중 포함) 답 대기가 아니다 */

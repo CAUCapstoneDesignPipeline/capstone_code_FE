@@ -53,6 +53,8 @@ export interface TopicViewProps {
   onOpenTopic: (topicId: string) => void
   /** "발견에서 모두 보기" */
   onOpenDiscover: () => void
+  /** 확인할 연결 머리의 "모두 보기" 글. 없으면 "발견에서 모두 보기" (찾은 연결이 켜진 계정은 다른 글을 준다) */
+  openDiscoverLabel?: string
   /** "그래프에서 보기": 전체 그래프 v2를 이 주제(의 최상위 주제)를 고른 채로 연다 */
   onOpenGraph: (topicId: string) => void
   /** 확인할 연결 항목: 발견 탭과 같이 근거 노트와 카드를 연다 */
@@ -101,6 +103,7 @@ function TopicContent({
   onOpenNote,
   onOpenTopic,
   onOpenDiscover,
+  openDiscoverLabel = '발견에서 모두 보기',
   onOpenGraph,
   onOpenDiscovery,
   onOpenEvidence,
@@ -177,7 +180,7 @@ function TopicContent({
                   </h2>
                   {waiting.length > 0 && <CandidateCountBadge count={waiting.length} />}
                   <Button variant="text-link" className={styles.headLink} onClick={onOpenDiscover}>
-                    발견에서 모두 보기
+                    {openDiscoverLabel}
                   </Button>
                 </div>
                 {groups.length > 0 ? (

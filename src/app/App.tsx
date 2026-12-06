@@ -13,12 +13,17 @@ import { Button, PanelToggleButton } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { useToast } from '../components/toastContext'
-import type { OpenRecommendation, RecommendationEvidence } from '../api'
+import {
+  isConnectionsHomeEnabled,
+  type OpenRecommendation,
+  type RecommendationEvidence,
+} from '../api'
 import {
   useCapabilities,
   useCreateUntitledNote,
   keys,
   useFeatures,
+  useOpenRecommendations,
   useRecommendationAnswers,
   useRecommendationDeck,
 } from '../data/queries'
@@ -26,10 +31,12 @@ import type { LeaveGuard } from '../features/editor/NoteEditor'
 import { NotePane, type EvidenceRequest } from '../features/note/NotePane'
 import { InsertBridge, InsertBridgeContext } from '../features/recommend/insertBridge'
 import { RecommendPanel, type PanelFocus } from '../features/recommend/RecommendPanel'
+import { ConnectionsHome } from '../features/connections/ConnectionsHome'
 import { DiscoverView } from '../features/discover/DiscoverView'
 import { TopicView } from '../features/topic/TopicView'
 import { Sidebar } from '../features/sidebar/Sidebar'
-import { cardsForNote } from '../lib/openRecommendations'
+import { CONNECTIONS_OPEN_ALL_TEXT } from '../lib/connectionsHome'
+import { cardsForNote, panelCardLimit } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
 import { GRAPH_V2_OFF_MESSAGE, graphV2Lost, type GraphMode } from './graphMode'
@@ -61,6 +68,8 @@ type Target =
   | { kind: 'graph'; mode: Exclude<GraphMode, null>; topicId?: string }
   | { kind: 'discover' }
   | { kind: 'topic'; topicId: string }
+  /** "찾은 연결" (connections_home이 켜진 계정의 첫 화면, docs #63) */
+  | { kind: 'connections' }
 
 export function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
@@ -72,6 +81,11 @@ export function App() {
   const [openTopicId, setOpenTopicId] = useState<string | null>(null)
   /** 주제 화면의 "그래프에서 보기"로 전체 그래프 v2를 열 때 처음 고를 주제 */
   const [graphTopicId, setGraphTopicId] = useState<string | null>(null)
+  /**
+   * "찾은 연결"을 보는지 (docs #63). 'auto'는 아직 어디로도 옮기지 않은 처음 상태로, connections_home이 켜진 계정이면
+   * 찾은 연결을 보인다(꺼진 계정은 지금처럼 빈 편집기). 한 번 다른 화면으로 옮기면 true·false로 정해진다
+   */
+  const [connectionsChoice, setConnectionsChoice] = useState<'auto' | boolean>('auto')
   /** "발견"에서 고른 추천. 패널이 그 카드를 맨 앞에 두고 보인다 */
   const [panelFocus, setPanelFocus] = useState<PanelFocus | null>(null)
   // 양옆 칸 (#116): 경계선을 끌어 너비를 바꾸고, 좁은 창에서는 접어 두었다가 펴면 가운데 위에 겹쳐 띄운다
@@ -174,6 +188,16 @@ export function App() {
     void queryClient.invalidateQueries({ queryKey: keys.features })
   }, [toast, queryClient])
   const featuresLost = graphV2Lost(graphMode, features.data)
+  const connectionsHome = isConnectionsHomeEnabled(features.data)
+  // 플래그가 꺼지면(꺼진 계정·받는 중·실패) 찾은 연결을 보이지 않는다. 처음 상태면 지금의 빈 편집기다
+  const connectionsOpen =
+    connectionsHome &&
+    (connectionsChoice === true ||
+      (connectionsChoice === 'auto' &&
+        selectedNoteId === null &&
+        !graphOpen &&
+        !discoverOpen &&
+        openTopicId === null))
   useEffect(() => {
     if (featuresLost) leaveGraphV2()
   }, [featuresLost, leaveGraphV2])
@@ -195,7 +219,11 @@ export function App() {
   // 패널이 저절로 열리지는 않는다. 패널이 펴져 있는 동안 보인 카드를 기억해 두고, 그 뒤에 새로 보이는 카드만 센다.
   const { answers } = useRecommendationAnswers()
   const { deck: panelDeck } = useRecommendationDeck(graphOpen ? null : panelNoteId)
-  const visibleIds = splitRecommendations(panelDeck.cards, answers).visible.map((r) => r.id)
+  // 패널과 같은 노트별 장수 (서버가 noteCardLimit을 주지 않으면 5, "더 보기"로 펼쳤으면 모두). 목록은 패널·사이드바가 받는다
+  const cardLimit = panelCardLimit(useOpenRecommendations(false).data, panelDeck.moreShown === true)
+  const visibleIds = splitRecommendations(panelDeck.cards, answers, cardLimit).visible.map(
+    (r) => r.id,
+  )
   const visibleKey = `${panelNoteId}:${visibleIds.join(',')}`
   const [seenKey, setSeenKey] = useState('')
   if (!panelCollapsed && !graphOpen && seenKey !== visibleKey) setSeenKey(visibleKey)
@@ -208,6 +236,7 @@ export function App() {
     // 좁은 창에서 겹쳐 띄운 사이드바로 다른 화면을 골랐으면 닫아 가운데를 보인다
     if (sidebar.placement === 'overlay') sidebar.setOpen(false, { moveFocus: false })
     setOpenTopicId(target.kind === 'topic' ? target.topicId : null)
+    setConnectionsChoice(target.kind === 'connections')
     if (target.kind === 'graph') {
       setGraphTopicId(target.topicId ?? null)
       setGraphMode(target.mode)
@@ -215,7 +244,7 @@ export function App() {
     } else if (target.kind === 'discover') {
       setDiscoverOpen(true)
       setGraphMode(null)
-    } else if (target.kind === 'topic') {
+    } else if (target.kind === 'topic' || target.kind === 'connections') {
       setGraphMode(null)
       setDiscoverOpen(false)
     } else {
@@ -233,17 +262,21 @@ export function App() {
         ? 'discover'
         : target.kind === 'topic'
           ? `topic:${target.topicId}`
-          : target.noteId
+          : target.kind === 'connections'
+            ? 'connections'
+            : target.noteId
 
   /** 다른 노트나 그래프로 간다. 열린 노트에 저장 안 된 내용이 있으면 먼저 묻는다. */
   function go(target: Target) {
     const here = graphMode
       ? `graph:${graphMode}`
-      : discoverOpen
-        ? 'discover'
-        : openTopicId
-          ? `topic:${openTopicId}`
-          : selectedNoteId
+      : connectionsOpen
+        ? 'connections'
+        : discoverOpen
+          ? 'discover'
+          : openTopicId
+            ? `topic:${openTopicId}`
+            : selectedNoteId
     if (targetKey(target) === here) return
     const reason = leaveGuard.current?.() ?? null
     if (reason) setLeaving({ to: target, reason })
@@ -251,6 +284,8 @@ export function App() {
   }
 
   const selectNote = (noteId: string) => go({ kind: 'note', noteId })
+  /** 답 대기 추천 모아 보기: 찾은 연결이 켜진 계정은 찾은 연결, 아니면 지금처럼 "발견" */
+  const openDiscover = () => go(connectionsHome ? { kind: 'connections' } : { kind: 'discover' })
 
   /** 근거로 이동 (W3-12): 노트를 열고(저장 안 된 내용이 있으면 먼저 묻는다) 근거 문장을 강조한다 */
   function openEvidence(evidence: RecommendationEvidence) {
@@ -323,6 +358,8 @@ export function App() {
             onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
             discoverOpen={discoverOpen}
             onOpenDiscover={() => go({ kind: 'discover' })}
+            connectionsOpen={connectionsOpen}
+            onOpenConnections={() => go({ kind: 'connections' })}
             openTopicId={openTopicId}
             onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
             onSelectNote={selectNote}
@@ -388,6 +425,8 @@ export function App() {
                 )}
               </Suspense>
             </ErrorBoundary>
+          ) : connectionsOpen ? (
+            <ConnectionsHome onOpen={openDiscovery} />
           ) : discoverOpen ? (
             <DiscoverView onOpen={openDiscovery} />
           ) : openTopicId ? (
@@ -395,7 +434,8 @@ export function App() {
               topicId={openTopicId}
               onOpenNote={selectNote}
               onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
-              onOpenDiscover={() => go({ kind: 'discover' })}
+              onOpenDiscover={openDiscover}
+              openDiscoverLabel={connectionsHome ? CONNECTIONS_OPEN_ALL_TEXT : undefined}
               onOpenGraph={(topicId) => go({ kind: 'graph', mode: 'v2', topicId })}
               onOpenDiscovery={openDiscovery}
               onOpenEvidence={openEvidence}
@@ -465,7 +505,7 @@ export function App() {
         {leaving && (
           <ConfirmDialog
             title="저장되지 않은 내용이 있습니다"
-            description={`${leaving.reason} ${leaving.to.kind === 'graph' ? '그래프로' : leaving.to.kind === 'discover' ? '발견으로' : '다른 노트로'} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
+            description={`${leaving.reason} ${leaving.to.kind === 'graph' ? '그래프로' : leaving.to.kind === 'discover' ? '발견으로' : leaving.to.kind === 'connections' ? '찾은 연결로' : '다른 노트로'} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
             confirmLabel="버리고 이동"
             cancelLabel="계속 편집"
             onCancel={() => {

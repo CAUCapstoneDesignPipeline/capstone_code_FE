@@ -12,6 +12,31 @@ export interface RequestOptions {
   signal?: AbortSignal
   /** false면 Authorization 헤더를 붙이지 않고 401에 refresh도 하지 않는다 (로그인 전에 부르는 /auth/*) */
   auth?: boolean
+  /** true면 성공 응답 본문을 파일(BlobResponse)로 읽는다 (내보내기 zip). 실패 응답은 늘 JSON 오류다 */
+  blob?: boolean
+  /** 이 시간 안에 응답이 끝나지 않으면 NETWORK_ERROR. 없으면 REQUEST_TIMEOUT_MS (파일 올리기·내려받기처럼 오래 걸리는 요청에 늘려 쓴다) */
+  timeoutMs?: number
+}
+
+/** 파일로 받은 응답. filename은 Content-Disposition에 있을 때만 */
+export interface BlobResponse {
+  blob: Blob
+  filename?: string
+}
+
+/** Content-Disposition의 파일 이름. filename*(UTF-8)을 먼저 보고 없으면 filename */
+function dispositionFilename(header: string | null): string | undefined {
+  if (!header) return undefined
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1]
+  if (star) {
+    try {
+      return decodeURIComponent(star.trim())
+    } catch {
+      // 잘못된 인코딩이면 아래 filename을 본다
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(header)?.[1]
+  return plain?.trim() || undefined
 }
 
 // --- 로그인 상태 (docs/api/rules.md "로그인과 소유 · FE") ---
@@ -122,27 +147,38 @@ export async function request<T>(
 async function send<T>(
   method: Method,
   path: string,
-  { query, body, signal }: RequestOptions,
+  { query, body, signal, blob, timeoutMs }: RequestOptions,
   token: string | null,
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const headers: Record<string, string> = {
+    Accept: blob ? 'application/zip, application/json' : 'application/json',
+  }
+  // FormData(파일 올리기)는 브라우저가 boundary를 붙인 Content-Type을 정하게 둔다
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
 
   // 호출한 쪽의 취소(signal)와 시간 제한 중 먼저 오는 쪽으로 끊는다.
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const timeout = AbortSignal.timeout(timeoutMs ?? REQUEST_TIMEOUT_MS)
   let res: Response
   let data: unknown
   try {
     res = await fetch(buildUrl(path, query), {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       // refresh 쿠키(Path=/api/auth)는 /auth/* 요청에만 필요하다.
       credentials: path.startsWith('/auth/') ? 'include' : 'same-origin',
     })
     if (res.status === 204) return undefined as T
+    if (blob && res.ok) {
+      const file: BlobResponse = {
+        blob: await res.blob(),
+        filename: dispositionFilename(res.headers.get('Content-Disposition')),
+      }
+      return file as T
+    }
     data = await readJson(res)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
