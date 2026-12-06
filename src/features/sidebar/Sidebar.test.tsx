@@ -110,3 +110,57 @@ describe('사이드바 맨 아래 줄 (#143)', () => {
     expect(html).toContain('data-icon-only="false"')
   })
 })
+
+describe('사이드바의 찾은 연결 항목 (connections_home, docs #63)', () => {
+  const OFF: Features = {
+    graphV2Enabled: false,
+    graphV2StarfieldEnabled: false,
+    graphV2SandEnabled: false,
+  }
+
+  function renderWith(features: Features, connections: boolean) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    qc.setQueryData(keys.topics, { topics: [] })
+    qc.setQueryData(keys.features, features)
+    qc.setQueryData(keys.capabilities, {
+      analysisEnabled: true,
+      graphEnabled: true,
+      discoveriesEnabled: true,
+    })
+    qc.setQueryData(keys.openRecommendations, { recommendations: [] })
+    return renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <AuthContext.Provider value={{ user, logout: async () => {} }}>
+          <Sidebar
+            selectedNoteId={null}
+            onSelectNote={() => {}}
+            graphMode={null}
+            onOpenGraph={() => {}}
+            onOpenGraphV2={() => {}}
+            addingTopic={false}
+            onAddingTopicChange={() => {}}
+            onCreateNote={() => {}}
+            creatingNote={false}
+            onCollapse={() => {}}
+            discoverOpen={false}
+            onOpenDiscover={() => {}}
+            {...(connections && { connectionsOpen: true, onOpenConnections: () => {} })}
+          />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('플래그가 꺼져 있으면 새 속성을 넘겨도 병합 전과 같은 사이드바다', () => {
+    const before = renderWith(OFF, false)
+    expect(renderWith(OFF, true)).toBe(before)
+    expect(before).toContain('aria-label="발견"')
+    expect(before).not.toContain('찾은 연결')
+  })
+
+  it('켜져 있으면 "발견" 자리에 "찾은 연결" 하나만 둔다', () => {
+    const html = renderWith({ ...OFF, connectionsHomeEnabled: true }, true)
+    expect(html).toContain('aria-label="찾은 연결"')
+    expect(html).not.toContain('aria-label="발견"')
+  })
+})

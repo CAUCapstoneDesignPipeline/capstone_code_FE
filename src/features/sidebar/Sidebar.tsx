@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
 import { useIconOnly } from './useIconOnly'
-import type { Topic } from '../../api'
+import { isConnectionsHomeEnabled, type Topic } from '../../api'
 import { Button, PanelToggleButton } from '../../components/Button'
 import { Icon } from '../../components/Icon'
 import { Tooltip } from '../../components/Tooltip'
@@ -57,6 +57,10 @@ interface Props {
   discoverOpen: boolean
   /** "발견"을 연다 */
   onOpenDiscover: () => void
+  /** "찾은 연결"(connections_home이 켜진 계정의 첫 화면, docs #63)을 보고 있는지 */
+  connectionsOpen?: boolean
+  /** "찾은 연결"을 연다. 켜진 계정에서는 "발견" 항목 자리에 이 항목을 둔다 */
+  onOpenConnections?: () => void
   /** 가운데에 열린 주제 화면의 주제 (주제색·라벨 설계서 9장). 없으면 null */
   openTopicId?: string | null
   /** 주제 이름을 눌렀다: 그 주제의 화면을 연다 */
@@ -104,6 +108,8 @@ export function Sidebar(props: Props) {
   // 받는 중이거나 받지 못했으면 꺼진 것으로 본다 (전체 그래프 v2 설계서 5.1)
   const features = useFeatures().data
   const graphV2Enabled = features?.graphV2Enabled === true
+  const connectionsHome =
+    isConnectionsHomeEnabled(features) && props.onOpenConnections !== undefined
   const topics = useTopics()
   // 그래프와 같은 주제 색 (최상위 주제마다 한 칸, 하위 주제는 최상위 색)
   const colorKeys = useTopicColorKeys(topics.data?.topics)
@@ -123,7 +129,10 @@ export function Sidebar(props: Props) {
   const toast = useToast()
   const selectedTopicId = useNoteTopicId(selectedNoteId)
   // 그래프를 보는 동안에는 트리에서 노트를 강조하지 않는다
-  const currentNoteId = graphOpen || props.discoverOpen || props.openTopicId ? null : selectedNoteId
+  const currentNoteId =
+    graphOpen || props.discoverOpen || props.connectionsOpen || props.openTopicId
+      ? null
+      : selectedNoteId
 
   // 답 대기 추천 수 (design.md 발견): 노트 줄, 접힌 주제 줄, "발견". 분석이 끝나도 알림 없이 수만 바뀐다
   const discoveries = useCapabilities()?.discoveriesEnabled === true
@@ -348,8 +357,27 @@ export function Sidebar(props: Props) {
           />
         ) : (
           <>
+            {/* 찾은 연결이 켜진 계정: "발견" 대신 "찾은 연결" 하나를 둔다 (design.md 찾은 연결, docs #63) */}
+            {connectionsHome && (
+              <ul className={styles.list} aria-label="찾은 연결">
+                <li>
+                  <button
+                    type="button"
+                    className={styles.item}
+                    aria-current={props.connectionsOpen === true}
+                    onClick={props.onOpenConnections}
+                  >
+                    <Icon name="compass" />
+                    <span className={styles.label}>찾은 연결</span>
+                    {discoveries && waitingTotal > 0 && (
+                      <CandidateCountBadge count={waitingTotal} />
+                    )}
+                  </button>
+                </li>
+              </ul>
+            )}
             {/* 검색 바로 아래 "발견": 답 대기 추천을 모아 본다 (design.md 발견, #107) */}
-            {discoveries && (
+            {discoveries && !connectionsHome && (
               <ul className={styles.list} aria-label="발견">
                 <li>
                   <button

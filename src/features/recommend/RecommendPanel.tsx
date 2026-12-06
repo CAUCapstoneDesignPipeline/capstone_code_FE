@@ -12,13 +12,14 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import {
+  isConnectionsHomeEnabled,
   isRecommendationAnswered,
   isRecommendationStale,
   type Recommendation,
   type RecommendationEvidence,
   type RecommendationKind,
 } from '../../api'
-import { cardsForNote } from '../../lib/openRecommendations'
+import { byCheckRank, cardsForNote, noteCardLimitOf } from '../../lib/openRecommendations'
 import { Banner } from '../../components/Banner'
 import { Button, PanelToggleButton } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
@@ -26,6 +27,7 @@ import { Icon } from '../../components/Icon'
 import { useToast } from '../../components/toastContext'
 import {
   useCapabilities,
+  useFeatures,
   useNote,
   useOpenRecommendations,
   useRecommendationAnswers,
@@ -67,6 +69,7 @@ import {
 import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
 import { RECOMMENDATION_DRAG_TYPE } from '../editor/recommendDrop'
 import { StatusPill } from '../editor/StatusPill'
+import { COPY_CONCLUSION_TEXT, useCopyConclusion } from '../connections/copyConclusion'
 import { AnalogyCard, ANALOGY_KIND_LABEL } from './AnalogyCard'
 import { ChatView } from './ChatView'
 import styles from './RecommendPanel.module.css'
@@ -130,12 +133,18 @@ export function RecommendPanel({
   const { answers, sending, answer, readAnswers } = useRecommendationAnswers()
   const toast = useToast()
   const { deck, update, read } = useRecommendationDeck(off ? null : noteId)
+  // 찾은 연결이 켜진 계정만 카드에 "결론 복사"가 있다 (꺼지면 카드는 지금과 같다)
+  const copyEnabled = isConnectionsHomeEnabled(useFeatures().data)
+  const copyConclusion = useCopyConclusion()
+  // 노트별 카드 장수 (docs #63): 서버가 noteCardLimit을 주면 그 값, 없으면 5
+  const cardLimit = noteCardLimitOf(open.data)
   // 이 노트가 근거인 카드 (근거 A가 이 노트가 되게 돌려 둔다).
+  // checkRank가 오면(찾은 연결이 켜진 계정) 그 순서로 놓고 묶는다. 오지 않으면 받은 목록 순서 그대로다.
   // 비슷한 개념 카드는 새 결론 추천 뒤에 둔다. 처음 보는 카드가 새 결론 추천이라 처음 열리는 구역이 지금과 같다
   const incoming = useMemo(
     () =>
       noteId !== null && open.data
-        ? conclusionsFirst(cardsForNote(open.data.recommendations, noteId))
+        ? conclusionsFirst(cardsForNote(byCheckRank(open.data.recommendations), noteId))
         : null,
     [open.data, noteId],
   )
@@ -147,7 +156,7 @@ export function RecommendPanel({
     (incoming !== null && loadedAt !== deck.mergedAt)
 
   // 답한 카드는 빼고(W3-10·11) 앞 5장만 보인다. 나머지는 대기하다 카드가 빠지면 끝에 붙는다.
-  const { visible: list, waiting } = splitRecommendations(deck.cards, answers)
+  const { visible: list, waiting } = splitRecommendations(deck.cards, answers, cardLimit)
   // 들어온 카드가 있었는데 남은 카드가 없으면 모두 답한 것이다 (W3-11)
   const allAnswered = list.length === 0 && deck.offered > 0
   // 마지막 작업이 분석 실패로 끝났다. 남은 카드가 없으면 "추천 없음"과 다른 실패 화면을 보인다 (11/04 회의)
@@ -189,7 +198,14 @@ export function RecommendPanel({
     if (incoming === null) return
     const before = read()
     if (before.mergedAt === loadedAt) return
-    const merged = mergeRecommendations(before.cards, before.currentId, incoming, answers, sending)
+    const merged = mergeRecommendations(
+      before.cards,
+      before.currentId,
+      incoming,
+      answers,
+      sending,
+      cardLimit,
+    )
     update(() => ({
       cards: merged.cards,
       currentId: merged.currentId,
@@ -201,7 +217,7 @@ export function RecommendPanel({
     // 새 revision으로 내용이 바뀐 카드가 있으면, 보고 있는 카드가 아니어도 "내용이 갱신되었습니다"를 함께 알린다.
     const message = mergeToast(merged.added, merged.refreshed)
     if (before.mergedAt !== 0 && message && !hidden) toast('info', message)
-  }, [incoming, loadedAt, answers, sending, hidden, read, update, toast])
+  }, [incoming, loadedAt, answers, sending, hidden, read, update, toast, cardLimit])
 
   const [view, setView] = useState<'recommend' | 'chat'>('recommend')
 
@@ -541,6 +557,7 @@ export function RecommendPanel({
             answered: answeredSameNotes.get(current.id) ?? 0,
             onShow: (id) => show(id),
           }}
+          onCopy={copyEnabled ? () => copyConclusion(current) : undefined}
         />
       ) : pending ? (
         <Analyzing noteTitle={noteTitle} />
@@ -728,6 +745,7 @@ function RecommendView({
   shownEvidence,
   onOpenEvidence,
   similar,
+  onCopy,
 }: {
   recommendation: Recommendation
   onRespond: (id: RecommendationAnswer) => void
@@ -736,6 +754,8 @@ function RecommendView({
   /** key는 근거 A·B면 'a'·'b', 비슷한 개념 카드의 대응 표 칸이면 mappingEvidenceKey */
   onOpenEvidence: (key: string, evidence: RecommendationEvidence) => void
   similar: SimilarLinks
+  /** 결론을 Markdown으로 복사한다 (찾은 연결이 켜진 계정만). 없으면 버튼을 그리지 않는다 */
+  onCopy?: () => void
 }) {
   const { evidenceA, evidenceB, externalKnowledge } = recommendation
   // 비슷한 개념 카드는 근거 A·B와 결론 자리에 대응 표를 그린다. 손잡이·답 버튼·넣기 상태는 같다
@@ -836,6 +856,11 @@ function RecommendView({
               결론
             </h3>
             <p className={styles.conclusionText}>{recommendation.conclusion}</p>
+            {onCopy && (
+              <Button variant="ghost" className={styles.copyConclusion} onClick={onCopy}>
+                {COPY_CONCLUSION_TEXT}
+              </Button>
+            )}
           </section>
         )}
         <SimilarLinksView key={recommendation.id} {...similar} />

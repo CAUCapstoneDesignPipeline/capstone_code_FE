@@ -53,16 +53,15 @@ export type AnalogyFeatureKey = 'analogy'
 export type ReminderFeatureKey = 'reminder'
 
 /**
- * 찾은 연결(connections_home)과 폴더 연결(folder_link) 플래그 (docs #63, 팀 확인 전 제안). analogy와 같은 세 단계이고 서로 따로 켜고 끈다.
- * 개발자 화면의 세 단계 줄(AudienceFeatureKey)에는 아직 넣지 않았다. 화면은 이 플래그를 쓰는 화면 작업에서 더한다
+ * 찾은 연결(connections_home)과 폴더 연결(folder_link) 플래그 (docs #63, 팀 확인 전 제안). analogy와 같은 세 단계이고 서로 따로 켜고 끈다
  */
 export type ConnectionsFeatureKey = 'connections_home' | 'folder_link'
 
 /** 개발자 화면의 세 단계 줄이 다루는 플래그. 나머지 key에 audience를 보내면 400이다 */
-export type AudienceFeatureKey = AnalogyFeatureKey | ReminderFeatureKey
+export type AudienceFeatureKey = AnalogyFeatureKey | ReminderFeatureKey | ConnectionsFeatureKey
 
 /** PUT /developer/features/{key}에 보낼 수 있는 이름 */
-export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey | ConnectionsFeatureKey
+export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey
 /**
  * 켜졌을 때 적용되는 범위 (analogy·reminder에만 있다). developers는 개발자 계정만, all은 모든 사용자.
  * 꺼짐 = enabled false, 개발자 계정만 = enabled true + developers, 전체 = enabled true + all

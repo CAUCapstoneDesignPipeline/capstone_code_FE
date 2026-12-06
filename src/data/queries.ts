@@ -97,6 +97,7 @@ import {
 } from '../api'
 import { createAnalysisPoller, isAnalysisActive } from '../lib/analysisPoll'
 import { resolveCapabilities } from '../lib/capabilities'
+import { analysisCounts, isAnalysisBusy } from '../lib/connectionsHome'
 import { analysisDebugLog } from '../lib/debug'
 import { createRecommendTrigger, type RecommendTrigger } from './recommendTrigger'
 import type { RecommendationAnswer } from '../lib/recommendations'
@@ -1233,7 +1234,6 @@ export function afterNoteDeleted(qc: QueryClient, noteId: string) {
 }
 
 // --- 연결한 노트 (docs #63, 팀 확인 전 제안) ---
-// 화면은 아직 없다. 아래 훅은 다음 단계의 화면이 쓴다.
 
 /** 분석이 도는 동안 진행 현황을 다시 받는 간격 */
 export const ANALYSIS_PROGRESS_POLL_MS = 3000
@@ -1251,9 +1251,7 @@ export function analysisProgressOptions(features: Features | undefined) {
     retry: false,
     refetchInterval: (query: { state: { data: AnalysisProgress | undefined } }) => {
       const progress = query.state.data
-      return progress && progress.runningCount + progress.waitingCount > 0
-        ? ANALYSIS_PROGRESS_POLL_MS
-        : false
+      return progress && isAnalysisBusy(progress) ? ANALYSIS_PROGRESS_POLL_MS : false
     },
   } satisfies QueryObserverOptions<
     AnalysisProgress,
@@ -1269,12 +1267,7 @@ export function useAnalysisProgress(features: Features | undefined) {
 }
 
 /** 화면에 보이는 분석 비율의 분모와 분자: analyzedCount / (noteCount - excludedCount). 분모가 0이면 total이 0이다 */
-export function analysisRatio(progress: AnalysisProgress): { done: number; total: number } {
-  return {
-    done: progress.analyzedCount,
-    total: Math.max(0, progress.noteCount - progress.excludedCount),
-  }
-}
+export const analysisRatio = analysisCounts
 
 /** 일괄 접수가 끝났다: 돌려준 진행 현황을 바로 캐시에 넣는다(대기·진행 중이 있으면 useAnalysisProgress가 이어서 다시 받는다) */
 export function afterAnalysisBatchRequested(qc: QueryClient, batch: AnalysisBatch) {

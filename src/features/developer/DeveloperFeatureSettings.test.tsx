@@ -9,7 +9,10 @@ import {
   analogyLevelOf,
   analogyLevelReducer,
   analogyLevelRequest,
+  audienceConfirmText,
   audienceLevelRequest,
+  audienceLevelsReducer,
+  initialAudienceLevelStates,
   reminderConfirmText,
   type AudienceLevelState,
   initialAudienceLevelState,
@@ -516,5 +519,66 @@ describe('PUT /developer/features/reminder 본문', () => {
       { enabled: true, audience: 'developers' },
       { enabled: true, audience: 'all' },
     ])
+  })
+})
+
+const homeOff: DeveloperFeature = { ...analogyOff, key: 'connections_home' }
+const folderAll: DeveloperFeature = {
+  ...analogyOff,
+  key: 'folder_link',
+  enabled: true,
+  audience: 'all',
+}
+
+describe('찾은 연결 첫 화면·폴더 연결 세 단계 (docs #63)', () => {
+  function connectionsView(features: DeveloperFeature[], withControls = true) {
+    return renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff, analogyOff, reminderOff, ...features]}
+        loading={false}
+        loadError={null}
+        states={initialFeatureSwitches}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        analogy={noop}
+        reminder={noop}
+        {...(withControls && { connectionsHome: noop, folderLink: noop })}
+      />,
+    )
+  }
+
+  it('서버가 두 행을 주면 기존 세 단계 줄 아래에 두 줄을 더 그린다', () => {
+    const html = connectionsView([homeOff, folderAll])
+    expect(html).toContain('id="developer-feature-connections-home"')
+    expect(html).toContain('id="developer-feature-folder-link"')
+    expect(html.indexOf('전에 배운 내용 알림')).toBeLessThan(html.indexOf('찾은 연결 첫 화면'))
+    expect(html.indexOf('찾은 연결 첫 화면')).toBeLessThan(html.indexOf('>폴더 연결<'))
+    expect(html).toContain('켜짐 · 모든 사용자에게 보입니다')
+  })
+
+  it('행이 없거나(옛 서버·옵션 없는 가짜 서버) 컨트롤이 없으면 그리지 않아 화면이 지금과 같다', () => {
+    const before = connectionsView([], false)
+    expect(connectionsView([])).toBe(before)
+    expect(connectionsView([homeOff, folderAll], false)).toBe(before)
+    expect(before).not.toContain('찾은 연결')
+  })
+
+  it('두 줄의 흐름은 따로 돈다', () => {
+    const asked = audienceLevelsReducer(initialAudienceLevelStates, {
+      key: 'connections_home',
+      action: { type: 'request', level: 'developers' },
+    })
+    expect(asked.connections_home.confirming).toBe('developers')
+    expect(asked.folder_link).toBe(initialAudienceLevelStates.folder_link)
+    expect(asked.analogy).toBe(initialAudienceLevelStates.analogy)
+  })
+
+  it('끄면 첫 화면이 편집기로 돌아간다고 알린다', () => {
+    expect(audienceConfirmText('connections_home', 'off')).toContain(
+      '첫 화면이 편집기로 돌아갑니다',
+    )
+    expect(audienceConfirmText('folder_link', 'off')).toContain('읽기 전용으로 남습니다')
+    expect(audienceConfirmText('analogy', 'all')).toBe(analogyConfirmText('all'))
   })
 })

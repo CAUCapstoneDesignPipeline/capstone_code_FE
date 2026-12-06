@@ -85,6 +85,11 @@
   font: var(--text-ui-label);
 }
 
+/* 결론 아래 오른쪽의 "결론 복사" (찾은 연결이 켜진 계정만) */
+.copyConclusion {
+  align-self: flex-end;
+}
+
 /* 답 버튼은 패널 맨 아래에 붙인다 (Figma Spacer) */
 .footer {
   display: flex;
