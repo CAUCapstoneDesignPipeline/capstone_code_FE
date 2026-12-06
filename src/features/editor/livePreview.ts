@@ -31,6 +31,7 @@ import type { SyntaxNode, Tree } from '@lezer/common'
 import { INSERTED_KNOWLEDGE_FIRST_LINE } from '../../lib/insertedKnowledge'
 import { MathWidget, mathSource } from './mathPreview'
 import { noteIdFromHref, openNoteHandler } from './noteLinks'
+import { inKnowledgeQuote } from './tablePreview'
 
 /** 열어도 되는 링크 주소 */
 const LINK_PROTOCOLS = ['http:', 'https:', 'mailto:']
@@ -367,7 +368,15 @@ export function buildDecorations(
       }
 
       // 표는 tablePreview가 표로 그리거나, 고정폭 원문으로 칸을 맞춰 보인다. 칸 안 기호를 숨기면 칸이 어긋난다
-      if (name === 'Table') return false
+      if (name === 'Table') {
+        // 넣은 지식 블록 안의 대응 표: 첫 줄의 인용 기호는 블록의 것(Blockquote 바로 아래)이라 숨겨지고,
+        // 둘째 줄부터의 인용 기호는 표 안에 있다. 원문이 드러났을 때 칸이 어긋나지 않게 이 기호들도 똑같이 숨긴다
+        if (inKnowledgeQuote(state, node.node)) {
+          for (let c = node.node.firstChild; c; c = c.nextSibling)
+            if (c.name === 'QuoteMark') replaceBlockMark(c.from, c.to)
+        }
+        return false
+      }
 
       if (name === 'Escape') {
         // `\*`의 \는 커서가 닿을 때만

@@ -8,7 +8,27 @@ import {
   type BridgeGraph,
   type BridgeTopicRef,
 } from '../../api/bridges'
+import type { Recommendation } from '../../api'
+import { analogyOf } from '../../lib/recommendations'
 import type { TopicColorKey } from '../../lib/topicColors'
+
+/** 비슷한 개념 추천(kind=analogy)의 연결·카드 표시. 종류가 없거나 conclusion이면 붙이지 않는다 (docs #55, 팀 확인 전 제안) */
+export const BRIDGE_ANALOGY_TEXT = '비슷한 개념'
+/** 비슷한 개념의 결론 자리에 오는 글의 이름. 두 문단에 공통인 발상 한 문장이다 */
+export const BRIDGE_ANALOGY_IDEA_TEXT = '공통 발상'
+
+/**
+ * 연결·확인할 연결 카드가 결론 자리에 보일 글. 비슷한 개념이면 공통 발상(analogy.idea, conclusion과 같은 값)이다.
+ * 종류는 추천 패널과 같은 recommendationKind로 가린다: kind가 없거나 conclusion이면, 또는 analogy 내용이 빠졌으면
+ * analogy는 false이고 글은 conclusion 그대로다 (꺼진 계정의 응답)
+ */
+export function conclusionOf(item: Pick<Recommendation, 'kind' | 'analogy' | 'conclusion'>): {
+  analogy: boolean
+  conclusion: string
+} {
+  const analogy = analogyOf(item)
+  return { analogy: analogy !== null, conclusion: analogy?.idea ?? item.conclusion }
+}
 
 /** 노드 = 최상위 주제(또는 미분류), 또는 펼친 주제의 이어진 노트 */
 export interface BridgeNode {

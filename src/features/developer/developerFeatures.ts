@@ -1,5 +1,5 @@
 // 개발자 대시보드의 "기능 설정" (전체 그래프 v2 설계서 5.4). 스위치를 누르고 확인하고 저장하는 흐름을 순수 함수로 둔다.
-import type { FeatureKey } from '../../api/features'
+import type { DeveloperFeature, FeatureAudience, FeatureKey } from '../../api/features'
 
 /** 스위치 흐름. 스위치 자체는 언제나 서버 값을 보인다 (낙관적 갱신을 하지 않는다) */
 export interface FeatureSwitchState {
@@ -92,4 +92,106 @@ export function featureSwitchesReducer(
 ): FeatureSwitchStates {
   const next = featureSwitchReducer(states[key], action)
   return next === states[key] ? states : { ...states, [key]: next }
+}
+
+// 비슷한 개념 추천(analogy, docs #55 제안)은 켜고 끄는 스위치가 아니라 꺼짐 · 개발자 계정만 · 전체의 세 단계다.
+// 단계를 고르면 스위치처럼 확인 창을 거쳐 저장하고, 화면은 서버 값을 그대로 보인다 (낙관적 갱신 없음).
+
+/** 꺼짐 · 개발자 계정만 · 전체. 서버는 enabled와 audience 둘로 저장한다 */
+export type AnalogyLevel = 'off' | 'developers' | 'all'
+
+/** 화면 이름 (기존 "전체 그래프 v2"처럼 기능 이름 하나) */
+export const ANALOGY_FEATURE_LABEL = '비슷한 개념 추천'
+
+/** 단계를 고르는 버튼의 글. 이 순서로 보인다 */
+export const ANALOGY_LEVELS: readonly { level: AnalogyLevel; label: string }[] = [
+  { level: 'off', label: '꺼짐' },
+  { level: 'developers', label: '개발자 계정만' },
+  { level: 'all', label: '전체' },
+]
+
+/** 전체로 켜면 남는 것 (제안서 5.6). 전체 단계 곁에 늘 보이고 확인 창에도 같은 뜻을 쓴다 */
+export const ANALOGY_ALL_WARNING =
+  '전체로 켜면 다른 사용자의 노트에 되돌릴 수 없는 인용 블록이 남을 수 있습니다.'
+
+/** 서버가 준 행의 단계. 켜져 있는데 audience가 없으면 가장 좁은 개발자 계정만으로 본다 */
+export function analogyLevelOf(
+  feature: Pick<DeveloperFeature, 'enabled' | 'audience'>,
+): AnalogyLevel {
+  if (!feature.enabled) return 'off'
+  return feature.audience === 'all' ? 'all' : 'developers'
+}
+
+/**
+ * 단계를 PUT /developer/features/analogy에 보낼 본문으로 바꾼다.
+ * 끄면 audience를 보내지 않는다(서버가 developers로 되돌린다). 켜는 쪽은 audience를 늘 함께 보낸다:
+ * 보내지 않으면 서버가 저장된 값을 두므로, 전체에서 개발자 계정만으로 좁힐 때 값이 남아 있으면 안 된다
+ */
+export function analogyLevelRequest(level: AnalogyLevel): {
+  enabled: boolean
+  audience?: FeatureAudience
+} {
+  return level === 'off' ? { enabled: false } : { enabled: true, audience: level }
+}
+
+/** 세 단계 컨트롤의 흐름. FeatureSwitchState와 같지만 값이 켜짐 여부가 아니라 단계다 */
+export interface AnalogyLevelState {
+  /** 확인 창을 띄운 바꿀 단계. 확인 창이 없으면 null */
+  confirming: AnalogyLevel | null
+  /** 저장 요청 중인 단계 */
+  saving: AnalogyLevel | null
+  /** 마지막 저장 실패 문구 */
+  error: string | null
+}
+
+export type AnalogyLevelAction =
+  | { type: 'request'; level: AnalogyLevel }
+  | { type: 'cancel' }
+  | { type: 'confirm' }
+  | { type: 'saved' }
+  | { type: 'failed'; message: string }
+
+export const initialAnalogyLevelState: AnalogyLevelState = {
+  confirming: null,
+  saving: null,
+  error: null,
+}
+
+export function analogyLevelReducer(
+  state: AnalogyLevelState,
+  action: AnalogyLevelAction,
+): AnalogyLevelState {
+  switch (action.type) {
+    case 'request':
+      // 저장 중에는 다시 묻지 않는다
+      return state.saving !== null ? state : { ...state, confirming: action.level }
+    case 'cancel':
+      return state.saving !== null ? state : { ...state, confirming: null }
+    case 'confirm':
+      return state.confirming === null
+        ? state
+        : { confirming: null, saving: state.confirming, error: null }
+    case 'saved':
+      return initialAnalogyLevelState
+    case 'failed':
+      return { confirming: null, saving: null, error: action.message }
+  }
+}
+
+/** 확인 창의 제목과 실행 버튼 글 (제목은 "비슷한 개념 추천 끄기"처럼 기능 이름 뒤에 붙인다) */
+export const ANALOGY_CONFIRM_LABELS: Record<AnalogyLevel, string> = {
+  off: '끄기',
+  developers: '개발자 계정만 켜기',
+  all: '전체로 켜기',
+}
+
+/** 단계를 바꿀 때의 확인 문구 */
+export function analogyConfirmText(level: AnalogyLevel): string {
+  if (level === 'off') {
+    return `모든 사용자에게서 ${ANALOGY_FEATURE_LABEL}과 그 연결이 사라집니다. 이미 노트에 넣은 인용 블록은 그대로 남습니다. 끌까요?`
+  }
+  if (level === 'developers') {
+    return `개발자 계정에만 ${ANALOGY_FEATURE_LABEL}이 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
+  }
+  return `모든 사용자에게 ${ANALOGY_FEATURE_LABEL}이 보입니다. ${ANALOGY_ALL_WARNING} 전체로 켤까요?`
 }

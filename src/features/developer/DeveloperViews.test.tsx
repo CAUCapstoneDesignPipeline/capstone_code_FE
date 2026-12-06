@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { ApiError, setSession } from '../../api'
 import { DeveloperDashboard } from './DeveloperDashboard'
-import type { DeveloperAnalysisJob } from '../../api/developer'
+import type { DeveloperAnalogyRun, DeveloperAnalysisJob } from '../../api/developer'
 import { DeveloperJobsView, DeveloperJobView } from './DeveloperViews'
 
 const job: DeveloperAnalysisJob = {
@@ -87,4 +87,62 @@ it('로그인 만료 창을 닫은 뒤에도 현재 경로에서 다시 로그�
   expect(html).toContain('로그인이 만료되었습니다')
   expect(html).toMatch(/<button[^>]*>다시 로그인<\/button>/)
   expect(html).not.toContain('fixture@example.test')
+})
+
+const run: DeveloperAnalogyRun = {
+  status: 'partial',
+  reason: 'TIMEOUT',
+  queries: 18,
+  candidates: 2140,
+  attempts: 2,
+  cards: 1,
+  durationMs: 300000,
+  inputTokens: 212000,
+  outputTokens: 9800,
+  feedback: { understood: 1, known: 0, confused: 2 },
+}
+it('비슷한 개념 추천 실행 기록: 끝난 모양, 이유 코드, 수를 보인다', () => {
+  const html = renderToStaticMarkup(
+    <DeveloperJobView job={{ ...job, analogy: run }} error={null} loading={false} />,
+  )
+  expect(html).toContain('비슷한 개념 추천')
+  expect(html).toContain('도중에 멈춤')
+  expect(html).toContain('TIMEOUT')
+  for (const text of ['18개', '2140개', '2번', '1장', '300.0초']) expect(html).toContain(text)
+  expect(html).toContain('입력 212000 · 출력 9800')
+  expect(html).toContain('이해함 1 · 알고 있던 내용 0 · 이해가 안 됨 2')
+  // 작업의 상태와 실패 코드는 이 흐름과 따로 보인다
+  expect(html).toContain('FACTS 단계에서 3번 시도한 뒤 TIMEOUT으로 실패')
+})
+it('비슷한 개념 추천: 끝난 모양마다 글이 다르고, 건너뜀은 이유와 소요 0을 지어내지 않는다', () => {
+  const view = (analogy: DeveloperAnalogyRun) =>
+    renderToStaticMarkup(
+      <DeveloperJobView job={{ ...job, analogy }} error={null} loading={false} />,
+    )
+  const done = view({ ...run, status: 'completed', reason: null, durationMs: 1200 })
+  expect(done).toContain('>완료<')
+  expect(done).toContain('1.2초')
+  const skipped = view({
+    status: 'skipped',
+    reason: 'NO_CANDIDATES',
+    queries: 0,
+    candidates: 0,
+    attempts: 0,
+    cards: 0,
+    durationMs: 0,
+  })
+  expect(skipped).toContain('건너뜀')
+  expect(skipped).toContain('NO_CANDIDATES')
+  expect(skipped).not.toContain('0.0초')
+  // 토큰·피드백이 오지 않으면 줄을 만들지 않는다
+  expect(skipped).not.toContain('토큰')
+  expect(skipped).not.toContain('피드백</dt>')
+  expect(view({ ...run, status: 'failed', reason: 'INVALID_RESPONSE', cards: 0 })).toContain(
+    'INVALID_RESPONSE',
+  )
+})
+it('analogy가 없는 작업은 비슷한 개념 추천 구역을 그리지 않는다', () => {
+  const html = renderToStaticMarkup(<DeveloperJobView job={job} error={null} loading={false} />)
+  expect(html).not.toContain('비슷한 개념')
+  expect(html).not.toContain('끝난 모양')
 })

@@ -1,13 +1,16 @@
 // 답할 수 있는 추천 목록(GET /recommendations)을 화면별로 나누는 순수 함수 (docs api/rules.md "추천 노출과 답").
 // 노트 패널의 카드, 사이드바 노트 줄의 답 대기 수, "발견" 목록, 그래프 v2 패널의 카드가 같은 목록을 쓴다.
-import type { OpenRecommendation, Recommendation } from '../api'
+import type { OpenRecommendation, Recommendation, RecommendationAnalogy } from '../api'
 import { josaWa } from './korean'
 import { groupByNotePair, notePairKey, type RecommendationAnswer } from './recommendations'
 
 /** 미분류를 가리키는 주제 id (BridgeTopicRef와 같다) */
 const UNASSIGNED_ID = 'none'
 
-/** 목록 항목에서 카드 모양(Recommendation)만 남긴다 */
+/**
+ * 목록 항목에서 카드 모양(Recommendation)만 남긴다. 비슷한 개념 추천의 kind·analogy는 온 때만 남긴다
+ * (오지 않은 카드는 이 필드가 생기기 전과 같은 모양이다)
+ */
 function toCard(r: OpenRecommendation): Recommendation {
   return {
     id: r.id,
@@ -18,11 +21,30 @@ function toCard(r: OpenRecommendation): Recommendation {
     externalKnowledge: r.externalKnowledge,
     conclusion: r.conclusion,
     relatedKeywords: r.relatedKeywords,
+    ...(r.kind !== undefined && { kind: r.kind }),
+    ...(r.analogy !== undefined && { analogy: r.analogy }),
+  }
+}
+
+/** 비슷한 개념 카드의 A·B를 바꾼다. 카드의 근거 A·B를 돌릴 때 함께 돌린다 (docs api/rules.md "카드 상한과 기존 필드") */
+export function swapAnalogy(analogy: RecommendationAnalogy): RecommendationAnalogy {
+  return {
+    ...analogy,
+    mappings: analogy.mappings.map((m) => ({
+      ...m,
+      itemA: m.itemB,
+      itemB: m.itemA,
+      evidenceA: m.evidenceB,
+      evidenceB: m.evidenceA,
+    })),
+    headingPathA: analogy.headingPathB,
+    headingPathB: analogy.headingPathA,
   }
 }
 
 /**
  * 이 노트가 근거(A·B 어느 쪽이든)인 카드. 근거 A가 이 노트가 되게 돌린다 (카드는 A 쪽 노트에 넣는다).
+ * 비슷한 개념 카드는 대응 항목과 제목 경로의 A·B도 함께 돌린다.
  * 같은 두 노트의 카드는 붙여 둔다(묶음은 처음 나온 자리에, #110). 그 밖의 순서는 목록 그대로(새로 나온 순)다.
  * 이해가 안 됨만 남긴 카드도 넣는다 (패널에 남아 최종 답을 받는다).
  */
@@ -34,7 +56,12 @@ export function cardsForNote(
   for (const r of list) {
     if (r.evidenceA.noteId === noteId) out.push(toCard(r))
     else if (r.evidenceB.noteId === noteId)
-      out.push({ ...toCard(r), evidenceA: r.evidenceB, evidenceB: r.evidenceA })
+      out.push({
+        ...toCard(r),
+        evidenceA: r.evidenceB,
+        evidenceB: r.evidenceA,
+        ...(r.analogy && { analogy: swapAnalogy(r.analogy) }),
+      })
   }
   return groupByNotePair(out).flat()
 }
@@ -164,7 +191,7 @@ export function discoveryGroupLabel(group: DiscoveryGroup): string {
 
 /**
  * 그래프 v2 패널의 답 대기 카드: 고른 주제 쌍(link) 또는 주제(topic)에 닿은 추천.
- * 고른 주제가 근거 A 쪽이 되게 돌린다. 순서는 목록 그대로다.
+ * 고른 주제가 근거 A 쪽이 되게 돌린다. 비슷한 개념 카드는 대응 항목과 제목 경로의 A·B도 함께 돌린다. 순서는 목록 그대로다.
  * linkHit을 주면 선(link)에 닿았는지를 그것으로 가린다 (노트 단계에서 선이 노트 쌍일 때). 없으면 주제 쌍 id로 가린다.
  */
 export function waitingForSelection(
@@ -192,6 +219,7 @@ export function waitingForSelection(
             evidenceB: r.evidenceA,
             topicA: r.topicB,
             topicB: r.topicA,
+            ...(r.analogy && { analogy: swapAnalogy(r.analogy) }),
           }
         : r,
     )

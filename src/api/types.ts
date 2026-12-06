@@ -54,6 +54,15 @@ export type RecommendationJob = Schemas['RecommendationJob']
 /** 끝난 추천 작업의 결과 (11/04 결정, BE #74). pending이면 null */
 export type RecommendationOutcome = NonNullable<RecommendationJob['outcome']>
 export type RecommendationEvidence = Schemas['RecommendationEvidence']
+/**
+ * 추천 종류 (docs #55, 팀 확인 전 제안). 비슷한 개념 추천이 켜진 계정의 카드에만 오고, 없으면 conclusion으로 본다.
+ * 화면은 플래그를 따로 읽지 않고 응답에 온 종류대로 그린다. 꺼진 계정은 서버가 비슷한 개념 추천과 kind·analogy를 빼서 준다.
+ */
+export type RecommendationKind = NonNullable<Recommendation['kind']>
+/** 비슷한 개념 카드의 내용 (kind=analogy인 추천·연결에만 온다). 공통 발상, 대응 항목 2~3개, 다른 점, 양쪽 제목 경로 */
+export type RecommendationAnalogy = Schemas['RecommendationAnalogy']
+/** 대응 항목 하나. 양쪽 근거(evidenceA·evidenceB)는 기존 근거와 같은 방식으로 눌러 연다 */
+export type RecommendationAnalogyMapping = Schemas['RecommendationAnalogyMapping']
 export type ExternalKnowledge = Schemas['ExternalKnowledge']
 export type RecommendationFeedback = Schemas['RecommendationFeedback']
 /** 추천 챗봇 요청 (docs PR #22). 대화는 BE가 저장하지 않아 매번 지금까지의 messages를 모두 보낸다 */

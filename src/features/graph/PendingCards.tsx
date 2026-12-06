@@ -4,6 +4,7 @@ import { Button } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
 import { ANSWER_BUTTONS, type RecommendationAnswer } from '../../lib/recommendations'
 import styles from './BridgeView.module.css'
+import { BRIDGE_ANALOGY_IDEA_TEXT, BRIDGE_ANALOGY_TEXT, conclusionOf } from './bridges'
 
 /**
  * 그래프 v2 패널 위쪽: 고른 주제 쌍(또는 주제)의 확인 전 연결을 한 장씩 보이고 그 자리에서 답한다 (#108).
@@ -26,6 +27,7 @@ export function PendingCards({
   const found = currentId === null ? -1 : cards.findIndex((c) => c.id === currentId)
   const index = found < 0 ? 0 : found
   const card = cards[index]
+  const { analogy, conclusion } = conclusionOf(card)
 
   function answer(action: RecommendationAnswer) {
     setCurrentId((cards[index + 1] ?? cards[index - 1])?.id ?? null)
@@ -63,6 +65,7 @@ export function PendingCards({
         )}
       </header>
       <article key={card.id} className={styles.pendingCard} aria-label="확인할 연결">
+        {analogy && <span className={styles.kindTag}>{BRIDGE_ANALOGY_TEXT}</span>}
         <div className={styles.evidenceList}>
           <EvidenceQuote
             kind="evidence"
@@ -89,9 +92,9 @@ export function PendingCards({
             />
           )}
         </div>
-        <section aria-label="결론">
-          <h4 className={styles.panelLabel}>결론</h4>
-          <p className={styles.conclusionText}>{card.conclusion}</p>
+        <section aria-label={analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}>
+          <h4 className={styles.panelLabel}>{analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}</h4>
+          <p className={styles.conclusionText}>{conclusion}</p>
         </section>
         <div className={styles.pendingActions} role="group" aria-label="이 추천에 대한 답">
           {ANSWER_BUTTONS.map((b) => (

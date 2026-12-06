@@ -9,6 +9,8 @@ import {
   linkHref,
   safeUrl,
 } from './livePreview'
+import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
+import { analogyCard } from '../../test/analogyFixture'
 
 /** 문서와 커서 위치(줄 번호, 1부터)로 장식을 만들고 알아보기 쉬운 모양으로 돌려준다 */
 function decorate(doc: string, cursorLine: number, focused = true) {
@@ -29,6 +31,21 @@ function decorate(doc: string, cursorLine: number, focused = true) {
     else hidden.push(doc.slice(from, to))
   })
   return { hidden, bullets, lines, marks }
+}
+
+/** 숨긴 인용 기호(`>`, `> `)가 있는 줄 번호. 한 줄에 둘이면 두 번 나온다 */
+function hiddenQuoteLines(doc: string, cursorLine: number) {
+  const base = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
+  const state = base.update({
+    selection: EditorSelection.cursor(base.doc.line(cursorLine).from),
+  }).state
+  const out: number[] = []
+  buildDecorations(state, { focused: true }).between(0, doc.length, (from, to, deco) => {
+    const spec = deco.spec as { class?: string; widget?: unknown }
+    if (!spec.class && !spec.widget && /^> ?$/.test(doc.slice(from, to)))
+      out.push(state.doc.lineAt(from).number)
+  })
+  return out
 }
 
 describe('제목', () => {
@@ -382,6 +399,38 @@ describe('노트에 넣은 추천 지식 (Issue #43, W3-22c)', () => {
     expect(lines[3]).toBe('cm-lp-knowledge cm-lp-knowledge-conclusion')
     expect(lines[4]).toBe('cm-lp-knowledge cm-lp-knowledge-gap')
     expect(lines[5]).toBe('cm-lp-knowledge cm-lp-knowledge-bottom')
+  })
+
+  it('비슷한 개념 카드의 블록도 같은 상자다: 라벨 · 공통 발상(결론 자리) · 표 · 다른 점 · 링크', () => {
+    const doc = `${insertedKnowledgeMarkdown(analogyCard())}\n\n끝`
+    const { lines, marks } = decorate(doc, doc.split('\n').length)
+    expect(lines[1]).toBe('cm-lp-knowledge cm-lp-knowledge-label cm-lp-knowledge-top')
+    expect(lines[3]).toBe('cm-lp-knowledge cm-lp-knowledge-conclusion')
+    // 표의 줄은 표 미리보기(tablePreview)가 줄째 바꿔 그린다. 원문일 때도 상자 안이다
+    for (const n of [5, 6, 7, 8]) expect(lines[n]).toBe('cm-lp-knowledge')
+    expect(lines[10]).toBe('cm-lp-knowledge')
+    expect(lines[12]).toBe('cm-lp-knowledge cm-lp-knowledge-bottom')
+    // 마지막 줄의 노트 링크는 링크로 그린다
+    expect(marks.find(([, text]) => text.startsWith('[CPU 스케줄링'))?.[0]).toContain('cm-lp-link')
+  })
+
+  it('커서가 대응 표의 원문에 있으면 표의 줄마다 인용 기호를 똑같이 숨긴다 (칸이 어긋나지 않게)', () => {
+    const doc = `${insertedKnowledgeMarkdown(analogyCard())}\n\n끝`
+    const tableLines = [5, 6, 7, 8]
+    for (const cursor of [...tableLines, doc.split('\n').length]) {
+      const hidden = hiddenQuoteLines(doc, cursor)
+      for (const n of tableLines) expect(hidden, `커서 ${cursor}줄, 표 ${n}줄`).toContain(n)
+    }
+  })
+
+  it('넣은 지식 블록이 아닌 인용·겹친 인용 안의 표는 지금처럼 첫 줄의 인용 기호만 숨긴다', () => {
+    const table = '| a | b |\n| --- | --- |\n| c | d |'
+    const quoted = `> ${table.replace(/\n/g, '\n> ')}`
+    // 일반 인용 안의 표 (1~3줄)
+    expect(hiddenQuoteLines(`${quoted}\n\n끝`, 2)).toEqual([1])
+    // 첫 줄이 라벨인 블록 안에서 한 번 더 겹친 인용의 표 (3~5줄): 지금처럼 표 첫 줄(3줄)의 두 기호만 숨긴다
+    const nested = `> **새로 이해한 지식**\n>\n> ${quoted.replace(/\n/g, '\n> ')}\n\n끝`
+    expect(hiddenQuoteLines(nested, 4)).toEqual([1, 2, 3, 3])
   })
 
   it('다른 인용은 그대로 인용 모양이다', () => {

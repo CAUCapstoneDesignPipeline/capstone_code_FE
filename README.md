@@ -43,6 +43,7 @@ API 주소는 `.env.local`의 `VITE_API_BASE_URL`로 정한다.
   - `--galaxy-demo`는 TTL·3-way 핸드셰이크에 예시 표시를 준다. 기존 데모 키워드(예: WAL)를 `**WAL**`처럼 두 노트에 써 추천을 만든 뒤 “이해가 안 됨”으로 답하면 그래프·검색에도 반영된다. 같은 추천에 “이해함”·“알고 있던 내용”으로 답하면 해제되고, 같은 키워드에 다른 confused 추천이 남으면 유지된다. 고정 예시도 해당 키워드에 실제 mock 피드백이 생기면 그 상태를 우선한다. 근거 문장은 요청마다 지금 본문과 대조하므로, 지웠다가 되돌리면 표시가 되살아난다.
   - `npm run mock -- --graph-v2-demo`면 전체 그래프 v2(`GET /graph/bridges`, 계약 `BridgeGraph`)와 기능 플래그(`GET /features`, `GET /developer/features`, `PUT /developer/features/graph_v2`)를 준다. 플래그는 꺼진 채로 시작한다. `/dev/logs`의 "기능 설정"에서 켜면 사이드바에 "전체 그래프 v2"가 나타나고, 끄면 `/graph/bridges`가 404라 v1 그래프로 돌아간다. 데이터는 `mock/fakeBridges.mjs`의 고정 연결(알고 있던 내용·근거 소실 포함)과 답 대기 추천(확인 전 연결)이다. 답 대기 추천은 `GET /recommendations`에도 나오고, 앱에서 답하면 그 종류의 연결이 된다. `--graph-v2-demo empty|pending|one|single|many`로 연결 0개, 확인 전 연결만, 연결 1개, 주제 1개, 주제 12개에 연결 40개 이상을 고른다. 이 옵션이 없으면 `/features`는 `graphV2Enabled: false`다.
   - 캔버스만 따로 볼 때는 `npm run dev`에서 `/bridge-demo.html`을 연다(테마, 데이터 변형, 들어올 때의 애니메이션 다시 재생). 운영 빌드에는 들어가지 않는다.
+  - `npm run mock -- --analogy`면 비슷한 개념 추천(제안 단계, docs #55)이 켜진다. `GET /features`에 `analogyEnabled: true`, 추천 작업·`GET /recommendations`에 새 결론 카드 뒤로 `kind: "analogy"` 카드 3장(이더넷↔CPU 스케줄링, 버퍼 풀 교체↔가상 메모리, ARP와 주소 캐시↔가상 메모리)이 나온다. 시작할 때 가짜 노트 5개(네트워크·운영체제·데이터베이스 주제)를 만들고 근거 위치는 그 본문과 맞다. 답하기·챗봇은 기존 카드처럼 동작하고, `--graph-v2-demo`와 함께 쓰면 연결에 `kind`·`analogy`가 오며, `--developer-demo`와 함께 쓰면 작업 상세에 실행 기록(`analogy`)이 붙는다. 기능 플래그 `analogy`는 켜진 채 시작하고 `PUT /developer/features/analogy`(`audience` 포함)로 끄고 켠다. 끄면 이 옵션이 없을 때와 같은 응답이다. 이 옵션이 없으면 응답은 이전과 같다. 자세한 내용은 `mock/fakeAnalogy.mjs` 맨 위 주석.
   - `npm run mock -- --fail-feedback`면 추천 카드의 답(feedback)이 모두 500 `INTERNAL`이다. 카드를 노트에 끌어다 놓은 뒤 '이해함'을 보내지 못하는 경우(다시 보내기 → 카드 위 안내)를 본다.
   - `npm run mock -- --fail-note-save`면 노트 저장(`PUT /notes/{id}`)이 모두 500 `INTERNAL`이다. 카드를 넣은 뒤 저장이 실패하는 경우(카드 위 "아직 저장되지 않았어요" → 다시 시도)를 본다.
   - `npm run mock -- --ai-off`: 지금 BE(AI-off)와 같게 `GET /capabilities`가 모두 `false`이고, 분석 요청은 503 `AI_UNAVAILABLE`, 그래프 경로는 404다. 앱은 이때 분석 상태를 조회하지 않고 패널·그래프 화면에 "아직 사용할 수 없습니다"를 보인다.
@@ -76,7 +77,7 @@ npm run build                    # 배포용 빌드 (dist/)
 
 ## 개발자 로그 대시보드 (FE #50)
 
-`/dev/logs`에서 분석 작업 목록·상세를 조회한다. 일반 사용자 앱에는 진입 버튼이 없고, 기존 로그인 뒤 BE의 개발자 권한 검사(`FORBIDDEN`)를 통과해야 한다. 실제 계정 허용 목록은 BE의 `CAPSTONE_DEVELOPER_EMAILS` 설정을 따른다(FE에는 이메일 목록을 넣지 않음). OAuth 로그인 후에도 이 경로로 돌아온다. 작업 기록은 조회만 하며 계정 분석 초기화·삭제 버튼은 넣지 않는다. 쓰기 동작은 통계 줄 위 "기능 설정" 카드의 기능 플래그 스위치 하나다(전체 그래프 v2 켜기·끄기, `PUT /developer/features/graph_v2`). 모든 사용자에게 한꺼번에 적용되므로 확인 창을 거친다.
+`/dev/logs`에서 분석 작업 목록·상세를 조회한다. 일반 사용자 앱에는 진입 버튼이 없고, 기존 로그인 뒤 BE의 개발자 권한 검사(`FORBIDDEN`)를 통과해야 한다. 실제 계정 허용 목록은 BE의 `CAPSTONE_DEVELOPER_EMAILS` 설정을 따른다(FE에는 이메일 목록을 넣지 않음). OAuth 로그인 후에도 이 경로로 돌아온다. 작업 기록은 조회만 하며 계정 분석 초기화·삭제 버튼은 넣지 않는다. 쓰기 동작은 통계 줄 위 "기능 설정" 카드의 기능 플래그뿐이다. 켜기·끄기 스위치(전체 그래프 v2 등, `PUT /developer/features/graph_v2`)와, 서버가 `analogy` 행을 주면 비슷한 개념 추천의 꺼짐·개발자 계정만·전체 세 단계 줄(`PUT /developer/features/analogy`)이 있다. 바꾸면 그 범위의 사용자에게 바로 적용되므로 어느 것이든 확인 창을 거친다.
 
 - 상태·기간은 `GET /developer/analysis-jobs`의 `status`, `from`, `to`, `limit=50`으로 거른다. 목록은 요청 시각(`createdAt`) 최신순이다.
 - 통계와 사용자·노트·작업 ID 검색은 **현재 페이지 기준**이다. 전체 작업 수·노트 제목·멈춘 단계·추천 수는 목록 API가 주지 않아 지어내지 않는다. 단계·추천 집계는 작업 상세에서 확인한다.

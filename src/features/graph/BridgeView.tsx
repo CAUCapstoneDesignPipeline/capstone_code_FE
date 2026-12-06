@@ -44,7 +44,10 @@ import { BRIDGE_COMPACT_WIDTH } from './bridgeGeometry'
 import { BridgeZoomBar } from './BridgeZoomBar'
 import {
   bridgeOverview,
+  BRIDGE_ANALOGY_IDEA_TEXT,
+  BRIDGE_ANALOGY_TEXT,
   buildBridgeModel,
+  conclusionOf,
   confusedOnlyModel,
   crossBridgeCount,
   linkMatches,
@@ -893,6 +896,7 @@ export function BridgeItem({
 }) {
   const confused = bridge.status === 'confused'
   const known = bridge.status === 'known'
+  const { analogy, conclusion } = conclusionOf(bridge)
   const bodyId = `bridge-${bridge.id}`
   const topicName = (side: Bridge['a']) => names.get(side.topic.id) ?? side.topic.name
   return (
@@ -910,8 +914,9 @@ export function BridgeItem({
           aria-hidden
         />
         <span className={styles.bridgeSummary}>
-          {(confused || known || bridge.evidenceLost) && (
+          {(analogy || confused || known || bridge.evidenceLost) && (
             <span className={styles.tags}>
+              {analogy && <span className={styles.kindTag}>{BRIDGE_ANALOGY_TEXT}</span>}
               {confused && <span className={styles.confusedTag}>{BRIDGE_CONFUSED_TEXT}</span>}
               {known && <span className={styles.knownTag}>{BRIDGE_KNOWN_TEXT}</span>}
               {bridge.evidenceLost && (
@@ -922,7 +927,7 @@ export function BridgeItem({
               )}
             </span>
           )}
-          <span className={styles.bridgeConclusion}>{bridge.conclusion}</span>
+          <span className={styles.bridgeConclusion}>{conclusion}</span>
           {showTopics && (
             // 과목 사이는 두 라벨 사이에 양쪽 화살표, 과목 안은 라벨 하나 (설계서 4장 연결 기호). 화면 낭독기는 문장으로 읽는다
             <span className={styles.bridgeTopics}>
@@ -954,9 +959,9 @@ export function BridgeItem({
       </button>
       {open && (
         <div id={bodyId} className={styles.bridgeBody}>
-          <section aria-label="결론">
-            <h4 className={styles.panelLabel}>결론</h4>
-            <p className={styles.conclusionText}>{bridge.conclusion}</p>
+          <section aria-label={analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}>
+            <h4 className={styles.panelLabel}>{analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}</h4>
+            <p className={styles.conclusionText}>{conclusion}</p>
           </section>
           <section className={styles.evidenceList} aria-label="근거">
             <EvidenceQuote

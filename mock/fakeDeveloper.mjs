@@ -1,7 +1,12 @@
 // @ts-check
 // Issue #50: 실사용자·노트 원문을 포함하지 않는 개발자 조회 전용 fixture.
 // docs main 9c6cb86의 DeveloperAnalysisJob* 계약. --developer-demo / --developer-empty 전용.
-export function createDeveloperDemo(empty = false) {
+// analogy(--analogy)면 끝난 작업 대부분에 비슷한 개념 추천 흐름의 실행 기록(DeveloperAnalysisJob.analogy)과 AI 단계를 붙인다 (fakeAnalogy.mjs).
+// 없으면 이전과 같다.
+import { demoAnalogyRun } from './fakeAnalogy.mjs'
+
+/** @param {boolean} [empty] @param {boolean} [analogy] */
+export function createDeveloperDemo(empty = false, analogy = false) {
   const now = Date.now()
   const id = (/** @type {number} */ n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
   /** @type {('pending' | 'running' | 'succeeded' | 'failed')[]} */
@@ -15,6 +20,7 @@ export function createDeveloperDemo(empty = false) {
           status === 'pending' ? null : new Date(Date.parse(createdAt) + 1000).toISOString()
         const finished = status === 'succeeded' || status === 'failed'
         const durationMs = finished ? (i + 1) * 1200 : null
+        const run = analogy ? demoAnalogyRun(i, status, createdAt) : null
         return {
           id: id(i + 1),
           user: {
@@ -56,6 +62,7 @@ export function createDeveloperDemo(empty = false) {
                     completed: status === 'succeeded',
                     createdAt,
                   },
+                  ...(run?.stages ?? []),
                 ],
           inputs: [
             { noteId: id(1000 + i), factsCacheHit: false },
@@ -72,6 +79,7 @@ export function createDeveloperDemo(empty = false) {
               confused: status === 'succeeded' ? 3 : 0,
             },
           },
+          ...(run?.analogy && { analogy: run.analogy }),
         }
       })
   return {
@@ -109,6 +117,7 @@ export function createDeveloperDemo(empty = false) {
             stages: _stages,
             inputs: _inputs,
             results: _results,
+            analogy: _analogy,
             ...summary
           }) => summary,
         ),

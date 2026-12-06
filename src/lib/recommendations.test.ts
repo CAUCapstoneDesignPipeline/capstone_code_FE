@@ -17,7 +17,11 @@ import {
   focusCard,
   groupByNotePair,
   notePairKey,
+  analogyOf,
+  conclusionsFirst,
+  recommendationKind,
 } from './recommendations'
+import { ANALOGY } from '../test/analogyFixture'
 
 const rec = (id: string, conclusion = `${id} 결론`) =>
   ({ id, conclusion, freshness: 'current', revision: 1 }) as Recommendation
@@ -460,5 +464,108 @@ describe('답한 뒤 같은 묶음에 머물기 (#110)', () => {
     const list = [card('a1', 'p', 'q'), card('b', 'p', 'r'), card('a2', 'q', 'p')]
     expect(cardAfterAnswer(list, 'a1')).toBe('a2')
     expect(cardAfterAnswer(list, 'b')).toBe('a2')
+  })
+})
+
+describe('비슷한 개념 추천 (docs api/rules.md "카드 상한과 기존 필드")', () => {
+  const ev = (noteId: string) => ({
+    noteId,
+    noteTitle: noteId,
+    noteVersion: 1,
+    startOffset: 0,
+    endOffset: 1,
+    quote: 'q',
+  })
+  const card = (id: string, a: string, b: string, kind?: 'conclusion' | 'analogy') =>
+    ({
+      id,
+      conclusion: id,
+      freshness: 'current',
+      revision: 1,
+      evidenceA: ev(a),
+      evidenceB: ev(b),
+      ...(kind && { kind }),
+      ...(kind === 'analogy' && { analogy: ANALOGY }),
+    }) as Recommendation
+
+  it('kind가 없으면 새 결론 추천이다. analogy인데 대응 내용이 없으면 새 결론 카드로 그린다', () => {
+    expect(recommendationKind(card('a', 'p', 'q'))).toBe('conclusion')
+    expect(recommendationKind(card('a', 'p', 'q', 'conclusion'))).toBe('conclusion')
+    expect(recommendationKind(card('a', 'p', 'q', 'analogy'))).toBe('analogy')
+    expect(recommendationKind({ kind: 'analogy' })).toBe('conclusion')
+    expect(analogyOf(card('a', 'p', 'q', 'analogy'))).toBe(ANALOGY)
+    expect(analogyOf(card('a', 'p', 'q'))).toBeNull()
+  })
+
+  it('같은 두 노트라도 종류가 다르면 다른 묶음이다. 새 결론 추천의 묶음 key는 그대로다', () => {
+    expect(notePairKey(card('1', 'p', 'q', 'conclusion'))).toBe(notePairKey(card('2', 'q', 'p')))
+    expect(notePairKey(card('1', 'p', 'q'))).toBe('p|q')
+    expect(notePairKey(card('3', 'p', 'q', 'analogy'))).not.toBe(notePairKey(card('1', 'p', 'q')))
+    expect(groupByNotePair([card('1', 'p', 'q'), card('2', 'p', 'q', 'analogy')])).toHaveLength(2)
+  })
+
+  it('비슷한 개념은 따로 3묶음까지 보이고, 새 결론 추천의 5묶음은 줄지 않는다', () => {
+    const conclusions = ['b', 'c', 'd', 'e', 'f', 'g'].map((x) => card(x, 'p', x))
+    const analogies = ['h', 'i', 'j', 'k'].map((x) => card(`an-${x}`, 'p', x, 'analogy'))
+    const { visible, waiting } = splitRecommendations([...conclusions, ...analogies], {})
+    expect(ids(visible)).toEqual(['b', 'c', 'd', 'e', 'f', 'an-h', 'an-i', 'an-j'])
+    expect(ids(waiting)).toEqual(['g', 'an-k'])
+  })
+
+  it('새 결론 추천을 앞에 두고, 종류 안의 순서는 그대로다', () => {
+    const list = [
+      card('an-1', 'p', 'q', 'analogy'),
+      card('a', 'p', 'r'),
+      card('an-2', 'p', 's', 'analogy'),
+      card('b', 'p', 't'),
+    ]
+    expect(ids(conclusionsFirst(list))).toEqual(['a', 'b', 'an-1', 'an-2'])
+    const plain = [card('a', 'p', 'r'), card('b', 'p', 't')]
+    expect(conclusionsFirst(plain)).toEqual(plain)
+  })
+
+  it('답한 뒤 다음 카드는 같은 구역에서 먼저 찾고, 구역이 비면 다른 구역으로 간다', () => {
+    const list = [card('a', 'p', 'q'), card('an-1', 'p', 'r', 'analogy'), card('b', 'p', 's')]
+    // 덱 순서로는 a 다음이 an-1이지만 같은 구역의 b를 본다
+    expect(cardAfterAnswer(list, 'a')).toBe('b')
+    expect(cardAfterAnswer(list, 'b')).toBe('a')
+    expect(cardAfterAnswer(list, 'an-1')).toBe('b')
+    expect(cardAfterAnswer([card('a', 'p', 'q'), card('an-1', 'p', 'r', 'analogy')], 'a')).toBe(
+      'an-1',
+    )
+  })
+
+  it('새 결론 구역의 마지막 카드에 답했다가 전송이 실패하면 같은 구역의 돌아온 카드를 본다', () => {
+    // 새 결론 6묶음 + 비슷한 개념 2묶음: 6은 대기, 보이는 카드의 끝은 비슷한 개념 카드다
+    const conclusions = ['1', '2', '3', '4', '5', '6'].map((x) => card(x, 'p', x))
+    const analogies = ['h', 'i'].map((x) => card(`an-${x}`, 'p', x, 'analogy'))
+    const cards = [...conclusions, ...analogies]
+    // 5를 보다가 '이해함' → 같은 구역의 대기 카드 6이 끝에 붙어 6을 본다
+    const shown = splitRecommendations(cards, {})
+    const currentId = cardAfterAnswer([...shown.visible, ...shown.waiting], '5')
+    expect(currentId).toBe('6')
+    const answered = splitRecommendations(cards, { '5': 'understood' })
+    expect(answered.visible[viewingIndex(answered.visible, answered.waiting, currentId)].id).toBe(
+      '6',
+    )
+    // 전송 실패로 답이 되돌려짐 → 5가 제자리로, 6은 다시 대기. 비슷한 개념 카드(an-i)로 건너가지 않는다
+    const restored = splitRecommendations(cards, {})
+    expect(ids(restored.waiting)).toEqual(['6'])
+    expect(restored.visible[viewingIndex(restored.visible, restored.waiting, currentId)].id).toBe(
+      '5',
+    )
+  })
+
+  it('대기로 밀린 비슷한 개념 카드면 비슷한 개념 구역의 마지막 보이는 카드를 본다', () => {
+    const cards = [
+      card('a', 'p', 'a'),
+      ...['h', 'i', 'j', 'k'].map((x) => card(`an-${x}`, 'p', x, 'analogy')),
+    ]
+    const { visible, waiting } = splitRecommendations(cards, {})
+    expect(ids(waiting)).toEqual(['an-k'])
+    expect(visible[viewingIndex(visible, waiting, 'an-k')].id).toBe('an-j')
+    // 같은 종류의 보이는 카드가 없으면 보이는 카드의 마지막
+    const lone = splitRecommendations([card('a', 'p', 'a')], {})
+    expect(viewingIndex(lone.visible, [card('an-z', 'p', 'z', 'analogy')], 'an-z')).toBe(0)
   })
 })

@@ -1,4 +1,4 @@
-import type { Recommendation } from '../api'
+import type { Recommendation, RecommendationAnalogy, RecommendationKind } from '../api'
 
 /** 추천 카드의 답 (Figma W3-02 버튼 3개, POST /recommendations/{id}/feedback의 action) */
 export type RecommendationAnswer = 'understood' | 'known' | 'confused'
@@ -40,21 +40,55 @@ function isDone(answer: RecommendationAnswer | undefined): boolean {
 /** 패널에 한 번에 보이는 묶음 수 (11/04 회의, #110). 나머지는 대기 목록에서 차례를 기다린다 */
 export const MAX_VISIBLE_RECOMMENDATIONS = 5
 
+/** 비슷한 개념 추천은 새 결론 추천과 따로 3묶음까지 보인다 (docs api/rules.md "카드 상한과 기존 필드") */
+export const MAX_VISIBLE_ANALOGIES = 3
+
+/** 종류를 가릴 때 읽는 카드의 부분 */
+type KindFields = Pick<Recommendation, 'kind' | 'analogy'>
+
+/**
+ * 카드의 종류 (docs api/rules.md "비슷한 개념 추천"). kind가 없으면 새 결론 추천이다.
+ * kind가 analogy여도 대응 내용(analogy)이 없으면 그릴 것이 없으므로 새 결론 추천 카드로 그린다
+ */
+export function recommendationKind(r: KindFields): RecommendationKind {
+  return r.kind === 'analogy' && r.analogy ? 'analogy' : 'conclusion'
+}
+
+/** 비슷한 개념 카드의 대응 내용. 새 결론 추천이면 null */
+export function analogyOf(r: KindFields): RecommendationAnalogy | null {
+  return recommendationKind(r) === 'analogy' ? (r.analogy ?? null) : null
+}
+
+/**
+ * 새 결론 추천을 앞에 둔다 (순서는 종류 안에서 그대로). 패널이 처음 여는 구역은 새 결론 추천이다.
+ * 비슷한 개념 카드가 없으면 받은 목록 그대로다
+ */
+export function conclusionsFirst<T extends KindFields>(cards: readonly T[]): T[] {
+  return [
+    ...cards.filter((r) => recommendationKind(r) === 'conclusion'),
+    ...cards.filter((r) => recommendationKind(r) === 'analogy'),
+  ]
+}
+
 /**
  * 카드의 묶음 key: 두 근거 노트 (순서 없이). 같은 두 노트의 추천은 패널·"발견"에서 한 묶음으로 접힌다 (#110).
+ * 같은 두 노트라도 비슷한 개념 추천은 새 결론 추천과 다른 추천이라 따로 묶는다.
  * 근거가 없는 카드(테스트용 등)는 카드마다 따로 묶는다
  */
-export function notePairKey(r: Pick<Recommendation, 'id' | 'evidenceA' | 'evidenceB'>): string {
+export function notePairKey(
+  r: Pick<Recommendation, 'id' | 'evidenceA' | 'evidenceB'> & Partial<KindFields>,
+): string {
   const a = r.evidenceA?.noteId
   const b = r.evidenceB?.noteId
   if (!a || !b) return `card:${r.id}`
-  return a <= b ? `${a}|${b}` : `${b}|${a}`
+  const pair = a <= b ? `${a}|${b}` : `${b}|${a}`
+  return recommendationKind(r) === 'analogy' ? `analogy:${pair}` : pair
 }
 
 /** 카드를 묶음으로 나눈다. 묶음은 처음 나온 순서, 묶음 안은 받은 순서다 */
-export function groupByNotePair<T extends Pick<Recommendation, 'id' | 'evidenceA' | 'evidenceB'>>(
-  cards: readonly T[],
-): T[][] {
+export function groupByNotePair<
+  T extends Pick<Recommendation, 'id' | 'evidenceA' | 'evidenceB'> & Partial<KindFields>,
+>(cards: readonly T[]): T[][] {
   const groups = new Map<string, T[]>()
   for (const r of cards) {
     const key = notePairKey(r)
@@ -68,6 +102,7 @@ export function groupByNotePair<T extends Pick<Recommendation, 'id' | 'evidenceA
 /**
  * 쌓인 카드를 보이는 카드와 대기 카드로 나눈다 (W3-09, 11/04 회의).
  * 답한 카드를 뺀 뒤 같은 두 노트의 카드를 한 묶음으로 세어, 앞 5묶음의 카드가 보이고 나머지는 대기한다 (#110).
+ * 비슷한 개념 추천은 따로 세어 앞 3묶음이 보인다. 새 결론 추천의 5묶음은 줄지 않는다.
  * 한 노트 쌍이 패널을 다 차지하지 않는다. 답해서 묶음이 비면 대기 묶음이 차례로 끝에 붙는다.
  * 답을 보내지 못해 답이 되돌려지면 그 카드는 원래 자리로 돌아온다.
  */
@@ -76,10 +111,14 @@ export function splitRecommendations(
   answers: Readonly<Record<string, RecommendationAnswer>>,
 ): { visible: Recommendation[]; waiting: Recommendation[] } {
   const remaining = remainingRecommendations(cards, answers)
+  const groups = groupByNotePair(remaining)
+  const ofKind = (kind: RecommendationKind, limit: number) =>
+    groups.filter((g) => recommendationKind(g[0]) === kind).slice(0, limit)
   const shown = new Set(
-    groupByNotePair(remaining)
-      .slice(0, MAX_VISIBLE_RECOMMENDATIONS)
-      .map((g) => notePairKey(g[0])),
+    [
+      ...ofKind('conclusion', MAX_VISIBLE_RECOMMENDATIONS),
+      ...ofKind('analogy', MAX_VISIBLE_ANALOGIES),
+    ].map((g) => notePairKey(g[0])),
   )
   return {
     visible: remaining.filter((r) => shown.has(notePairKey(r))),
@@ -90,7 +129,8 @@ export function splitRecommendations(
 /**
  * 보이는 카드 중 보고 있는 카드의 자리 (W3-09·10).
  * 보고 있는 카드가 대기 카드에 있으면(마지막 카드에 답해 대기 카드로 넘어갔는데 전송이 실패해 답한 카드가 돌아온 경우)
- * 보이는 카드의 마지막, 곧 제자리로 돌아온 카드를 본다. 어디에도 없으면 첫 카드(0).
+ * 그 카드와 같은 종류(구역)의 보이는 카드 중 마지막, 곧 제자리로 돌아온 카드를 본다.
+ * 같은 종류의 보이는 카드가 없으면 보이는 카드의 마지막. 어디에도 없으면 첫 카드(0).
  */
 export function viewingIndex(
   visible: readonly Recommendation[],
@@ -99,8 +139,11 @@ export function viewingIndex(
 ): number {
   const i = currentId === null ? -1 : visible.findIndex((r) => r.id === currentId)
   if (i >= 0) return i
-  if (currentId !== null && waiting.some((r) => r.id === currentId)) return visible.length - 1
-  return 0
+  const pushed = currentId === null ? undefined : waiting.find((r) => r.id === currentId)
+  if (!pushed) return 0
+  const kind = recommendationKind(pushed)
+  const last = visible.findLastIndex((r) => recommendationKind(r) === kind)
+  return last >= 0 ? last : visible.length - 1
 }
 
 /**
@@ -235,7 +278,7 @@ export function currentIndex(list: readonly Recommendation[], currentId: string 
 
 /**
  * 보고 있는 카드에 답해 카드가 빠지면 볼 카드 (W3-10): 같은 두 노트의 카드가 남았으면 그 카드, 아니면 같은 자리에 오는
- * 다음 카드, 마지막이었으면 앞 카드.
+ * 다음 카드, 마지막이었으면 앞 카드. 다음·앞 카드는 같은 종류(구역)에서 먼저 찾고, 그 구역이 비면 다른 구역의 카드로 간다.
  * list에 대기 카드까지 넘기면, 보이는 카드의 마지막에 답했을 때 그 자리에 붙는 대기 카드를 본다.
  */
 export function cardAfterAnswer(
@@ -248,6 +291,11 @@ export function cardAfterAnswer(
   const key = notePairKey(list[i])
   const sibling = list.find((r, j) => j !== i && notePairKey(r) === key)
   if (sibling) return sibling.id
+  const kind = recommendationKind(list[i])
+  const section = list.filter((r, j) => j === i || recommendationKind(r) === kind)
+  const k = section.indexOf(list[i])
+  const near = section[k + 1] ?? section[k - 1]
+  if (near) return near.id
   return (list[i + 1] ?? list[i - 1])?.id ?? null
 }
 
