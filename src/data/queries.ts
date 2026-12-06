@@ -9,15 +9,30 @@ import {
 } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import {
+  canUseAnalysisBatch,
+  cancelConversion,
+  confirmConversion,
   createNote,
+  createNoteLink,
   createTopic,
+  deleteAccount,
+  deleteExampleNotes,
   deleteNote,
+  deleteNoteLink,
+  deleteSourceFile,
   deleteTopic,
   dismissReminderKeyword,
+  exportAccountNotes,
+  finishNoteLinkSync,
+  getAnalysisProgress,
+  getConversion,
+  getConversionResult,
   getNote,
   getBridgeGraph,
   getCapabilities,
   getFeatures,
+  installExampleNotes,
+  isConversionEnabled,
   isReminderEnabled,
   getGraph,
   getNoteAnalysis,
@@ -28,6 +43,7 @@ import {
   isApiError,
   listDeveloperFeatures,
   searchGraph,
+  listNoteLinks,
   listNoteReminders,
   listNotes,
   listTopics,
@@ -37,12 +53,33 @@ import {
   orderConflictCurrent,
   recordReminderEvent,
   reorderTopics,
+  requestAnalysisBatch,
   requestRecommendationJob,
+  sendNoteLinkSyncFiles,
   sendRecommendationFeedback,
   setDeveloperFeature,
+  setSession,
+  startConversion,
+  startNoteLinkSync,
   updateTopic,
+  uploadSourceFile,
+  type AnalysisBatch,
   type AnalysisJob,
+  type AnalysisProgress,
+  type BlobResponse,
   type Capabilities,
+  type ConversionConfirmation,
+  type ConversionConfirmed,
+  type ConversionJob,
+  type ConversionResult,
+  type ExampleNotes,
+  type NoteLink,
+  type NoteLinkCreate,
+  type NoteLinkNotes,
+  type NoteLinkSync,
+  type NoteLinkSyncFile,
+  type NoteLinkSyncFileResults,
+  type UploadReceipt,
   type DeveloperFeature,
   type DeveloperFeatureKey,
   type FeatureAudience,
@@ -116,6 +153,13 @@ export const keys = {
   noteReminders: (noteId: string) => ['reminders', noteId] as const,
   /** 전체 그래프 v2의 연결 (GET /graph/bridges) */
   bridges: ['bridges'] as const,
+  /** 분석 진행 현황 (GET /analysis/progress). 노트가 바뀌거나 지워지면 이 접두로 다시 받는다 */
+  analysisProgress: ['analysisProgress'] as const,
+  /** 폴더 연결 목록 (GET /note-links) */
+  noteLinks: ['noteLinks'] as const,
+  /** 가져오기 변환 작업 (GET /conversions/{id}). 끝나면 결과도 같은 접두로 둔다 */
+  conversion: (conversionId: string) => ['conversion', conversionId] as const,
+  conversionResult: (conversionId: string) => ['conversion', conversionId, 'result'] as const,
   /** 개발자 대시보드의 기능 플래그 목록 (사용자별) */
   developerFeatures: (userId: string) => ['developer', userId, 'features'] as const,
 }
@@ -512,6 +556,13 @@ export function afterDeveloperFeatureSet(
   }
   // 전에 배운 내용 알림을 켜고 끄거나 범위를 바꾸면 노트의 알림이 들고 난다. 추천·그래프에는 영향이 없다
   if (feature.key === 'reminder') void qc.invalidateQueries({ queryKey: keys.reminders })
+  // 찾은 연결·폴더 연결 (docs #63): 추천 목록의 noteCardLimit·checkRank, 분석 진행 현황, 연결 목록이 들고 난다.
+  // 연결 목록은 플래그와 무관하게 읽을 수 있어 다시 받지 않는다
+  if (feature.key === 'connections_home') {
+    void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+    void qc.invalidateQueries({ queryKey: keys.analysisProgress })
+  }
+  if (feature.key === 'folder_link') void qc.invalidateQueries({ queryKey: keys.analysisProgress })
 }
 
 /** 추천 작업 polling 간격 (FE 선호안: 작업 ID + polling) */
@@ -1179,4 +1230,337 @@ export function afterNoteDeleted(qc: QueryClient, noteId: string) {
   void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   void qc.invalidateQueries({ queryKey: keys.bridges })
   void refreshGalaxy(qc, 'noteDeleted')
+}
+
+// --- 연결한 노트 (docs #63, 팀 확인 전 제안) ---
+// 화면은 아직 없다. 아래 훅은 다음 단계의 화면이 쓴다.
+
+/** 분석이 도는 동안 진행 현황을 다시 받는 간격 */
+export const ANALYSIS_PROGRESS_POLL_MS = 3000
+
+/**
+ * 분석 진행 현황 (GET /analysis/progress — src/api/analysis.ts). connections_home과 folder_link가 모두 꺼진 계정은 404라
+ * 둘 중 하나가 켜져 있을 때만 요청한다. 대기·진행 중인 노트가 있는 동안에만 다시 받고, 모두 끝나면 멈춘다.
+ */
+export function analysisProgressOptions(features: Features | undefined) {
+  return {
+    queryKey: keys.analysisProgress,
+    queryFn: ({ signal }: { signal: AbortSignal }) => getAnalysisProgress(signal),
+    enabled: canUseAnalysisBatch(features),
+    staleTime: 0,
+    retry: false,
+    refetchInterval: (query: { state: { data: AnalysisProgress | undefined } }) => {
+      const progress = query.state.data
+      return progress && progress.runningCount + progress.waitingCount > 0
+        ? ANALYSIS_PROGRESS_POLL_MS
+        : false
+    },
+  } satisfies QueryObserverOptions<
+    AnalysisProgress,
+    Error,
+    AnalysisProgress,
+    AnalysisProgress,
+    readonly string[]
+  >
+}
+
+export function useAnalysisProgress(features: Features | undefined) {
+  return useQuery(analysisProgressOptions(features))
+}
+
+/** 화면에 보이는 분석 비율의 분모와 분자: analyzedCount / (noteCount - excludedCount). 분모가 0이면 total이 0이다 */
+export function analysisRatio(progress: AnalysisProgress): { done: number; total: number } {
+  return {
+    done: progress.analyzedCount,
+    total: Math.max(0, progress.noteCount - progress.excludedCount),
+  }
+}
+
+/** 일괄 접수가 끝났다: 돌려준 진행 현황을 바로 캐시에 넣는다(대기·진행 중이 있으면 useAnalysisProgress가 이어서 다시 받는다) */
+export function afterAnalysisBatchRequested(qc: QueryClient, batch: AnalysisBatch) {
+  qc.setQueryData(keys.analysisProgress, batch.progress)
+}
+
+/**
+ * 노트를 한꺼번에 분석 대기열에 넣는다. noteIds가 없으면 분석되지 않은 노트 전부다.
+ * 404면 이 계정의 플래그가 꺼졌을 수 있어 기능 플래그를 다시 받는다 (503 AI_UNAVAILABLE이면 접수되지 않았다)
+ */
+export function requestAnalysisBatchOptions(
+  qc: QueryClient,
+): MutationOptions<AnalysisBatch, Error, string[] | undefined> {
+  return {
+    mutationFn: (noteIds) => requestAnalysisBatch(noteIds),
+    retry: false,
+    onSuccess: (batch) => afterAnalysisBatchRequested(qc, batch),
+    onError: (e) => {
+      if (isApiError(e, 'NOT_FOUND')) void qc.invalidateQueries({ queryKey: keys.features })
+    },
+  }
+}
+
+export function useRequestAnalysisBatch() {
+  const qc = useQueryClient()
+  return useMutation(requestAnalysisBatchOptions(qc))
+}
+
+/** 노트가 들고 나는 일(예시 노트, 연결 동기화·끊기)이 끝난 뒤 다시 받는 것 */
+function refreshAfterNotesChanged(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: keys.topics })
+  void qc.invalidateQueries({ queryKey: keys.noteLists })
+  void qc.invalidateQueries({ queryKey: keys.analysisProgress })
+  void qc.invalidateQueries({ queryKey: keys.openRecommendations })
+  void qc.invalidateQueries({ queryKey: keys.graph })
+  void qc.invalidateQueries({ queryKey: keys.bridges })
+  void refreshGalaxy(qc, 'noteDeleted')
+}
+
+/** 예시 노트를 넣은 뒤. 넣기는 분석 작업을 만들지 않으므로 화면이 이어서 일괄 접수를 보낸다 */
+export function afterExampleNotesInstalled(qc: QueryClient) {
+  refreshAfterNotesChanged(qc)
+}
+
+/** 예시 노트 넣기. connections_home이 꺼진 계정은 404라 그때는 기능 플래그를 다시 받는다 */
+export function installExampleNotesOptions(
+  qc: QueryClient,
+): MutationOptions<ExampleNotes, Error, void> {
+  return {
+    mutationFn: () => installExampleNotes(),
+    retry: false,
+    onSuccess: () => afterExampleNotesInstalled(qc),
+    onError: (e) => {
+      if (isApiError(e, 'NOT_FOUND')) void qc.invalidateQueries({ queryKey: keys.features })
+    },
+  }
+}
+
+export function useInstallExampleNotes() {
+  const qc = useQueryClient()
+  return useMutation(installExampleNotesOptions(qc))
+}
+
+/** 예시 노트를 모두 지운 뒤. 지운 노트의 캐시를 버리고 목록·추천·그래프를 다시 받는다 */
+export function afterExampleNotesDeleted(qc: QueryClient) {
+  qc.removeQueries({ queryKey: keys.notes })
+  qc.removeQueries({ queryKey: ['recommendationJob'] })
+  qc.removeQueries({ queryKey: ['recommendationDeck'] })
+  refreshAfterNotesChanged(qc)
+}
+
+export function useDeleteExampleNotes() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => deleteExampleNotes(),
+    retry: false,
+    onSuccess: () => afterExampleNotesDeleted(qc),
+  })
+}
+
+/**
+ * 폴더 연결 목록 (GET /note-links). 플래그를 보지 않는 조회라 folder_link가 꺼진 계정도 읽는다(만든 적이 없으면 빈 목록).
+ * enabled는 화면이 이 목록이 필요할 때다
+ */
+export function useNoteLinks(enabled = true) {
+  return useQuery({
+    queryKey: keys.noteLinks,
+    queryFn: ({ signal }) => listNoteLinks(signal),
+    enabled,
+    staleTime: 0,
+  })
+}
+
+/** 연결 하나를 목록에 반영한다 (만들기·동기화 끝내기가 돌려준 값) */
+function upsertNoteLink(qc: QueryClient, link: NoteLink) {
+  qc.setQueryData<NoteLink[]>(keys.noteLinks, (prev) => {
+    if (!prev) return prev
+    return prev.some((l) => l.id === link.id)
+      ? prev.map((l) => (l.id === link.id ? link : l))
+      : [...prev, link]
+  })
+}
+
+/** 연결 만들기. folder_link가 꺼진 계정은 404, 11개째는 409 NOTE_LINK_LIMIT_EXCEEDED다 */
+export function createNoteLinkOptions(
+  qc: QueryClient,
+): MutationOptions<NoteLink, Error, NoteLinkCreate> {
+  return {
+    mutationFn: (input) => createNoteLink(input),
+    retry: false,
+    onSuccess: (link) => {
+      upsertNoteLink(qc, link)
+      void qc.invalidateQueries({ queryKey: keys.noteLinks })
+    },
+    onError: (e) => {
+      if (isApiError(e, 'NOT_FOUND')) void qc.invalidateQueries({ queryKey: keys.features })
+    },
+  }
+}
+
+export function useCreateNoteLink() {
+  const qc = useQueryClient()
+  return useMutation(createNoteLinkOptions(qc))
+}
+
+/** 연결을 끊은 뒤: 연결 목록과, 노트를 지웠으면(delete) 노트·추천·그래프를 다시 받고 남겼으면(keep) 노트의 연결 표시를 다시 받는다 */
+export function afterNoteLinkDeleted(qc: QueryClient, notes: NoteLinkNotes) {
+  void qc.invalidateQueries({ queryKey: keys.noteLinks })
+  if (notes === 'delete') qc.removeQueries({ queryKey: keys.notes })
+  else void qc.invalidateQueries({ queryKey: keys.notes })
+  refreshAfterNotesChanged(qc)
+}
+
+export function useDeleteNoteLink() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ linkId, notes }: { linkId: string; notes: NoteLinkNotes }) =>
+      deleteNoteLink(linkId, notes),
+    retry: false,
+    onSuccess: (_, { notes }) => afterNoteLinkDeleted(qc, notes),
+  })
+}
+
+/** 동기화를 시작한다. 진행 중이던 동기화는 새것으로 바뀐다 */
+export function useStartNoteLinkSync() {
+  return useMutation<NoteLinkSync, Error, string>({
+    mutationFn: (linkId) => startNoteLinkSync(linkId),
+    retry: false,
+  })
+}
+
+/** 파일 묶음을 보낸다. 묶음마다 노트가 만들어지거나 바뀌므로 끝낼 때 한꺼번에 다시 받는다 */
+export function useSendNoteLinkSyncFiles() {
+  return useMutation<
+    NoteLinkSyncFileResults,
+    Error,
+    { linkId: string; syncId: string; files: NoteLinkSyncFile[] }
+  >({
+    mutationFn: ({ linkId, syncId, files }) => sendNoteLinkSyncFiles(linkId, syncId, files),
+    retry: false,
+  })
+}
+
+/** 동기화를 끝낸 뒤: 갱신된 연결을 목록에 넣고 노트·주제·분석 현황을 다시 받는다. 분석은 화면이 이어서 일괄 접수를 보낸다 */
+export function afterNoteLinkSyncFinished(qc: QueryClient, link: NoteLink) {
+  upsertNoteLink(qc, link)
+  void qc.invalidateQueries({ queryKey: keys.noteLinks })
+  void qc.invalidateQueries({ queryKey: keys.notes })
+  refreshAfterNotesChanged(qc)
+}
+
+export function useFinishNoteLinkSync() {
+  const qc = useQueryClient()
+  return useMutation<NoteLink, Error, { linkId: string; syncId: string }>({
+    mutationFn: ({ linkId, syncId }) => finishNoteLinkSync(linkId, syncId),
+    retry: false,
+    onSuccess: (link) => afterNoteLinkSyncFinished(qc, link),
+  })
+}
+
+/** 내 노트를 zip으로 받는다. 저장은 화면이 한다 (파일 이름은 응답에 있다) */
+export function useExportAccountNotes() {
+  return useMutation<BlobResponse, Error, { includeLinked: boolean }>({
+    mutationFn: ({ includeLinked }) => exportAccountNotes(includeLinked),
+    retry: false,
+  })
+}
+
+/** 탈퇴가 끝난 뒤: 서버가 쿠키를 만료시켰으므로 메모리의 토큰과 캐시를 지운다. 앱은 로그인 화면으로 간다 */
+export function afterAccountDeleted(qc: QueryClient) {
+  setSession(null)
+  qc.clear()
+}
+
+/** 탈퇴. confirm은 사용자가 확인 창에 직접 입력한 값이다 (되돌릴 수 없다) */
+export function useDeleteAccount() {
+  const qc = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: (confirm) => deleteAccount(confirm),
+    retry: false,
+    onSuccess: () => afterAccountDeleted(qc),
+  })
+}
+
+// --- 가져오기 변환 (PDF 텍스트, docs #63, 팀 확인 전 제안) ---
+
+/** 변환 작업을 다시 받는 간격 */
+export const CONVERSION_POLL_MS = 1500
+
+/** 이 서버가 파일 변환을 시작할 수 있을 때만 입구를 낸다 (GET /features의 conversionEnabled) */
+export function canImportFiles(features: Features | undefined): boolean {
+  return isConversionEnabled(features)
+}
+
+/** 파일 올리기 → 변환 시작을 한 번에 한다. 반환한 작업을 useConversion으로 이어서 본다 */
+export function useStartConversionFromFile() {
+  return useMutation<
+    { receipt: UploadReceipt; job: ConversionJob },
+    Error,
+    { file: Blob; filename?: string; idempotencyKey: string }
+  >({
+    mutationFn: async ({ file, filename, idempotencyKey }) => {
+      const receipt = await uploadSourceFile(file, filename)
+      try {
+        return { receipt, job: await startConversion(receipt.fileId, idempotencyKey) }
+      } catch (e) {
+        // 변환을 시작하지 못했으면 올린 원본을 남기지 않는다 (지우기가 실패해도 시작 실패를 알린다)
+        await deleteSourceFile(receipt.fileId).catch(() => {})
+        throw e
+      }
+    },
+    retry: false,
+  })
+}
+
+/** 변환 작업 상태. 끝나기(succeeded·failed·cancelled) 전까지 다시 받는다 */
+export function useConversion(conversionId: string | null) {
+  return useQuery<ConversionJob>({
+    queryKey: keys.conversion(conversionId ?? ''),
+    queryFn: ({ signal }) => getConversion(conversionId as string, signal),
+    enabled: conversionId !== null,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status
+      return status === 'queued' || status === 'running' ? CONVERSION_POLL_MS : false
+    },
+  })
+}
+
+/** 끝난 변환의 결과. 작업이 succeeded일 때만 요청한다 */
+export function useConversionResult(conversionId: string | null, job: ConversionJob | undefined) {
+  return useQuery<ConversionResult>({
+    queryKey: keys.conversionResult(conversionId ?? ''),
+    queryFn: ({ signal }) => getConversionResult(conversionId as string, signal),
+    enabled: conversionId !== null && job?.status === 'succeeded',
+    staleTime: Infinity,
+    retry: false,
+  })
+}
+
+/** 변환 결과로 노트를 만든다. 만든 노트는 직접 쓴 노트와 같고, 이어서 노트 목록과 주제를 다시 받는다 */
+export function useConfirmConversion() {
+  const qc = useQueryClient()
+  return useMutation<
+    ConversionConfirmed,
+    Error,
+    { conversionId: string; input: ConversionConfirmation }
+  >({
+    mutationFn: ({ conversionId, input }) => confirmConversion(conversionId, input),
+    retry: false,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.topics })
+      void qc.invalidateQueries({ queryKey: keys.noteLists })
+      void qc.invalidateQueries({ queryKey: keys.analysisProgress })
+    },
+  })
+}
+
+/** 진행 중인 변환을 취소한다 */
+export function useCancelConversion() {
+  const qc = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: (conversionId) => cancelConversion(conversionId),
+    retry: false,
+    onSuccess: (_, conversionId) =>
+      qc.invalidateQueries({ queryKey: keys.conversion(conversionId) }),
+  })
 }

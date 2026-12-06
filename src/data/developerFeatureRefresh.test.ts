@@ -43,6 +43,21 @@ describe('기능 플래그를 바꾼 뒤 다시 받는 것', () => {
     expect(stale(keys.bridges)).toBe(false)
   })
 
+  it('찾은 연결을 바꾸면 추천 목록과 분석 진행 현황을 다시 받고, 폴더 연결은 진행 현황만 다시 받는다', () => {
+    qc.setQueryData(keys.analysisProgress, { noteCount: 0 })
+    afterDeveloperFeatureSet(qc, 'dev', feature('connections_home', true))
+    expect(stale(keys.features)).toBe(true)
+    expect(stale(keys.openRecommendations)).toBe(true)
+    expect(stale(keys.analysisProgress)).toBe(true)
+    expect(stale(keys.bridges)).toBe(false)
+
+    qc.setQueryData(keys.openRecommendations, { recommendations: [] })
+    qc.setQueryData(keys.analysisProgress, { noteCount: 0 })
+    afterDeveloperFeatureSet(qc, 'dev', feature('folder_link', true))
+    expect(stale(keys.analysisProgress)).toBe(true)
+    expect(stale(keys.openRecommendations)).toBe(false)
+  })
+
   it.each(['graph_v2', 'graph_v2_sand', 'graph_v2_starfield'])(
     '%s를 바꾸면 기능 플래그만 다시 받는다',
     (key) => {

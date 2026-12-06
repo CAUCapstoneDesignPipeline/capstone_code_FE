@@ -74,7 +74,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** getConversion (개발 계약 채택) */
+        /**
+         * getConversion (개발 계약 채택)
+         * @description PDF 텍스트 변환(docs #63, 제안)은 스키마를 바꾸지 않고 errorCode 값 하나를 더 쓴다. 글자를 읽을 수 없는 파일은 status=failed, errorCode=NO_TEXT다(api/rules.md "PDF 텍스트 변환").
+         */
         get: operations["getConversion"];
         put?: never;
         post?: never;
@@ -99,6 +102,7 @@ export interface paths {
          * @description 변환이 끝난 Markdown을 확정 전에 보여 준다. 사용자가 고친 뒤 confirm으로 페이지를 만든다.
          *     0.4.0-draft: 응답을 BE↔AI 내부 모양(DraftConversionResponse)에서 공개용 ConversionResult로 바꿨다.
          *     ownerId·attemptId·contractRevision·engineRevision·costMicrounits·sourceSha256·mappings는 FE가 쓰지 않으므로 빼 달라는 요청이다.
+         *     PDF 텍스트 변환(docs #63, 제안)의 결과도 이 모양 그대로다. markdown은 쪽 순서대로 이어 붙인 글이고, 글자가 없는 쪽은 pages에서 status=unreadable, errorCode=NO_TEXT다(api/rules.md "PDF 텍스트 변환").
          */
         get: operations["getConversionResult"];
         put?: never;
@@ -307,6 +311,55 @@ export interface paths {
          *     개발용 토큰에는 dev 클레임이 들어가고, 운영 BE는 이 클레임이 있는 토큰을 거부한다.
          */
         post: operations["issueDevToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노트 내보내기 (zip)
+         * @description 로그인한 사용자의 노트를 주제 폴더 구조의 Markdown 파일로 묶어 준다 (docs #63, 제안). 기능 플래그가 없다. 규칙은 api/rules.md "내보내기"를 따른다.
+         *     직접 쓴 노트만 넣는다. includeLinked=true면 연결된 노트(source=folder)도 넣는다. 연결된 노트는 정본이 바깥에 있어 기본으로는 넣지 않는다.
+         *     파일은 "주제/하위 주제/제목.md"이고 미분류 노트는 맨 위에 둔다. 내용은 노트 본문 그대로다(UTF-8). 추천·답·분석 결과는 넣지 않는다.
+         *     zip 항목의 경로는 '/'로 시작하지 않고 빈 조각과 '.'·'..' 조각이 없다. 못 쓰는 글자, 고치고 나면 비는 이름, Windows 예약 이름, 겹치는 이름을 다루는 순서는 api/rules.md "내보내기"에 있다.
+         *     노트가 하나도 없으면 빈 zip이다. 응답은 Cache-Control: no-store다.
+         */
+        get: operations["exportAccountNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 탈퇴 (계정과 모든 자료 삭제)
+         * @description 로그인한 사용자의 계정과 모든 자료를 지운다 (docs #63, 제안). 기능 플래그가 없다. 되돌릴 수 없다. 규칙은 api/rules.md "삭제와 탈퇴"를 따른다.
+         *     지우는 대상은 토큰의 사용자뿐이다. 요청에 사용자 id를 받지 않는다.
+         *     confirm에는 사용자가 확인 창에 직접 입력한 "계정 삭제"를 보낸다. 서버가 앞뒤 공백을 지우고 NFC로 맞춘 뒤 글자 그대로 견준다. 다르거나 없으면 400이고 아무것도 지우지 않는다.
+         *     노트·주제·분석 작업과 결과·답·연결 정보·가져오기 원본 파일과 변환 기록·로그인 신원·refresh 토큰을 지우고, 진행 중인 분석과 변환은 멈춘다.
+         *     성공하면 refresh 쿠키를 만료시킨다. 이미 발급된 액세스 토큰과 MCP 토큰으로 온 요청은 그 뒤로 401이다. 앱은 메모리의 토큰을 지우고 로그인 화면으로 간다.
+         *     BE는 지금 토큰을 발급할 때만 사용자가 있는지 보므로, 이 401을 내려면 인증 단계에 사용자 존재 확인을 더해야 한다(api/rules.md "삭제와 탈퇴").
+         */
+        post: operations["deleteAccount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -535,6 +588,8 @@ export interface paths {
          * @description 로그인한 사용자에게 보일 기능. 값은 모든 사용자에게 같다. 서버는 요청마다 저장된 값을 읽는다(캐시 없음).
          *     앱은 시작할 때와 창에 다시 초점이 올 때 읽는다. 공개 GET /capabilities와는 별개다.
          *     선택 필드 analogyEnabled(비슷한 개념 추천, docs #55, 제안)와 reminderEnabled(전에 배운 내용 알림, docs #59, 제안)만 계정에 따라 다르다. 각각 기능 플래그 analogy·reminder가 이 계정에 켜져 있을 때만 오고, 꺼져 있으면 응답은 이전과 같다.
+         *     선택 필드 connectionsHomeEnabled·folderLinkEnabled(docs #63, 제안)도 같은 방식이다. 기능 플래그 connections_home·folder_link가 이 계정에 켜져 있을 때만 온다.
+         *     선택 필드 conversionEnabled(docs #63, 제안)는 계정이 아니라 서버 설정을 따른다. 파일 변환을 시작할 수 있는 서버에서만 온다.
          */
         get: operations["getFeatures"];
         put?: never;
@@ -591,12 +646,17 @@ export interface paths {
          *     "내 내용으로 덮어쓰기"(이후 추가)는 같은 제목·본문을 details.current.version으로 다시 보낸다.
          *     0.4.0-draft: 페이지 저장은 추천 트리거다. PUT 자체는 추천 작업을 만들지 않고 응답 모양도 그대로다.
          *     저장이 성공하면 FE가 POST /notes/{noteId}/recommendation-jobs를 부른다. 자동 저장마다 부르지 않으며 호출 시점은 FE가 정한다.
+         *     연결된 노트(readOnly=true, docs #63 제안)는 고칠 수 없다. 노트 소유를 확인한 바로 뒤에 409 NOTE_READ_ONLY를 주며 version 비교와 제목 중복 검사보다 먼저다.
          */
         put: operations["updateNote"];
         post?: never;
         /**
          * 노트 삭제
          * @description 바로 지운다 (휴지통 없음). 이후 이 노트를 근거로 한 관계는 근거 소실 처리한다 (F-REV-04).
+         *     추천의 근거로 쓰인 노트도 지울 수 있다 (docs #63, 제안). 그 노트가 근거인 추천은 api/rules.md "추천 노출과 답"의 근거 소실 규칙을 따른다.
+         *     BE 구현이 근거가 연결된 노트에 내던 409 NOTE_DELETE_BLOCKED(이 명세의 오류 목록에는 없던 코드)는 이 제안부터 내지 않는다.
+         *     연결된 노트(readOnly=true)와 예시 노트도 지울 수 있다. 지우는 대상은 토큰의 사용자가 가진 노트뿐이고 다른 사용자의 id는 404다.
+         *     지운 노트가 입력에 든 대기·진행 중 분석 작업은 삭제와 함께 끝나고 분석 worker가 받지 않는다(api/rules.md "삭제와 탈퇴").
          */
         delete: operations["deleteNote"];
         options?: never;
@@ -618,9 +678,88 @@ export interface paths {
          * 노트를 다른 주제로 이동
          * @description topicId가 null이면 미분류로 옮긴다. 제목·본문과 version은 바뀌지 않고 updatedAt은 바뀐다 (erd.md E3).
          *     옮길 주제에 같은 제목이 있으면 409 NOTE_TITLE_TAKEN, details.titles에 그 제목.
+         *     연결된 노트(readOnly=true, docs #63 제안)는 옮길 수 없다. 노트 소유를 확인한 바로 뒤에 409 NOTE_READ_ONLY다.
          */
         put: operations["moveNote"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/example-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 예시 노트 넣기
+         * @description 팀이 쓴 예시 노트 묶음을 이 계정에 복사해 넣는다 (docs #63, 제안). 규칙은 api/rules.md "예시 노트"를 따른다.
+         *     넣은 노트는 직접 쓴 노트와 같고(고치고 지울 수 있다) Note·NoteSummary에 example=true가 붙는다. 묶음의 과목마다 최상위 주제를 만들고, 같은 이름의 최상위 주제가 있으면 그 주제에 넣는다.
+         *     같은 주제에 같은 제목의 노트가 이미 있으면 그 노트는 넣지 않는다. 이 계정에 예시 노트가 이미 있으면 더 넣지 않고 200으로 지금 수를 준다.
+         *     분석 작업은 만들지 않는다. 앱이 이어서 POST /analysis/batch를 보낸다. 추천을 미리 만들어 넣지 않는다.
+         *     확인 순서는 인증 → 플래그다. 기능 플래그 connections_home이 이 계정에 꺼져 있으면 404다.
+         */
+        post: operations["installExampleNotes"];
+        /**
+         * 예시 노트 모두 지우기
+         * @description 이 계정의 예시 노트(example=true)를 모두 지운다 (docs #63, 제안). 사용자가 고친 예시 노트도 지운다. 노트 하나를 지울 때와 같은 규칙으로 처리한다.
+         *     예시 노트 넣기가 만든 주제는 지운 뒤 노트와 하위 주제가 없을 때만 함께 지운다. 사용자가 다른 노트를 넣어 둔 주제는 남긴다.
+         *     기능 플래그와 무관하다. 플래그를 끈 뒤에도 넣어 둔 예시 노트를 치울 수 있어야 한다. 예시 노트가 없으면 아무것도 하지 않고 204다.
+         */
+        delete: operations["deleteExampleNotes"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analysis/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 분석 진행 현황 (노트 단위)
+         * @description 이 사용자의 노트가 얼마나 분석됐는지를 노트 수로 준다 (docs #63, 제안). "찾은 연결" 화면과 폴더 연결 화면이 "120개 중 37개 분석함"을 보이는 데 쓴다.
+         *     작업 수가 아니라 노트 수다. 노트 하나는 analyzedCount·runningCount·waitingCount·failedCount·excludedCount 가운데 많아야 한 곳에 센다(api/rules.md "분석 진행 현황").
+         *     작업을 만들거나 상태를 바꾸지 않고, AI가 꺼져 있어도 저장된 값으로 답한다. 앱은 runningCount + waitingCount가 0이 될 때까지 다시 조회하며 간격은 앱이 정한다.
+         *     확인 순서는 인증 → 플래그다. 기능 플래그 connections_home과 folder_link가 이 계정에 모두 꺼져 있으면 404다. 응답은 Cache-Control: no-store다.
+         */
+        get: operations["getAnalysisProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analysis/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 일괄 분석 접수
+         * @description 여러 노트의 분석을 한 번에 접수한다 (docs #63, 제안). 폴더를 동기화한 뒤와 예시 노트를 넣은 뒤에 앱이 보낸다. 사용자의 명시 요청이며 서버가 저장만으로 스스로 접수하지는 않는다.
+         *     noteIds를 보내지 않으면 이 사용자의 노트 가운데 지금 본문이 분석되지 않았고 대기·진행 중이 아닌 것 전부가 대상이다. 보내면 그 노트들만 본다.
+         *     본문이 비었거나 50,000자를 넘는 노트, 지금 본문이 이미 분석된 노트, 이미 대기·진행 중인 노트는 접수하지 않고 넘어간다(오류가 아니다). 다시 보내도 같은 노트가 두 번 들어가지 않는다.
+         *     접수한 노트마다 분석 작업을 바로 만들고 일괄 작업으로 구분한다. 일괄 작업은 노트 하나를 요청한 작업보다 뒤에 api/rules.md "일괄 분석 접수와 분석 순서"의 순서로 돌며, 마감(15분)은 실행을 시작할 때부터 센다. 접수하고 24시간 안에 시작하지 못하면 시간 초과로 끝난다.
+         *     확인 순서는 인증 → 플래그 → 입력 검증 → 노트 소유 → AI 사용 가능 여부다. 기능 플래그 connections_home과 folder_link가 이 계정에 모두 꺼져 있으면 본문이 틀려도 404다.
+         *     noteIds에 없는 노트나 다른 사용자의 노트가 하나라도 있으면 404이고 아무것도 접수하지 않는다. AI가 꺼져 있으면 requestRecommendationJob과 같은 503이고 접수하지 않는다.
+         */
+        post: operations["requestAnalysisBatch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -914,9 +1053,13 @@ export interface paths {
          *     - RECOMMENDATION_FAILED: AI 호출·응답 검사 실패, 시간 초과, 취소. 내부 실패 사유는 주지 않는다.
          *     더 새 저장으로 대체된 작업은 같은 노트의 이어 실행 작업 상태를 따른다(이어 실행 대기 중이면 pending).
          *     수신 방식은 polling이다. 간격은 FE가 정한다. 추천은 한 작업에 최대 5개이며 evidenceA는 항상 요청한 페이지다.
+         *     기능 플래그 connections_home(docs #63, 제안)이 이 계정에 켜져 있으면 새 결론 추천을 검사 결과 순으로 앞에서 N개까지만 준다. N은 서버 설정의 장수이고 RecommendationList.noteCardLimit과 같은 값(5 이하)이다.
+         *     이 조회는 지금의 "최대 5개"와 같이 카드(주장) 수로 센다. noteCardLimit은 같은 두 노트의 카드를 한 묶음으로 세는 패널의 묶음 수라 단위가 다르다.
+         *     N이 2이고 한 노트 쌍에 주장이 셋이면 이 조회는 카드 2개(한 묶음)를 주고 패널은 두 묶음을 보인다. 그래서 앱은 이 배열만으로 패널을 채우지 않고 GET /recommendations로 채운다.
+         *     꺼져 있으면 지금처럼 가장 새 것부터 최대 5개다(api/rules.md "노트별 카드 장수와 순서").
          *     recommendations는 이 작업이 낸 결과가 아니라, 조회 시점에 요청한 페이지가 근거(A·B 어느 쪽이든)인 답할 수 있는 추천이다(api/rules.md "추천 노출과 답").
          *     재분석에서 다시 나오지 않은 추천도 근거 문장이 본문에 있으면 남는다. 다른 페이지가 요청한 작업에서 나온 추천도 evidenceA를 이 페이지로 돌려 준다.
-         *     접수 후 15분(분석 작업 마감)까지 끝나지 않으면 completed + RECOMMENDATION_FAILED로 닫는다.
+         *     접수 후 15분(분석 작업 마감)까지 끝나지 않으면 completed + RECOMMENDATION_FAILED로 닫는다. 일괄 접수(docs #63, 제안)가 만든 작업은 15분을 실행을 시작할 때부터 센다.
          *     끝난 작업은 페이지가 지워질 때까지 보관한다. 페이지를 지우면 함께 지워져 404다 (BE 결정 11/11, 팀 회의 확인 전).
          *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 위 5개 뒤에 kind=analogy인 추천이 따로 최대 3개 더 온다(가장 새 것부터). outcome은 두 종류를 합쳐 정한다.
          *     비슷한 개념 흐름이 실패하거나 건너뛰어도 outcome은 RECOMMENDATION_FAILED가 되지 않는다. 꺼져 있으면 kind=analogy인 추천은 오지 않고 outcome도 이전처럼 정한다(api/rules.md "비슷한 개념 추천").
@@ -945,6 +1088,8 @@ export interface paths {
          *     앱은 이 목록에서 사이드바 노트 줄의 답 대기 수(evidenceA·evidenceB의 페이지마다 하나)와 "발견" 목록, 열린 페이지의 추천 패널을 만든다. 응답은 Cache-Control: no-store다.
          *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 kind=analogy인 추천도 같은 순서에 섞여 오고, 앱이 kind로 구역을 나눈다. 꺼져 있으면 오지 않는다.
          *     answeredSameNotes는 같은 종류의 추천끼리만 센다. 켜져 있어도 새 결론 추천의 값에 비슷한 개념 추천을 넣지 않는다.
+         *     "찾은 연결" 화면(docs #63, 제안)도 이 목록을 그대로 쓴다. 최근 순서, 두 근거 노트, 결론이 이미 들어 있어 화면용 필드를 더하지 않았다. 결론 복사는 앱이 이 응답의 값으로 Markdown을 만들며 서버 API가 없다.
+         *     기능 플래그 connections_home이 이 계정에 켜져 있으면 선택 필드 noteCardLimit과 항목의 checkRank가 온다. 목록의 순서와 개수는 그대로다. 꺼져 있으면 두 필드가 없고 응답은 이전과 같다.
          */
         get: operations["listRecommendations"];
         put?: never;
@@ -1094,6 +1239,152 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/note-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 연결 목록
+         * @description 이 사용자가 만든 연결을 만든 순서로 준다 (docs #63, 제안). 연결은 바깥 폴더 하나를 가리키는 기록이며 폴더의 위치는 서버가 모른다(브라우저가 읽어 보낸다).
+         *     기능 플래그와 무관하다. 연결 끊기에 필요해 플래그를 끈 뒤에도 준다. 연결을 만든 적이 없으면 빈 목록이다. 응답은 Cache-Control: no-store다.
+         */
+        get: operations["listNoteLinks"];
+        put?: never;
+        /**
+         * 연결 만들기
+         * @description 폴더 연결 하나를 만든다 (docs #63, 제안). 노트는 아직 들어오지 않으며 이어서 동기화(POST /note-links/{linkId}/syncs)로 넣는다.
+         *     name은 사용자에게 보일 이름이고 앱은 고른 폴더의 이름을 넣는다. 같은 이름의 연결을 여러 개 만들 수 있다.
+         *     확인 순서는 인증 → 플래그 → 입력 검증이다. 기능 플래그 folder_link가 이 계정에 꺼져 있으면 본문이 틀려도 404다.
+         *     연결은 계정당 10개까지다. 넘으면 409 NOTE_LINK_LIMIT_EXCEEDED다.
+         */
+        post: operations["createNoteLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 연결 끊기
+         * @description 연결을 지운다 (docs #63, 제안). 그 연결에서 온 노트를 어떻게 할지 notes로 고른다. 되돌릴 수 없다.
+         *     - keep: 노트를 남긴다. 직접 쓴 노트로 바뀌지 않고 읽기 전용으로 남으며 응답에서 linkId가 빠진다(연결이 끊긴 노트). 분석 결과와 추천도 그대로다.
+         *     - delete: 그 연결에서 온 노트를 모두 지운다. 노트 하나를 지울 때와 같은 규칙으로 처리하므로 그 노트가 근거인 추천은 근거 소실이 된다.
+         *     동기화가 만든 주제는 보통 주제라 어느 쪽이든 남는다. 진행 중이던 동기화는 끝난다.
+         *     기능 플래그와 무관하다. 플래그를 끈 뒤에도 끊을 수 있어야 한다. 확인 순서는 인증 → 입력 검증 → 연결 소유다.
+         *     notes가 없거나 허용 값이 아니면 400이고, 없는 연결이나 다른 사용자의 연결은 404이며 아무것도 지우지 않는다.
+         */
+        delete: operations["deleteNoteLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-links/{linkId}/syncs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 동기화 시작
+         * @description 연결의 동기화 한 번을 시작하고 그 id와 한도를 준다 (docs #63, 제안). 처음 연결할 때와 사용자가 다시 연결할 때 앱이 부른다. 서버가 스스로 시작하지 않는다.
+         *     흐름은 시작 → 파일 보내기(POST .../files, 여러 번) → 끝내기(POST .../finish)다. 규칙은 api/rules.md "폴더 연결과 동기화"를 따른다.
+         *     한 연결에 진행 중인 동기화는 하나다. 진행 중인 것이 있을 때 다시 시작하면 새것으로 바뀌고, 앞의 id로 온 요청은 409 NOTE_LINK_SYNC_CONFLICT다.
+         *     앱은 한 요청에 담는 파일 수와 크기를 응답의 limits에 맞춘다. 값을 앱에 상수로 두지 않는다.
+         *     확인 순서는 인증 → 플래그 → 연결 소유다. 기능 플래그 folder_link가 이 계정에 꺼져 있으면 404다. 요청 본문은 없다.
+         */
+        post: operations["startNoteLinkSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-links/{linkId}/syncs/{syncId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+                /** @description POST /note-links/{linkId}/syncs가 준 동기화 id */
+                syncId: components["parameters"]["NoteLinkSyncId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 동기화 파일 보내기
+         * @description 폴더 안 파일의 목록과 바뀐 파일의 본문을 보낸다 (docs #63, 제안). 한 동기화에서 여러 번 나눠 보낸다.
+         *     파일마다 path·modifiedAt·sha256은 꼭 보내고 body는 서버가 요청할 때만 보낸다. 앱은 먼저 body 없이 목록을 보내고, 결과가 needs_body인 파일만 body를 넣어 다시 보낸다.
+         *     처음 연결할 때처럼 모두 새 파일이면 처음부터 body를 함께 보내도 된다.
+         *     서버는 경로로 노트를 찾는다. 노트가 없으면 만들고(created), sha256이 저장된 값과 다르면 본문을 바꾸며(updated), 같으면 그대로 둔다(unchanged). 본문을 바꾸면 version이 1 오른다.
+         *     results는 요청의 files와 같은 순서, 같은 개수다. 받을 수 없는 파일은 요청을 거절하지 않고 그 파일만 skipped로 답한다.
+         *     경로 형식이 틀렸거나 한 요청 안에 같은 경로가 두 번 있으면 400이고 그 요청의 파일은 하나도 반영하지 않는다. field는 files[순번].path 꼴이다.
+         *     한 요청의 파일 수나 본문 크기가 limits를 넘거나, 새 노트를 만들면 연결의 노트 수 한도(limits.maxNotes)를 넘게 되면 413 UPLOAD_LIMIT_EXCEEDED이고 그 요청은 반영하지 않는다.
+         *     body를 넣으면 그 파일 하나만으로 요청이 limits.maxRequestBytes를 넘는 파일은 앱이 body를 보내지 않는다(본문이 limits.maxBodyChars 안이어도 그럴 수 있다).
+         *     그런 파일은 body 없이 목록에만 넣어 이번 동기화에서 본 경로가 되게 하고, 화면에는 너무 커서 넘긴 파일로 보인다. 서버의 결과는 needs_body로 남는다.
+         *     확인 순서는 인증 → 플래그 → 연결 소유 → 동기화 id → 입력 검증이다. syncId가 이 연결의 진행 중인 동기화가 아니면(끝났거나, 새로 시작해 바뀌었거나, 없는 id) 409 NOTE_LINK_SYNC_CONFLICT다.
+         *     분석 작업은 만들지 않는다. 앱이 동기화를 끝낸 뒤 POST /analysis/batch를 보낸다.
+         */
+        post: operations["sendNoteLinkSyncFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-links/{linkId}/syncs/{syncId}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+                /** @description POST /note-links/{linkId}/syncs가 준 동기화 id */
+                syncId: components["parameters"]["NoteLinkSyncId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 동기화 끝내기
+         * @description 동기화를 끝낸다 (docs #63, 제안). 앱이 폴더의 파일 목록을 빠짐없이 보낸 뒤에만 부른다. 요청 본문은 없다.
+         *     이 연결의 노트 가운데 이번 동기화에서 경로가 한 번도 오지 않은 노트에 externalMissing=true를 붙인다. 노트와 분석 결과는 지우지 않는다.
+         *     lastSyncedAt을 지금으로 바꾸고 연결의 지금 상태를 준다. 끝내지 않고 멈춘 동기화는 사라짐 표시를 붙이지 않으며, 그때까지 반영한 노트는 그대로 남는다.
+         *     확인 순서는 sendNoteLinkSyncFiles와 같다. 이미 끝낸 동기화를 다시 끝내면 409 NOTE_LINK_SYNC_CONFLICT다.
+         */
+        post: operations["finishNoteLinkSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/developer/analysis-jobs": {
         parameters: {
             query?: never;
@@ -1105,6 +1396,7 @@ export interface paths {
          * 분석 작업 목록 (개발자)
          * @description 모든 사용자의 분석 작업(analysis_job)을 createdAt 최신순으로 준다. 같은 시각이면 id 역순이다.
          *     더 오래된 작업은 to에 마지막 행의 createdAt을 넣어 이어 본다. 별도 커서는 없다.
+         *     지운 노트의 작업은 주지 않는다. 연결한 노트 제안(docs #63)으로 그 행이 DB에 남게 돼도 지금처럼 목록에서 빠진다.
          *     응답은 Cache-Control: no-store다.
          */
         get: operations["listDeveloperAnalysisJobs"];
@@ -1130,7 +1422,7 @@ export interface paths {
          * 분석 작업 상세 (개발자)
          * @description 작업 한 건의 단계 기록, 입력 노트별 캐시 사용 여부, 결과 수와 피드백 집계를 준다.
          *     실패한 작업은 failureCode와, completed가 false인 마지막 단계로 어디서 멈췄는지 본다.
-         *     jobId가 정규 UUID가 아니면 400, 없는 작업이면 404다. 응답은 Cache-Control: no-store다.
+         *     jobId가 정규 UUID가 아니면 400, 없는 작업이면 404다. 지운 노트의 작업도 없는 작업과 같게 404다(docs #63 제안으로 행이 남게 돼도 같다). 응답은 Cache-Control: no-store다.
          *     비슷한 개념 추천 흐름(docs #55, 제안)을 따져 본 작업에는 선택 필드 analogy가 온다. 그 흐름의 실패는 작업의 status·failureCode를 바꾸지 않고 여기에만 남는다.
          */
         get: operations["getDeveloperAnalysisJob"];
@@ -1194,7 +1486,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link) */
                 key: string;
             };
             cookie?: never;
@@ -1209,6 +1501,7 @@ export interface paths {
          *     켤 때 audience를 보내지 않으면 저장된 값을 그대로 둔다(처음 값 developers). 끌 때(enabled=false)는 audience를 developers로 되돌려 저장하며, 요청에 audience가 있어도 같다.
          *     그래서 enabled만 보내 켜면 언제나 개발자 계정에만 켜지고, 전체로 넓히려면 켤 때마다 audience=all을 함께 보낸다.
          *     audience가 허용 값이 아니거나 analogy·reminder가 아닌 key에 audience를 보내면 400(field=audience, reason=invalid)이다. 없는 key는 audience를 함께 보내도 404가 먼저다.
+         *     connections_home과 folder_link(연결한 노트, docs #63 제안)도 analogy·reminder와 같은 규칙으로 audience를 받는다.
          */
         put: operations["setDeveloperFeature"];
         post?: never;
@@ -1763,7 +2056,12 @@ export interface components {
              */
             issueRefreshCookie?: boolean;
         };
-        /** @description DB 테이블 note. */
+        /**
+         * @description DB 테이블 note.
+         *     선택 필드 source·linkId·externalPath·externalModifiedAt·readOnly·externalMissing·example은 연결한 노트 제안(docs #63, 팀 확인 전)이다.
+         *     연결된 노트와 예시 노트에만 오고, 직접 쓴 노트의 응답은 이 필드가 생기기 전과 같다. 기능 플래그와 무관하게 노트의 상태대로 온다(api/rules.md "노트의 출처와 읽기 전용").
+         *     이 선택 필드들은 값이 없으면 null이 아니라 필드가 없다. 기존 필드는 그대로여서 topicId는 미분류일 때 지금처럼 null로 온다(NoteSummary도 같다).
+         */
         Note: {
             /** Format: uuid */
             id: string;
@@ -1781,7 +2079,36 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            source?: components["schemas"]["NoteSource"];
+            /**
+             * Format: uuid
+             * @description 이 노트가 온 연결(NoteLink.id). 연결이 살아 있는 연결된 노트에만 온다.
+             *     연결을 끊고 남긴 노트에는 이 필드가 없다(null로 보내지 않는다). source=folder인데 linkId가 없으면 연결이 끊긴 노트다
+             */
+            linkId?: string;
+            /** @description 연결한 폴더를 기준으로 한 파일의 상대 경로(예: 운영체제/3주차 프로세스.md). source=folder인 노트에만 온다 */
+            externalPath?: string;
+            /**
+             * Format: date-time
+             * @description 마지막 동기화 때 그 파일의 수정 시각. source=folder인 노트에만 온다
+             */
+            externalModifiedAt?: string;
+            /**
+             * @description true면 이 앱에서 제목·본문을 고치거나 주제를 옮길 수 없다(409 NOTE_READ_ONLY). 삭제와 추천에 답하기는 된다.
+             *     source=folder인 노트에만 true로 오고, 그 밖의 노트에는 필드가 없다(앱은 없으면 false로 본다)
+             */
+            readOnly?: boolean;
+            /** @description true면 마지막으로 끝낸 동기화에서 바깥 파일이 보이지 않았다. 노트는 지우지 않는다. 사라진 노트에만 true로 오고 그 밖에는 필드가 없다 */
+            externalMissing?: boolean;
+            /** @description true면 예시 노트 넣기(POST /example-notes)로 들어온 노트다. 직접 쓴 노트와 같이 고치고 지울 수 있다. 예시 노트에만 true로 오고 그 밖에는 필드가 없다 */
+            example?: boolean;
         };
+        /**
+         * @description 노트의 출처 (docs #63, 팀 확인 전 제안). manual은 이 앱에서 쓴 노트(가져오기·MCP·예시 노트 포함), folder는 폴더 연결로 읽어 온 노트다.
+         *     folder일 때만 필드가 온다. 필드가 없으면 manual이다
+         * @enum {string}
+         */
+        NoteSource: "manual" | "folder";
         NoteSummary: {
             /** Format: uuid */
             id: string;
@@ -1797,6 +2124,20 @@ export interface components {
             snippet: string;
             /** Format: date-time */
             updatedAt: string;
+            source?: components["schemas"]["NoteSource"];
+            /**
+             * Format: uuid
+             * @description Note.linkId와 같다 (docs
+             */
+            linkId?: string;
+            /** @description Note.externalPath와 같다. source=folder인 노트에만 온다 */
+            externalPath?: string;
+            /** @description Note.readOnly와 같다. true일 때만 온다 */
+            readOnly?: boolean;
+            /** @description Note.externalMissing과 같다. true일 때만 온다 */
+            externalMissing?: boolean;
+            /** @description Note.example과 같다. true일 때만 온다 */
+            example?: boolean;
         };
         NoteCreate: {
             title: string;
@@ -1855,7 +2196,7 @@ export interface components {
                  * @description AI_UNAVAILABLE는 승인된 AI-off 공개 계약의 코드다.
                  * @enum {string}
                  */
-                code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "TOPIC_NAME_TAKEN" | "TOPIC_ORDER_CONFLICT" | "NOTE_TITLE_TAKEN" | "NOTE_CONFLICT" | "CANDIDATE_CLOSED" | "REVIEW_CONFLICT" | "RECOMMENDATION_STALE" | "UPLOAD_LIMIT_EXCEEDED" | "CHAT_INPUT_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" | "CONVERSION_UNAVAILABLE" | "CONVERSION_CONFLICT" | "AI_UNAVAILABLE" | "INTERNAL";
+                code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "TOPIC_NAME_TAKEN" | "TOPIC_ORDER_CONFLICT" | "NOTE_TITLE_TAKEN" | "NOTE_CONFLICT" | "NOTE_READ_ONLY" | "NOTE_LINK_SYNC_CONFLICT" | "NOTE_LINK_LIMIT_EXCEEDED" | "CANDIDATE_CLOSED" | "REVIEW_CONFLICT" | "RECOMMENDATION_STALE" | "UPLOAD_LIMIT_EXCEEDED" | "CHAT_INPUT_TOO_LARGE" | "UNSUPPORTED_FILE_TYPE" | "CONVERSION_UNAVAILABLE" | "CONVERSION_CONFLICT" | "AI_UNAVAILABLE" | "INTERNAL";
                 /** @description 사용자에게 그대로 보여줄 한국어 문장. 문구는 기능명세서 7.1 */
                 message: string;
                 /**
@@ -1865,6 +2206,7 @@ export interface components {
                  *     NOTE_CONFLICT     - current: Note
                  *     TOPIC_ORDER_CONFLICT - current: TopicList
                  *     AI_UNAVAILABLE (approved AI-off) - reason: NOT_DEPLOYED. 내부 오류나 비밀값은 포함하지 않음.
+                 *     NOTE_READ_ONLY · NOTE_LINK_SYNC_CONFLICT · NOTE_LINK_LIMIT_EXCEEDED (docs #63, 제안) - details 없음.
                  */
                 details?: {
                     fields?: components["schemas"]["FieldError"][];
@@ -2105,6 +2447,8 @@ export interface components {
         /**
          * @description 추천(사용자가 모르는 지식) 작업. pending이면 만드는 중, completed면 끝났다.
          *     completed의 끝난 이유는 outcome으로 구분한다(11/4 결정, BE #74).
+         *     기능 플래그 connections_home(docs #63, 제안)이 이 계정에 켜져 있으면 recommendations의 새 결론 추천은 검사 결과 순이고, 카드 수로 세어 서버 설정의 장수까지다.
+         *     패널의 묶음 수(RecommendationList.noteCardLimit)와 값은 같고 세는 단위가 다르다(getRecommendationJob 설명). 꺼져 있으면 이전과 같다.
          * @example {
          *       "id": "3f6c2a10-7d4e-4b8a-9c21-5e0f1a2b3c4d",
          *       "noteId": "8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70",
@@ -2686,6 +3030,24 @@ export interface components {
              *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. GET /notes/{noteId}/reminders의 표시는 이 값이 true인 계정에만 온다
              */
             reminderEnabled?: boolean;
+            /**
+             * @description "찾은 연결" 첫 화면(기능 플래그 connections_home, docs #63, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다.
+             *     true인 계정에만 예시 노트 넣기가 열리고 GET /recommendations에 noteCardLimit·checkRank가 온다
+             */
+            connectionsHomeEnabled?: boolean;
+            /**
+             * @description 폴더 연결(기능 플래그 folder_link, docs #63, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). 계정에 따라 다르다.
+             *     true인 계정에만 연결 만들기와 동기화가 열린다. 이미 들어온 연결된 노트는 이 값과 무관하게 읽기 전용으로 남는다
+             */
+            folderLinkEnabled?: boolean;
+            /**
+             * @description 이 서버에서 파일 변환(POST /source-files → POST /conversions)을 시작할 수 있다 (docs #63, 팀 확인 전 제안).
+             *     서버 설정이 켜져 있고 저장소·한도·변환 엔진이 갖춰졌을 때만 true로 오고, 아니면 필드가 없다(앱은 없으면 false로 보고 PDF 가져오기 입구를 숨긴다).
+             *     POST /conversions가 503 CONVERSION_UNAVAILABLE을 내지 않는 조건과 같다. 기능 플래그가 아니라 서버 설정이며 모든 계정에 같다. 운영 서버는 꺼져 있다
+             */
+            conversionEnabled?: boolean;
             /** @description 전체 그래프 v2(기능 플래그 graph_v2). 기본 false */
             graphV2Enabled: boolean;
             /**
@@ -2717,7 +3079,7 @@ export interface components {
             enabled: boolean;
             /**
              * @description 켜졌을 때 적용되는 범위 (docs #55, 팀 확인 전 제안). developers는 개발자 계정만, all은 모든 사용자다.
-             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
+             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
              *     enabled=false면 꺼짐, enabled=true + developers면 개발자 계정만, enabled=true + all이면 전체다. 꺼져 있는 동안의 값은 늘 developers다(끌 때 되돌린다)
              * @enum {string}
              */
@@ -2739,7 +3101,7 @@ export interface components {
         DeveloperFeatureUpdate: {
             enabled: boolean;
             /**
-             * @description 선택. analogy와 reminder에만 보낼 수 있다(docs #55·#59, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
+             * @description 선택. analogy·reminder·connections_home·folder_link에만 보낼 수 있다(docs #55·#59·#63, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
              * @enum {string}
              */
             audience?: "all" | "developers";
@@ -2857,6 +3219,14 @@ export interface components {
         };
         RecommendationList: {
             recommendations: components["schemas"]["RecommendationListItem"][];
+            /**
+             * @description 노트 하나의 추천 패널에 한 번에 보일 새 결론 추천의 묶음 수 (docs #63, 팀 확인 전 제안). 서버 설정값이다.
+             *     기능 플래그 connections_home이 이 계정에 켜져 있을 때만 온다. 없으면 앱은 지금처럼 5를 쓴다. 앱은 이 수를 상수로 두지 않는다.
+             *     세는 방식은 지금과 같다(같은 두 노트의 카드는 한 묶음). 앱은 이 목록에서 그 노트가 근거인 카드를 checkRank 순으로 놓고 묶어 앞에서 이 수만큼의 묶음을 보인다.
+             *     넘는 묶음은 "더 보기"에 두며 따로 조회하지 않고 이 목록에서 꺼낸다. 비슷한 개념 추천의 3은 그대로다.
+             *     추천 작업 조회의 recommendations는 같은 설정값을 카드 수로 센다. 단위가 달라 그 배열이 이 수만큼의 묶음보다 적을 수 있다
+             */
+            noteCardLimit?: number;
         };
         /** @description 추천 카드(Recommendation) + 상태와 두 근거 페이지의 지금 최상위 주제 */
         RecommendationListItem: components["schemas"]["Recommendation"] & {
@@ -2874,6 +3244,13 @@ export interface components {
             createdAt: string;
             /** @description 같은 두 근거 페이지에서 이미 최종 답(이해함·알고 있던 내용)을 받은 다른 주장 수. 앱이 같은 페이지 쌍 묶음에 한 줄로 알린다 */
             answeredSameNotes: number;
+            /**
+             * @description 이 목록의 새 결론 추천을 검사 결과 순으로 줄 세운 자리 (docs #63, 팀 확인 전 제안). 0이 가장 앞이고 값이 겹치지 않는다.
+             *     기능 플래그 connections_home이 이 계정에 켜져 있을 때 새 결론 추천에만 온다. 비슷한 개념 추천(kind=analogy)에는 없다.
+             *     앱은 노트 패널에서 그 노트의 카드를 이 값이 작은 것부터 놓는다. 목록 자체의 순서(가장 새 결과 순)는 바꾸지 않으며 "찾은 연결"의 최근 순 목록은 그 순서를 쓴다.
+             *     검사 점수와 판정 내용은 주지 않는다. 순서를 정하는 기준은 api/rules.md "노트별 카드 장수와 순서"에 있다
+             */
+            checkRank?: number;
         };
         /**
          * @description 노트 하나의 "전에 배운 내용" 표시 (docs #59, 팀 확인 전 제안). 저장된 분석 결과와 노트 본문에서 요청할 때마다 계산한다.
@@ -3002,6 +3379,233 @@ export interface components {
              * @enum {string}
              */
             type: "opened" | "navigated";
+        };
+        /**
+         * @description 탈퇴 확인 (docs
+         * @example {
+         *       "confirm": "계정 삭제"
+         *     }
+         */
+        AccountDeletion: {
+            /** @description 사용자가 확인 창에 직접 입력한 문구. 앞뒤 공백을 지우고 NFC로 맞춘 값이 "계정 삭제"와 같아야 한다. 앱이 미리 채워 보내지 않는다 */
+            confirm: string;
+        };
+        /**
+         * @description 이 계정의 예시 노트 (docs
+         * @example {
+         *       "noteCount": 12
+         *     }
+         */
+        ExampleNotes: {
+            /** @description 이 계정에 지금 있는 예시 노트(example=true) 수 */
+            noteCount: number;
+        };
+        /**
+         * @description 분석 진행 현황 (docs #63, 팀 확인 전 제안). 모두 이 사용자의 노트 수이고 작업 수가 아니다.
+         *     노트 하나는 analyzedCount·runningCount·waitingCount·failedCount·excludedCount 가운데 많아야 한 곳에 들어가며, 앞에 적은 것이 먼저다.
+         *     어디에도 들지 않은 노트는 아직 분석을 요청한 적이 없는 노트다. 화면의 "N개 중 M개 분석함"은 M = analyzedCount, N = noteCount - excludedCount다.
+         * @example {
+         *       "noteCount": 120,
+         *       "analyzedCount": 37,
+         *       "runningCount": 1,
+         *       "waitingCount": 80,
+         *       "failedCount": 0,
+         *       "excludedCount": 2
+         *     }
+         */
+        AnalysisProgress: {
+            /** @description 이 사용자의 노트 수. 연결된 노트와 예시 노트도 센다 */
+            noteCount: number;
+            /** @description 지금 본문이 분석된 노트 수. 지금 version을 본 성공한 분석 작업이 있는 노트다. 다시 분석하는 중이어도 여기에 센다 */
+            analyzedCount: number;
+            /** @description 분석 작업이 돌고 있는 노트 수 */
+            runningCount: number;
+            /** @description 차례를 기다리는 노트 수. 대기 중인 분석 작업이 있는 노트다. 일괄 접수가 만든 작업도 센다 */
+            waitingCount: number;
+            /** @description 지금 본문에 대한 가장 최근 분석이 실패·시간 초과·취소로 끝난 노트 수. 다시 접수하면 대상이 된다 */
+            failedCount: number;
+            /** @description 분석 대상이 아닌 노트 수. 본문이 비었거나(공백뿐인 본문 포함) 50,000자를 넘는 노트다 */
+            excludedCount: number;
+        };
+        /** @description 일괄 분석 접수 요청 (docs */
+        AnalysisBatchRequest: {
+            /** @description 분석할 노트. 보내지 않으면 지금 본문이 분석되지 않았고 대기·진행 중이 아닌 내 노트 전부다 */
+            noteIds?: string[];
+        };
+        /** @description 일괄 분석 접수 결과 (docs */
+        AnalysisBatch: {
+            /** @description 이번 요청으로 일괄 분석 작업이 새로 생긴 노트 수 */
+            accepted: number;
+            /** @description 접수한 뒤의 진행 현황 */
+            progress: components["schemas"]["AnalysisProgress"];
+        };
+        /**
+         * @description 연결 하나 (docs #63, 팀 확인 전 제안). 사용자가 고른 바깥 폴더 하나에 대응한다. 서버는 폴더의 위치를 모르고 이름과 동기화 기록만 가진다.
+         * @example {
+         *       "id": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+         *       "kind": "folder",
+         *       "name": "학교 노트",
+         *       "noteCount": 120,
+         *       "missingCount": 1,
+         *       "createdAt": "2026-12-01T03:00:00Z",
+         *       "lastSyncedAt": "2026-12-05T11:20:00Z"
+         *     }
+         */
+        NoteLink: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description 연결의 종류. 지금은 폴더뿐이다
+             * @enum {string}
+             */
+            kind: "folder";
+            /** @description 사용자에게 보일 이름. 앱은 고른 폴더의 이름을 넣는다 */
+            name: string;
+            /** @description 이 연결에서 온 노트 수 */
+            noteCount: number;
+            /** @description 그 가운데 바깥에서 사라진 것으로 표시된 노트 수 (externalMissing=true) */
+            missingCount: number;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 마지막으로 동기화를 끝낸 시각. 한 번도 끝내지 않았으면 null
+             */
+            lastSyncedAt: string | null;
+        };
+        /** @description 이 사용자의 연결 목록 (docs */
+        NoteLinkList: {
+            /** @description 만든 순서. 연결이 없으면 빈 배열 */
+            links: components["schemas"]["NoteLink"][];
+        };
+        /**
+         * @description 연결 만들기 (docs
+         * @example {
+         *       "kind": "folder",
+         *       "name": "학교 노트"
+         *     }
+         */
+        NoteLinkCreate: {
+            /** @enum {string} */
+            kind: "folder";
+            /** @description 앞뒤 공백을 지우고 NFC로 맞춘 뒤 1~100자 */
+            name: string;
+        };
+        /**
+         * @description 시작한 동기화 (docs
+         * @example {
+         *       "id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+         *       "linkId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+         *       "startedAt": "2026-12-05T11:19:00Z",
+         *       "limits": {
+         *         "maxFilesPerRequest": 200,
+         *         "maxRequestBytes": 4194304,
+         *         "maxNotes": 5000,
+         *         "maxBodyChars": 1000000,
+         *         "maxAnalyzableChars": 50000
+         *       }
+         *     }
+         */
+        NoteLinkSync: {
+            /**
+             * Format: uuid
+             * @description 이어지는 요청의 syncId
+             */
+            id: string;
+            /** Format: uuid */
+            linkId: string;
+            /** Format: date-time */
+            startedAt: string;
+            limits: components["schemas"]["NoteLinkSyncLimits"];
+        };
+        /** @description 동기화 요청의 한도 (docs #63, 팀 확인 전 제안). 서버 설정값이고 예시의 숫자는 시작값이다. 앱은 받은 값에 맞춰 나눠 보낸다. */
+        NoteLinkSyncLimits: {
+            /** @description 파일 보내기 한 요청의 files 개수 상한 */
+            maxFilesPerRequest: number;
+            /** @description 파일 보내기 한 요청의 본문(JSON */
+            maxRequestBytes: number;
+            /** @description 연결 하나에 둘 수 있는 노트 수의 상한. 새 노트를 만들면 이 수를 넘게 되는 요청은 413이다 */
+            maxNotes: number;
+            /** @description 노트로 받을 수 있는 본문 길이(NFC 뒤 코드 포인트). 넘는 파일은 skipped(too_large)다. 노트 본문 한도와 같다 */
+            maxBodyChars: number;
+            /** @description 분석할 수 있는 본문 길이. 넘는 파일은 노트로는 들어오되 분석 대상에서 빠진다 */
+            maxAnalyzableChars: number;
+        };
+        /** @description 동기화 파일 묶음 (docs */
+        NoteLinkSyncFiles: {
+            files: components["schemas"]["NoteLinkSyncFile"][];
+        };
+        /**
+         * @description 폴더 안 파일 하나 (docs
+         * @example {
+         *       "path": "운영체제/3주차 프로세스.md",
+         *       "modifiedAt": "2026-11-20T08:14:00Z",
+         *       "sha256": "9f2c4e1a7b3d5f6081a2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718"
+         *     }
+         */
+        NoteLinkSyncFile: {
+            /**
+             * @description 연결한 폴더를 기준으로 한 상대 경로. 구분자는 '/'다. 서버가 NFC로 맞춘 뒤 검사하고 그 값으로 저장·비교한다(대소문자 구별).
+             *     '/'로 시작하거나 끝나는 경로, 빈 조각, '.'·'..' 조각, 역슬래시, 제어 문자(U+0000~U+001F, U+007F)가 있는 경로, 255자를 넘는 조각은 형식 오류(400)다.
+             *     서버는 이 값을 파일 시스템 경로로 쓰지 않는다
+             */
+            path: string;
+            /**
+             * Format: date-time
+             * @description 파일의 수정 시각. 분석 순서와 화면 표시에 쓴다. 바뀌었는지는 이 값이 아니라 sha256으로 가린다
+             */
+            modifiedAt: string;
+            /** @description 파일 원본 바이트의 SHA-256. 서버는 다시 계산하지 않고 지난번 값과 같은지만 본다 */
+            sha256: string;
+            /**
+             * @description 파일의 글(UTF-8로 읽은 것). 서버가 needs_body로 답한 파일과 새 파일에만 넣는다. 서버가 NFC로 맞춰 노트 본문으로 저장한다.
+             *     없으면 목록 확인만 한다. 빈 문자열도 본문이다
+             */
+            body?: string;
+        };
+        /** @description 동기화 파일 보내기의 파일별 결과 (docs */
+        NoteLinkSyncFileResults: {
+            /** @description 요청의 files와 같은 순서, 같은 개수 */
+            results: components["schemas"]["NoteLinkSyncFileResult"][];
+        };
+        /**
+         * @description 파일 하나를 처리한 결과 (docs
+         * @example {
+         *       "path": "운영체제/3주차 프로세스.md",
+         *       "status": "created",
+         *       "noteId": "8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70"
+         *     }
+         */
+        NoteLinkSyncFileResult: {
+            /** @description 서버가 NFC로 맞춘 경로 */
+            path: string;
+            /**
+             * @description created - 새 노트를 만들었다.
+             *     updated - 있던 노트의 본문을 바꿨다(version +1).
+             *     unchanged - sha256이 같아 그대로 뒀다. body를 보냈어도 같다.
+             *     needs_body - 새 파일이거나 바뀐 파일인데 body가 없었다. 같은 동기화에서 body를 넣어 다시 보낸다. 요청 하나에 실을 수 없을 만큼 큰 파일은 다시 보내지 않아 이 상태로 남는다.
+             *     skipped - 받지 않았다. 이유는 reason에 있다. 이미 노트가 있던 경로면 그 노트는 그대로 둔다.
+             *     needs_body와 skipped도 이번 동기화에서 본 경로로 치므로 끝낼 때 사라짐 표시가 붙지 않는다
+             * @enum {string}
+             */
+            status: "created" | "updated" | "unchanged" | "needs_body" | "skipped";
+            /**
+             * Format: uuid
+             * @description 그 경로의 노트. created·updated·unchanged에 오고
+             */
+            noteId?: string;
+            /**
+             * @description status가 skipped일 때만 온다.
+             *     unsupported_type - 확장자가 .md·.markdown·.txt가 아니다.
+             *     hidden - 경로에 점(.)으로 시작하는 폴더나 파일이 있다(.obsidian, .trash 등).
+             *     invalid_name - 폴더 이름이 주제 이름 규칙(1~50자)에, 또는 확장자를 뺀 파일 이름이 노트 제목 규칙(1~200자)에 맞지 않는다.
+             *     title_conflict - 같은 주제에 같은 제목의 노트가 있고 번호를 붙여도 자리를 찾지 못했다.
+             *     too_large - 본문이 limits.maxBodyChars를 넘는다
+             * @enum {string}
+             */
+            reason?: "unsupported_type" | "hidden" | "invalid_name" | "title_conflict" | "too_large";
+            /** @description true면 노트로는 들어왔지만 본문이 limits.maxAnalyzableChars를 넘어 분석 대상에서 빠진다. 그럴 때만 온다 */
+            tooLongToAnalyze?: boolean;
         };
     };
     responses: {
@@ -3476,6 +4080,40 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description 없는 연결 또는 다른 사용자의 연결 (문구 안) */
+        NoteLinkNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "NOT_FOUND",
+                 *         "message": "연결을 찾을 수 없습니다."
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description syncId가 이 연결의 진행 중인 동기화가 아님. 끝났거나, 다른 곳에서 새로 시작해 바뀌었거나, 없는 id다. 앱은 보내기를 멈추고 알린다 (문구 안) */
+        NoteLinkSyncConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": {
+                 *         "code": "NOTE_LINK_SYNC_CONFLICT",
+                 *         "message": "다른 곳에서 다시 연결을 시작했습니다. 처음부터 다시 시도하세요."
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         /** @description 로그인 제공자 id (GET /auth/providers) */
@@ -3487,6 +4125,10 @@ export interface components {
         RecommendationJobId: string;
         /** @description 추천 카드 id (Recommendation.id) */
         RecommendationId: string;
+        /** @description 연결 id (NoteLink.id) */
+        NoteLinkId: string;
+        /** @description POST /note-links/{linkId}/syncs가 준 동기화 id */
+        NoteLinkSyncId: string;
     };
     requestBodies: never;
     headers: never;
@@ -4109,6 +4751,91 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    exportAccountNotes: {
+        parameters: {
+            query?: {
+                /** @description true면 연결된 노트도 넣는다. true·false가 아니면 400 */
+                includeLinked?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description zip 파일 */
+            200: {
+                headers: {
+                    /** @description attachment; filename="capstone-notes-YYYYMMDD.zip" */
+                    "Content-Disposition"?: string;
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    deleteAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "confirm": "계정 삭제"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AccountDeletion"];
+            };
+        };
+        responses: {
+            /** @description 삭제됨 */
+            204: {
+                headers: {
+                    /** @description 만료시킨 CAPSTONE_REFRESH */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description confirm이 없거나 "계정 삭제"가 아님 (문구 안) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "VALIDATION_FAILED",
+                     *         "message": "확인 문구를 정확히 입력하세요.",
+                     *         "details": {
+                     *           "fields": [
+                     *             {
+                     *               "field": "confirm",
+                     *               "reason": "invalid"
+                     *             }
+                     *           ]
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
     reorderTopics: {
         parameters: {
             query?: never;
@@ -4522,7 +5249,7 @@ export interface operations {
             400: components["responses"]["NoteValidationFailed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NoteNotFoundOnSave"];
-            /** @description NOTE_CONFLICT (version 불일치) 또는 NOTE_TITLE_TAKEN (같은 주제에 같은 제목) */
+            /** @description NOTE_CONFLICT (version 불일치), NOTE_TITLE_TAKEN (같은 주제에 같은 제목), NOTE_READ_ONLY (연결된 노트, docs #63 제안) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4594,8 +5321,147 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            409: components["responses"]["NoteTitleTakenOnMove"];
+            /** @description 옮길 주제에 같은 제목이 있음(NOTE_TITLE_TAKEN, NoteTitleTakenOnMove와 같다) 또는 연결된 노트(NOTE_READ_ONLY, docs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             500: components["responses"]["Internal"];
+        };
+    };
+    installExampleNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 이미 예시 노트가 있어 더 넣지 않음 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleNotes"];
+                };
+            };
+            /** @description 넣음 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "noteCount": 12
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ExampleNotes"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["FeatureDisabled"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    deleteExampleNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 지움. 예시 노트가 없어도 같다 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getAnalysisProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisProgress"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["FeatureDisabled"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    requestAnalysisBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AnalysisBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 접수함. accepted가 0이어도 202다 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "accepted": 83,
+                     *       "progress": {
+                     *         "noteCount": 120,
+                     *         "analyzedCount": 37,
+                     *         "runningCount": 0,
+                     *         "waitingCount": 83,
+                     *         "failedCount": 0,
+                     *         "excludedCount": 0
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AnalysisBatch"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description 두 기능 플래그가 이 계정에 모두 꺼져 있음(FeatureDisabled와 같은 응답), 또는 noteIds에 없는 노트나 다른 사용자의 노트가 있음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
+            503: components["responses"]["AiUnavailable"];
         };
     };
     getNoteAnalysis: {
@@ -5225,6 +6091,252 @@ export interface operations {
             500: components["responses"]["Internal"];
         };
     };
+    listNoteLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 성공 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteLinkList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    createNoteLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "kind": "folder",
+                 *       "name": "학교 노트"
+                 *     }
+                 */
+                "application/json": components["schemas"]["NoteLinkCreate"];
+            };
+        };
+        responses: {
+            /** @description 생성됨 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteLink"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["FeatureDisabled"];
+            /** @description 연결 수 한도 (문구 안) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "NOTE_LINK_LIMIT_EXCEEDED",
+                     *         "message": "연결은 10개까지 만들 수 있습니다."
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
+    deleteNoteLink: {
+        parameters: {
+            query: {
+                /** @description 그 연결에서 온 노트를 남길지(keep) 지울지(delete) */
+                notes: "keep" | "delete";
+            };
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 끊음 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NoteLinkNotFound"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    startNoteLinkSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 시작됨 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteLinkSync"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description 기능 플래그 folder_link가 이 계정에 꺼져 있음(FeatureDisabled와 같은 응답), 또는 없는 연결이나 다른 사용자의 연결 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
+    sendNoteLinkSyncFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+                /** @description POST /note-links/{linkId}/syncs가 준 동기화 id */
+                syncId: components["parameters"]["NoteLinkSyncId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteLinkSyncFiles"];
+            };
+        };
+        responses: {
+            /** @description 파일별 결과 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "results": [
+                     *         {
+                     *           "path": "운영체제/3주차 프로세스.md",
+                     *           "status": "unchanged",
+                     *           "noteId": "8a1d2f60-3c4b-4d8e-9f10-2b3c4d5e6f70"
+                     *         },
+                     *         {
+                     *           "path": "네트워크/TCP/혼잡 제어.md",
+                     *           "status": "needs_body"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["NoteLinkSyncFileResults"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description 기능 플래그 folder_link가 이 계정에 꺼져 있음(FeatureDisabled와 같은 응답), 또는 없는 연결이나 다른 사용자의 연결 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["NoteLinkSyncConflict"];
+            /** @description UPLOAD_LIMIT_EXCEEDED. 한 요청의 파일 수·본문 크기 또는 연결의 노트 수 한도 초과 (문구 안) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "code": "UPLOAD_LIMIT_EXCEEDED",
+                     *         "message": "한 번에 보낼 수 있는 양을 넘었습니다."
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
+    finishNoteLinkSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 연결 id (NoteLink.id) */
+                linkId: components["parameters"]["NoteLinkId"];
+                /** @description POST /note-links/{linkId}/syncs가 준 동기화 id */
+                syncId: components["parameters"]["NoteLinkSyncId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 끝냄. 연결의 지금 상태 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteLink"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description 기능 플래그 folder_link가 이 계정에 꺼져 있음(FeatureDisabled와 같은 응답), 또는 없는 연결이나 다른 사용자의 연결 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["NoteLinkSyncConflict"];
+            500: components["responses"]["Internal"];
+        };
+    };
     listDeveloperAnalysisJobs: {
         parameters: {
             query?: {
@@ -5381,7 +6493,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link) */
                 key: string;
             };
             cookie?: never;

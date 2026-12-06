@@ -16,6 +16,22 @@ export interface Features {
    * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 노트의 알림(`GET /notes/{noteId}/reminders`)은 이 값이 true인 계정에만 온다
    */
   reminderEnabled?: boolean
+  /**
+   * 찾은 연결 화면(기능 플래그 connections_home, docs #63, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 켜져 있으면 예시 노트 넣기와 분석 진행 현황을 쓸 수 있고
+   * `GET /recommendations`에 noteCardLimit·checkRank가 온다
+   */
+  connectionsHomeEnabled?: boolean
+  /**
+   * 폴더 연결(기능 플래그 folder_link, docs #63, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 연결 만들기와 동기화는 이 값이 true인 계정에만 열린다
+   */
+  folderLinkEnabled?: boolean
+  /**
+   * 파일 변환(PDF 텍스트 가져오기, 서버 설정 capstone.conversion.enabled, docs #63, 팀 확인 전 제안)을 시작할 수 있는 서버다.
+   * 계정이 아니라 서버를 따르고, 켜진 서버에서만 true로 온다. 없으면 PDF 가져오기 입구를 숨긴다
+   */
+  conversionEnabled?: boolean
   /** 전체 그래프 v2 (기능 플래그 graph_v2). 꺼져 있으면 사이드바 항목이 없고 `GET /graph/bridges`는 404다 */
   graphV2Enabled: boolean
   /** 전체 그래프 v2의 다크 모드 3D 별 무리 배경 (기능 플래그 graph_v2_starfield). graph_v2와 따로 켜고 끈다 */
@@ -36,11 +52,17 @@ export type AnalogyFeatureKey = 'analogy'
 /** 전에 배운 내용 알림 플래그 (docs #59, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다 */
 export type ReminderFeatureKey = 'reminder'
 
-/** audience(범위)를 받는 플래그. 나머지 key에 audience를 보내면 400이다 */
+/**
+ * 찾은 연결(connections_home)과 폴더 연결(folder_link) 플래그 (docs #63, 팀 확인 전 제안). analogy와 같은 세 단계이고 서로 따로 켜고 끈다.
+ * 개발자 화면의 세 단계 줄(AudienceFeatureKey)에는 아직 넣지 않았다. 화면은 이 플래그를 쓰는 화면 작업에서 더한다
+ */
+export type ConnectionsFeatureKey = 'connections_home' | 'folder_link'
+
+/** 개발자 화면의 세 단계 줄이 다루는 플래그. 나머지 key에 audience를 보내면 400이다 */
 export type AudienceFeatureKey = AnalogyFeatureKey | ReminderFeatureKey
 
 /** PUT /developer/features/{key}에 보낼 수 있는 이름 */
-export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey
+export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey | ConnectionsFeatureKey
 /**
  * 켜졌을 때 적용되는 범위 (analogy·reminder에만 있다). developers는 개발자 계정만, all은 모든 사용자.
  * 꺼짐 = enabled false, 개발자 계정만 = enabled true + developers, 전체 = enabled true + all
@@ -51,7 +73,7 @@ export type FeatureAudience = 'all' | 'developers'
 export interface DeveloperFeature {
   key: string
   enabled: boolean
-  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
+  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
   audience?: FeatureAudience
   /** 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
   updatedBy: { id: string; email: string | null } | null
@@ -68,6 +90,29 @@ export function isReminderEnabled(features: Features | undefined): boolean {
   return features?.reminderEnabled === true
 }
 
+/** 찾은 연결 화면이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
+export function isConnectionsHomeEnabled(features: Features | undefined): boolean {
+  return features?.connectionsHomeEnabled === true
+}
+
+/** 폴더 연결이 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
+export function isFolderLinkEnabled(features: Features | undefined): boolean {
+  return features?.folderLinkEnabled === true
+}
+
+/**
+ * 분석 진행 현황·일괄 접수를 쓸 수 있다: 두 플래그 가운데 하나라도 켜져 있다
+ * (둘 다 꺼진 계정은 두 요청이 404 NOT_FOUND다)
+ */
+export function canUseAnalysisBatch(features: Features | undefined): boolean {
+  return isConnectionsHomeEnabled(features) || isFolderLinkEnabled(features)
+}
+
+/** 이 서버가 파일 변환을 시작할 수 있다. 아직 받지 못했거나 필드가 없으면 false라 PDF 가져오기 입구를 숨긴다 */
+export function isConversionEnabled(features: Features | undefined): boolean {
+  return features?.conversionEnabled === true
+}
+
 export function getFeatures(signal?: AbortSignal) {
   return request<Features>('GET', '/features', { signal })
 }
@@ -79,7 +124,7 @@ export function listDeveloperFeatures(signal?: AbortSignal) {
 
 /**
  * 기본은 모든 사용자에게 한꺼번에 적용된다. 바뀐 플래그를 돌려준다. 없는 key는 404 NOT_FOUND, 개발자 계정이 아니면 403 FORBIDDEN.
- * audience는 analogy·reminder에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
+ * audience는 analogy·reminder·connections_home·folder_link에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
  * 끌 때(enabled=false)는 무엇을 보내도 서버가 developers로 되돌린다. 그래서 전체로 넓힐 때마다 audience: 'all'을 함께 보낸다
  */
 export function setDeveloperFeature(

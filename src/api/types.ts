@@ -14,6 +14,11 @@ export type Note = Schemas['Note']
 export type NoteSummary = Schemas['NoteSummary']
 export type NoteCreate = Schemas['NoteCreate']
 export type NoteUpdate = Schemas['NoteUpdate']
+/**
+ * 노트의 출처 (docs #63, 팀 확인 전 제안). 연결한 폴더에서 읽어 온 노트(folder)에만 오고 없으면 manual이다.
+ * 연결된 노트는 앱에서 고치거나 옮길 수 없다(409 NOTE_READ_ONLY). source=folder인데 linkId가 없으면 연결이 끊긴 노트다
+ */
+export type NoteSource = Schemas['NoteSource']
 
 /**
  * AI 기능 사용 가능 여부 (GET /capabilities, AI-off 계약). 생성 타입은 지금 값인 false로 고정돼 있어
@@ -96,3 +101,37 @@ export type ErrorBody = Schemas['Error']
  * - NOTE_DELETE_BLOCKED: AI 근거가 연결된 노트 삭제
  */
 export type ServerErrorCode = ErrorBody['error']['code'] | 'FORBIDDEN' | 'NOTE_DELETE_BLOCKED'
+
+// 연결한 노트 (docs #63, 팀 확인 전 제안). 계약은 docs `api/openapi.yaml`, 동작은 `api/rules.md`의 "연결한 노트"를 따른다.
+/** 분석 진행 현황 (GET /analysis/progress). 모두 노트 수다. 화면의 "N개 중 M개"는 analyzedCount / (noteCount - excludedCount) */
+export type AnalysisProgress = Schemas['AnalysisProgress']
+export type AnalysisBatchRequest = Schemas['AnalysisBatchRequest']
+/** 일괄 분석 접수 결과. accepted는 일괄 작업이 새로 생긴 노트 수이고 0이어도 202다 */
+export type AnalysisBatch = Schemas['AnalysisBatch']
+/** 예시 노트 묶음을 넣은 결과. noteCount는 계정에 지금 있는 예시 노트 수 */
+export type ExampleNotes = Schemas['ExampleNotes']
+export type NoteLink = Schemas['NoteLink']
+export type NoteLinkCreate = Schemas['NoteLinkCreate']
+export type NoteLinkList = Schemas['NoteLinkList']
+/** 연결을 끊을 때 그 연결에서 온 노트를 어떻게 할지. keep은 읽기 전용으로 남기고 delete는 모두 지운다 */
+export type NoteLinkNotes = 'keep' | 'delete'
+/** 시작한 동기화. id가 이어지는 요청의 syncId이고 limits는 그 동기화에서 따를 한도다 */
+export type NoteLinkSync = Schemas['NoteLinkSync']
+export type NoteLinkSyncLimits = Schemas['NoteLinkSyncLimits']
+export type NoteLinkSyncFile = Schemas['NoteLinkSyncFile']
+export type NoteLinkSyncFiles = Schemas['NoteLinkSyncFiles']
+export type NoteLinkSyncFileResult = Schemas['NoteLinkSyncFileResult']
+export type NoteLinkSyncFileResults = Schemas['NoteLinkSyncFileResults']
+export type NoteLinkSyncFileStatus = NoteLinkSyncFileResult['status']
+export type NoteLinkSyncSkipReason = NonNullable<NoteLinkSyncFileResult['reason']>
+export type AccountDeletion = Schemas['AccountDeletion']
+
+// 가져오기 (업로드 → 변환 → 결과 확인 → 확정). PDF 텍스트 변환은 이 계약을 그대로 쓴다
+export type UploadReceipt = Schemas['DraftUploadReceipt']
+export type ConversionJob = Schemas['DraftConversionJob']
+export type ConversionStatus = ConversionJob['status']
+export type ConversionStart = Schemas['DraftConversionStart']
+export type ConversionResult = Schemas['ConversionResult']
+export type ConversionPage = Schemas['DraftConversionPage']
+export type ConversionConfirmation = Schemas['DraftConversionConfirmation']
+export type ConversionConfirmed = Schemas['DraftConversionConfirmed']

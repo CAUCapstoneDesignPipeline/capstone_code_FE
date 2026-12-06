@@ -1,5 +1,13 @@
 import { expect, it } from 'vitest'
-import { isAnalogyEnabled, isReminderEnabled, type Features } from './features'
+import {
+  canUseAnalysisBatch,
+  isAnalogyEnabled,
+  isConnectionsHomeEnabled,
+  isConversionEnabled,
+  isFolderLinkEnabled,
+  isReminderEnabled,
+  type Features,
+} from './features'
 
 const base: Features = {
   graphV2Enabled: true,
@@ -20,4 +28,27 @@ it('reminderEnabled가 true일 때만 켜진 것으로 본다 (analogyEnabled와
   expect(isReminderEnabled({ ...base, reminderEnabled: false })).toBe(false)
   expect(isReminderEnabled({ ...base, analogyEnabled: true })).toBe(false)
   expect(isReminderEnabled({ ...base, reminderEnabled: true })).toBe(true)
+})
+
+it('connectionsHomeEnabled·folderLinkEnabled·conversionEnabled는 true일 때만 켜진 것으로 보고 서로 따로다', () => {
+  for (const [is, key] of [
+    [isConnectionsHomeEnabled, 'connectionsHomeEnabled'],
+    [isFolderLinkEnabled, 'folderLinkEnabled'],
+    [isConversionEnabled, 'conversionEnabled'],
+  ] as const) {
+    expect(is(undefined)).toBe(false)
+    expect(is(base)).toBe(false)
+    expect(is({ ...base, [key]: false })).toBe(false)
+    expect(is({ ...base, [key]: true })).toBe(true)
+  }
+  expect(isConnectionsHomeEnabled({ ...base, folderLinkEnabled: true })).toBe(false)
+  expect(isFolderLinkEnabled({ ...base, connectionsHomeEnabled: true })).toBe(false)
+})
+
+it('분석 진행 현황·일괄 접수는 두 플래그 가운데 하나라도 켜져 있을 때 쓴다', () => {
+  expect(canUseAnalysisBatch(undefined)).toBe(false)
+  expect(canUseAnalysisBatch(base)).toBe(false)
+  expect(canUseAnalysisBatch({ ...base, conversionEnabled: true })).toBe(false)
+  expect(canUseAnalysisBatch({ ...base, connectionsHomeEnabled: true })).toBe(true)
+  expect(canUseAnalysisBatch({ ...base, folderLinkEnabled: true })).toBe(true)
 })
