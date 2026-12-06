@@ -15,6 +15,34 @@ export function isAnalogyPending(
   return job?.status === 'completed' && job.analogyStatus === 'pending'
 }
 
+/** 비슷한 개념 추천 대기 표시를 이어 갈지 정하는 상태 (nextAnalogyWait) */
+export interface AnalogyWait {
+  noteId: string | null
+  /** 직전 렌더에서 대기 중이었다 */
+  pending: boolean
+  /** 대기가 끝난 직후, 추천 목록을 다시 받는 동안 대기 표시를 유지한다 */
+  holding: boolean
+}
+
+export const INITIAL_ANALOGY_WAIT: AnalogyWait = { noteId: null, pending: false, holding: false }
+
+/**
+ * 대기가 끝나는 순간(pending → completed·필드 없음)에는 새 카드를 담은 목록을 아직 받는 중이다. 그 전에 "추천 없음"이 보이지 않도록
+ * 직전에 대기 중이었다면 목록을 받는 동안(fetching) 대기 표시를 유지한다. 대기한 적이 없으면 목록을 받아도 아무것도 바꾸지 않는다.
+ * 노트가 바뀌면 처음부터 센다.
+ */
+export function nextAnalogyWait(
+  prev: AnalogyWait,
+  noteId: string | null,
+  pending: boolean,
+  fetching: boolean,
+): AnalogyWait {
+  const ended = prev.noteId === noteId && prev.pending && !pending
+  const kept = prev.noteId === noteId && !pending && prev.holding
+  const holding = (ended || kept) && fetching
+  return { noteId, pending, holding }
+}
+
 /** 추천 카드의 답 (Figma W3-02 버튼 3개, POST /recommendations/{id}/feedback의 action) */
 export type RecommendationAnswer = 'understood' | 'known' | 'confused'
 

@@ -57,6 +57,7 @@ import {
   INSERTED_STALE_TOAST,
   INSERTED_TOAST,
   insertOnlyIntoMessage,
+  INITIAL_ANALOGY_WAIT,
   isAnalogyPending,
   READ_ONLY_INSERT_MESSAGE,
   insertPlaceMessage,
@@ -65,6 +66,7 @@ import {
   UNSAVED_NOTICE,
   mergeRecommendations,
   mergeToast,
+  nextAnalogyWait,
   STALE_ANSWER_TOAST,
   groupByNotePair,
   recommendationKind,
@@ -165,7 +167,17 @@ export function RecommendPanel({
     (incoming !== null && loadedAt !== deck.mergedAt)
 
   // 일반 결과는 게시됐고 비슷한 개념 추천은 아직 도는 중 (docs #69). 그 구역에만 대기 표시를 두고, 없다고 확정하는 화면은 보이지 않는다
-  const analogyPending = isAnalogyPending(job.data)
+  // 대기가 끝난 직후에도 새 카드를 담은 목록을 다 받을 때까지 대기 표시를 이어 간다 ("추천 없음"이 잠깐 보이지 않게).
+  // 대기한 적 없는 노트는 목록을 다시 받아도(60초 주기) 화면이 그대로다
+  const [wait, setWait] = useState(INITIAL_ANALOGY_WAIT)
+  const nextWait = nextAnalogyWait(wait, noteId, isAnalogyPending(job.data), open.isFetching)
+  if (
+    nextWait.noteId !== wait.noteId ||
+    nextWait.pending !== wait.pending ||
+    nextWait.holding !== wait.holding
+  )
+    setWait(nextWait)
+  const analogyPending = nextWait.pending || nextWait.holding
 
   // 답한 카드는 빼고(W3-10·11) 앞 5장만 보인다. 나머지는 대기하다 카드가 빠지면 끝에 붙는다.
   const { visible: list, waiting } = splitRecommendations(deck.cards, answers, cardLimit)
@@ -662,7 +674,7 @@ function AnalogyWaiting({ compact = false }: { compact?: boolean }) {
     )
   }
   return (
-    <div className={styles.body}>
+    <div className={styles.body} aria-busy>
       <div className={styles.section}>
         <span className={`${styles.skeleton} ${styles.skeletonLabel}`} aria-hidden />
         <span className={`${styles.skeleton} ${styles.skeletonBlock}`} aria-hidden />

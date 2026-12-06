@@ -18,7 +18,7 @@ import {
 } from './developerLogs'
 import styles from './DeveloperDashboard.module.css'
 
-/** 비슷한 개념 추천 흐름이 끝난 모양. 작업의 상태와 따로다(이 흐름이 실패해도 작업은 성공일 수 있다) */
+/** 비슷한 개념 추천 흐름의 상태. 작업의 상태와 따로다(이 흐름이 실패해도 작업은 성공일 수 있다) */
 const ANALOGY_STATUS_TEXT: Record<DeveloperAnalogyRun['status'], string> = {
   queued: '대기',
   running: '실행 중',
@@ -422,7 +422,7 @@ function AnalogyRun({ run }: { run: DeveloperAnalogyRun }) {
       <h2>비슷한 개념 추천</h2>
       <div className={styles.card}>
         <dl className={styles.keyValues} aria-label="비슷한 개념 추천 실행 기록">
-          <KeyValue label="끝난 모양" danger={failed}>
+          <KeyValue label="상태" danger={failed}>
             {analogyStatusText(run.status)}
           </KeyValue>
           <KeyValue label="이유 코드" danger={failed}>

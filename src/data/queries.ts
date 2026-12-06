@@ -598,6 +598,9 @@ export async function loadRecommendationJob(
   try {
     if (cached) {
       const next = await getRecommendationJob(cached.id, signal)
+      // 조회하는 사이 이 화면이 새 작업을 요청해 캐시에 넣었다면 늦게 온 옛 작업의 응답으로 덮지 않는다
+      const latest = qc.getQueryData<RecommendationJob | null>(keys.recommendationJob(noteId))
+      if (latest && latest.id !== cached.id) return latest
       onRecommendationJobPolled(qc, cached, next)
       return next
     }
