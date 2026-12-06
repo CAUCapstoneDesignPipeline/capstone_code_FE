@@ -1,7 +1,22 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PdfImportView, PickStep, WorkingStep, type HandwritingAsk } from './PdfImportDialog'
-import { PDF_UNSUPPORTED_LINE, PDF_UNSUPPORTED_LINE_HANDWRITING } from './pdfImport'
+import type { ConversionResult } from '../../api'
+import { keys } from '../../data/queries'
+import {
+  PdfImportView,
+  PickStep,
+  ReviewStep,
+  WorkingStep,
+  type HandwritingAsk,
+} from './PdfImportDialog'
+import {
+  HANDWRITING_REVIEW_LINE,
+  HANDWRITING_REVIEW_TITLE,
+  PDF_UNSUPPORTED_LINE,
+  PDF_UNSUPPORTED_LINE_HANDWRITING,
+  SOURCE_UNAVAILABLE_LINE,
+} from './pdfImport'
 
 // 올리기·진행 단계의 필기 변환 화면 (docs #73, 팀 확인 전 제안): 꺼진 계정과 켜진 계정의 마크업 차이를 고정한다
 
@@ -56,6 +71,14 @@ describe('올리기: 필기 여부 질문', () => {
     expect(off).toContain('손글씨나 스캔한 PDF는 글자를 읽지 못해 지원하지 않습니다.')
   })
 
+  it('켜진 계정은 버튼 줄을 뺀 내용만 스크롤 영역에 담아 창이 낮아도 버튼 줄이 보인다', () => {
+    const on = pick(ask({ handwritten: true }))
+    expect(on).toMatch(
+      /<div class="_body_\w+">.*<\/div><div class="_actions_\w+">.*글 뽑기<\/button><\/div>$/s,
+    )
+    expect(pick()).not.toContain('_body_')
+  })
+
   it('켜진 계정의 마크업은 꺼진 계정에 질문 한 덩이를 더하고 고정 문구를 바꾼 것뿐이다', () => {
     const off = pick()
     const on = pick(ask())
@@ -65,6 +88,8 @@ describe('올리기: 필기 여부 질문', () => {
         .replace(QUESTION_SECTION, '')
         // 고른 파일 줄이 눌리지 않게 하는 클래스 하나
         .replace(/ _keepSize_\w+/, '')
+        // 버튼 줄을 뺀 내용만 스크롤하는 감싸개 하나 (800px 높이에서도 버튼 줄이 보인다)
+        .replace(/<div class="_body_\w+">(.*)<\/div>(<div class="_actions_)/s, '$1$2')
         .replace(PDF_UNSUPPORTED_LINE_HANDWRITING, PDF_UNSUPPORTED_LINE),
     ).toBe(off)
   })
@@ -215,5 +240,170 @@ describe('진행: 쪽 단위', () => {
       />,
     )
     expect(out).toContain('손으로 쓴 내용이 있나요?')
+  })
+})
+
+describe('확인: 필기 결과', () => {
+  const topics = { topics: [], unassignedNoteCount: 0 }
+  const result = (change: Partial<ConversionResult> = {}): ConversionResult => ({
+    conversionId: 'c1',
+    resultRevision: 1,
+    markdown: '1쪽 글 [읽지 못함]\n\n4쪽 글 \\text{[읽지 못함]}',
+    markdownSha256: 'a'.repeat(64),
+    pages: [1, 2, 3, 4, 5, 6].map((page) =>
+      page === 3
+        ? {
+            page,
+            status: 'failed' as const,
+            errorCode: 'UNAVAILABLE',
+            route: 'handwriting' as const,
+          }
+        : { page, status: 'converted' as const, errorCode: null, route: 'handwriting' as const },
+    ),
+    unknownRegions: [
+      { page: 4, reason: '흐림' },
+      { page: 1, reason: '흘려 씀', hint: '오른쪽 여백 필기의 첫 줄' },
+    ],
+    ...change,
+  })
+  const review = (props: Partial<Parameters<typeof ReviewStep>[0]> = {}) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    qc.setQueryData(keys.topics, topics)
+    return html(
+      <QueryClientProvider client={qc}>
+        <ReviewStep
+          result={result()}
+          conversionId="c1"
+          fileName="필기.pdf"
+          defaultTopicId={null}
+          onClose={noop}
+          onCreated={noop}
+          onConfirmingChange={noop}
+          onMaybeCreated={noop}
+          {...props}
+        />
+      </QueryClientProvider>,
+    )
+  }
+
+  it('글자 층 결과는 원본 id가 있어도 지금과 같은 마크업이고 원본을 받지 않는다', () => {
+    // 글자 층 결과: route가 없고 읽지 못한 곳은 빈 배열이다
+    const textLayer = result({
+      pages: result().pages.map(({ page, status, errorCode }) => ({ page, status, errorCode })),
+      unknownRegions: [],
+    })
+    const plain = review({ result: textLayer })
+    expect(
+      review({
+        result: textLayer,
+        fileId: 'f1',
+        handwritten: false,
+      }),
+    ).toBe(plain)
+    expect(plain).not.toContain(HANDWRITING_REVIEW_TITLE)
+    expect(plain).not.toContain('원본')
+    expect(plain).not.toContain('읽지 못한 곳')
+    expect(plain).not.toContain('_compare_')
+    expect(plain).toContain('글자가 없는 쪽은 넣지 않았습니다.')
+  })
+
+  it('위쪽에 모델이 옮긴 글이라는 안내와 확인하지 않고 만들면 틀린 글이 남는다는 한계를 적는다', () => {
+    const out = review({ fileId: 'f1', handwritten: true })
+    expect(out).toContain(HANDWRITING_REVIEW_TITLE)
+    expect(out).toContain(HANDWRITING_REVIEW_LINE)
+    expect(out.indexOf(HANDWRITING_REVIEW_TITLE)).toBeLessThan(out.indexOf('6쪽 중 5쪽'))
+    expect(out).toContain('모델이 옮겼습니다')
+    expect(out).toContain('옮기지 못한 쪽은 초안에 없습니다. 원본을 보고 채워 주세요.')
+    expect(out).not.toContain('글자가 없는 쪽')
+  })
+
+  it('원본과 초안을 나란히 두고 쪽 넘기기를 보인다 (원본은 받는 동안 한 줄로 알린다)', () => {
+    const out = review({ fileId: 'f1', handwritten: true })
+    expect(out).toMatch(/_compare_\w+"><section[^>]*aria-labelledby="pdf-source-label"/)
+    expect(out).toContain('원본을 불러오는 중…')
+    expect(out).toContain('role="group" aria-label="원본 쪽 넘기기"')
+    expect(out).toContain('1 / 6쪽')
+    expect(out).toMatch(
+      /aria-label="이전 쪽"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*aria-label="이전 쪽"/,
+    )
+    expect(out).not.toMatch(/aria-label="다음 쪽"[^>]*aria-disabled/)
+    expect(out).toContain('1쪽: 모델이 옮겼습니다')
+    expect(out).toMatch(/<textarea[^>]*class="[^"]*_draft_/)
+  })
+
+  it('읽지 못한 곳을 쪽 순서로 이유와 자리 설명과 함께 보이고, 초안의 표시 수와 다음 표시 선택을 둔다', () => {
+    const out = review({ fileId: 'f1', handwritten: true })
+    expect(out).toContain('읽지 못한 곳 2곳')
+    const first = out.indexOf('흘려 씀')
+    expect(first).toBeGreaterThan(-1)
+    expect(first).toBeLessThan(out.indexOf('흐림'))
+    expect(out).toContain('오른쪽 여백 필기의 첫 줄')
+    expect(out).toMatch(/aria-current="page"[^>]*>.*?1쪽.*?흘려 씀/s)
+    expect(out).toContain('다음 [읽지 못함] 선택')
+    expect(out).toContain('· [읽지 못함] 2곳')
+  })
+
+  it('읽지 못한 곳이 없고 표시도 없으면 목록과 선택 버튼이 없다', () => {
+    const out = review({
+      fileId: 'f1',
+      handwritten: true,
+      result: result({ unknownRegions: [], markdown: '깨끗한 글' }),
+    })
+    expect(out).not.toContain('읽지 못한 곳')
+    expect(out).not.toContain('선택</button>')
+  })
+
+  it('원본 id가 없으면 원본 칸 없이 초안만 보이고 한 줄로 알린다', () => {
+    const out = review({ fileId: null, handwritten: true })
+    expect(out).toContain(SOURCE_UNAVAILABLE_LINE)
+    expect(out).toContain('data-source="none"')
+    expect(out).not.toContain('pdf-source-label')
+    expect(out).toContain('id="pdf-import-text"')
+  })
+
+  it('한 쪽짜리 원본(사진)은 쪽 넘기기를 보이지 않는다', () => {
+    const out = review({
+      fileId: 'f1',
+      handwritten: true,
+      result: result({
+        pages: [{ page: 1, status: 'converted', errorCode: null, route: 'handwriting' }],
+      }),
+    })
+    expect(out).not.toContain('원본 쪽 넘기기')
+  })
+
+  it('색으로 구분하지 않는다: 인라인 색이 없고 상태는 글자로 적는다', () => {
+    const out = review({ fileId: 'f1', handwritten: true })
+    expect(out).not.toMatch(/style="[^"]*color/i)
+  })
+
+  it('PdfImportView는 필기 결과의 확인 단계에 원본 id와 필기 여부를 넘긴다', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    qc.setQueryData(keys.topics, topics)
+    const view = (handwritten?: true) =>
+      html(
+        <QueryClientProvider client={qc}>
+          <PdfImportView
+            phase={{ kind: 'review', result: result(), ...(handwritten && { handwritten }) }}
+            picked={null}
+            fileName="필기.pdf"
+            conversionId="c1"
+            fileId="f1"
+            defaultTopicId={null}
+            onPick={noop}
+            onClearPick={noop}
+            onBegin={noop}
+            onClose={noop}
+            onRestart={noop}
+            onRetryStatus={noop}
+            onCreated={noop}
+            onConfirmingChange={noop}
+            onMaybeCreated={noop}
+            onOpenNote={noop}
+          />
+        </QueryClientProvider>,
+      )
+    expect(view(true)).toContain('원본 쪽 넘기기')
+    expect(view()).not.toContain('원본')
   })
 })

@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type Ref } from 'react'
 import {
   cancelConversion,
   deleteSourceFile,
   isApiError,
   isConvertHandwritingEnabled,
+  type ConversionPage,
   type ConversionProgress,
   type ConversionResult,
 } from '../../api'
@@ -22,6 +23,7 @@ import {
   useFeatures,
   useFetchTitlesIn,
   useRecommendTrigger,
+  useSourceFile,
   useStartConversionFromFile,
   useTopics,
 } from '../../data/queries'
@@ -32,9 +34,27 @@ import pdfStyles from './PdfImportDialog.module.css'
 import {
   checkPdfNoteInput,
   confirmOutcomeUnknown,
+  countUnknownMarks,
   createNoteFromConversion,
   groupPages,
+  groupUnknownRegions,
   handwritingOffer,
+  isSideBySideReview,
+  HANDWRITING_REVIEW_LINE,
+  HANDWRITING_REVIEW_TITLE,
+  nextUnknownMark,
+  pagerKeyTarget,
+  pagerLabel,
+  sourceKind,
+  sourcePageCount,
+  sourcePageUrl,
+  SOURCE_MEDIA_TYPE,
+  SOURCE_UNAVAILABLE_LINE,
+  stepPage,
+  UNKNOWN_MARK,
+  unknownRegionsLabel,
+  type SourceKind,
+  type UnknownRegionGroup,
   isHandwritingGone,
   pageLimitHit,
   pageLimitSummary,
@@ -195,7 +215,7 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   return (
     <dialog
       ref={ref}
-      className={styles.dialog}
+      className={isSideBySideReview(phase) ? `${styles.dialog} ${pdfStyles.wide}` : styles.dialog}
       aria-labelledby="pdf-import-title"
       onCancel={(e) => {
         e.preventDefault()
@@ -342,11 +362,8 @@ export function PickStep({
     onPick(e.dataTransfer.files)
   }
 
-  return (
+  const content = (
     <>
-      <h2 id="pdf-import-title" className={styles.title}>
-        PDF에서 노트 만들기
-      </h2>
       <p className={styles.description}>
         글자가 들어 있는 PDF에서 쪽마다 글을 뽑아 노트로 만듭니다. 슬라이드나 교재에 알맞습니다.
       </p>
@@ -402,6 +419,16 @@ export function PickStep({
       {handwriting && <HandwritingQuestion {...handwriting} />}
       {error && <Banner kind="alert" title="올리지 못했습니다" description={error} />}
       <p className={styles.caption}>{PDF_SEND_NOTICE}</p>
+    </>
+  )
+
+  return (
+    <>
+      <h2 id="pdf-import-title" className={styles.title}>
+        PDF에서 노트 만들기
+      </h2>
+      {/* 필기 질문과 안내가 붙으면 창 높이를 넘을 수 있다: 이 영역만 스크롤하고 버튼 줄은 늘 보인다 */}
+      {handwriting ? <div className={pdfStyles.body}>{content}</div> : content}
 
       <div className={styles.actions}>
         <Button variant="ghost" onClick={onClose}>
@@ -624,8 +651,15 @@ export function ErrorStep({
 }
 
 /** 쪽 상태: 같은 상태가 이어지는 쪽을 한 줄로 묶어 어느 쪽부터 글이 없거나 넘쳤는지 보인다 */
-export function PageRuns({ result }: { result: Pick<ConversionResult, 'pages'> }) {
-  const notice = pageProblemNotice(result.pages)
+export function PageRuns({
+  result,
+  handwritten = false,
+}: {
+  result: Pick<ConversionResult, 'pages'>
+  /** 필기 변환 작업이다: 쪽 설명과 안내를 모델이 옮긴 쪽에 맞춰 적는다 */
+  handwritten?: boolean
+}) {
+  const notice = pageProblemNotice(result.pages, handwritten)
   return (
     <section className={styles.section} aria-label="쪽별 변환 결과">
       <h3 className={styles.sectionLabel}>{pageSummary(result.pages)}</h3>
@@ -634,7 +668,7 @@ export function PageRuns({ result }: { result: Pick<ConversionResult, 'pages'> }
           <li key={run.from} className={pdfStyles.pageRun}>
             <Icon name={run.status === 'converted' ? 'check' : 'alert'} />
             <span className={pdfStyles.pageRange}>{pageRange(run)}</span>
-            <span className={styles.fileMeta}>{pageRunLabel(run)}</span>
+            <span className={styles.fileMeta}>{pageRunLabel(run, handwritten)}</span>
           </li>
         ))}
       </ul>
@@ -643,10 +677,16 @@ export function PageRuns({ result }: { result: Pick<ConversionResult, 'pages'> }
   )
 }
 
-/** 뽑은 글 확인: 쪽 상태, 고칠 수 있는 글, 제목과 주제. 만들기를 눌러야 노트가 생긴다 */
+/**
+ * 뽑은 글 확인: 쪽 상태, 고칠 수 있는 글, 제목과 주제. 만들기를 눌러야 노트가 생긴다.
+ * 필기 변환 작업이면(docs #73, 제안서 5.5 "확인") 모델이 옮긴 글이라는 안내, 읽지 못한 곳 목록, 원본 쪽과 초안을 나란히 더 보인다.
+ * 글자 층 작업의 화면은 그대로다
+ */
 export function ReviewStep({
   result,
   conversionId,
+  fileId = null,
+  handwritten = false,
   fileName,
   defaultTopicId,
   onClose,
@@ -656,9 +696,9 @@ export function ReviewStep({
 }: {
   result: ConversionResult
   conversionId: string
-  /** 올린 원본 파일의 id (원본 쪽 보이기용). 아직 쓰지 않는다 */
+  /** 올린 원본 파일의 id. 필기 변환 작업이면 이 원본의 쪽을 초안 옆에 보인다 */
   fileId?: string | null
-  /** 필기 변환으로 시작한 작업이다 (모델이 옮긴 글이라 확인이 더 필요하다). 아직 쓰지 않는다 */
+  /** 필기 변환으로 시작한 작업이다 (모델이 옮긴 글이라 원본과 견주어 확인해야 한다) */
   handwritten?: boolean
   fileName: string
   defaultTopicId: string | null
@@ -681,6 +721,13 @@ export function ReviewStep({
   const length = textLength(markdown)
   const problem = checkPdfNoteInput(title, markdown)
   const topicName = topicId === null ? '미분류' : topicPathName(topics.data?.topics ?? [], topicId)
+  // 필기 변환 작업만: 원본 쪽, 쪽 넘기기, 읽지 못한 곳 (글자 층 작업은 원본을 받지 않는다)
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  const sourceRef = useRef<HTMLElement>(null)
+  const source = useSourceView(handwritten ? fileId : null)
+  const totalPages = sourcePageCount(result.pages)
+  const [page, setPage] = useState(1)
+  const unknownGroups = handwritten ? groupUnknownRegions(result.unknownRegions) : []
 
   async function create() {
     if (problem || confirm.isPending) return
@@ -730,31 +777,104 @@ export function ReviewStep({
     }
   }
 
+  /** 초안에서 커서 뒤의 다음 [읽지 못함] 표시를 고른다 (textarea는 글에 색을 칠할 수 없어 선택으로 보인다) */
+  function selectNextMark() {
+    const el = textRef.current
+    if (!el) return
+    const next = nextUnknownMark(el.value, el.selectionEnd)
+    if (!next) return
+    el.focus()
+    el.setSelectionRange(next.start, next.end)
+    // 선택한 자리가 보이게: 초점을 다시 주면 브라우저가 선택을 화면 안으로 옮긴다
+    el.blur()
+    el.focus()
+  }
+
+  /** 원본을 그 쪽으로 넘기고, 원본이 화면 밖이면 보이게 한다 */
+  function showPage(target: number) {
+    setPage(target)
+    sourceRef.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const marks = handwritten ? countUnknownMarks(markdown) : 0
+  const textSection = (
+    <section className={styles.section}>
+      {handwritten ? (
+        <div className={pdfStyles.paneHead}>
+          <label className={styles.sectionLabel} htmlFor="pdf-import-text">
+            뽑은 글
+          </label>
+          {marks > 0 && (
+            <Button variant="ghost" onClick={selectNextMark} disabled={confirm.isPending}>
+              다음 {UNKNOWN_MARK} 선택
+            </Button>
+          )}
+        </div>
+      ) : (
+        <label className={styles.sectionLabel} htmlFor="pdf-import-text">
+          뽑은 글
+        </label>
+      )}
+      <textarea
+        ref={textRef}
+        id="pdf-import-text"
+        className={handwritten ? `${pdfStyles.text} ${pdfStyles.draft}` : pdfStyles.text}
+        value={markdown}
+        onChange={(e) => setMarkdown(e.target.value)}
+        spellCheck={false}
+        disabled={confirm.isPending}
+      />
+      <p className={styles.caption}>
+        쪽 순서대로 이어 붙인 글입니다. 고친 대로 노트가 됩니다 · {length.toLocaleString('ko-KR')}자
+        / {PDF_TEXT_MAX.toLocaleString('ko-KR')}자
+        {marks > 0 && ` · ${UNKNOWN_MARK} ${marks.toLocaleString('ko-KR')}곳`}
+      </p>
+    </section>
+  )
+
   return (
     <>
       <h2 id="pdf-import-title" className={styles.title}>
         뽑은 글을 확인하세요
       </h2>
-      <div className={pdfStyles.body}>
-        <PageRuns result={result} />
-
-        <section className={styles.section}>
-          <label className={styles.sectionLabel} htmlFor="pdf-import-text">
-            뽑은 글
-          </label>
-          <textarea
-            id="pdf-import-text"
-            className={pdfStyles.text}
-            value={markdown}
-            onChange={(e) => setMarkdown(e.target.value)}
-            spellCheck={false}
-            disabled={confirm.isPending}
+      <div className={handwritten ? `${pdfStyles.body} ${pdfStyles.reviewBody}` : pdfStyles.body}>
+        {handwritten && (
+          <Banner
+            kind="info"
+            title={HANDWRITING_REVIEW_TITLE}
+            description={HANDWRITING_REVIEW_LINE}
           />
-          <p className={styles.caption}>
-            쪽 순서대로 이어 붙인 글입니다. 고친 대로 노트가 됩니다 ·{' '}
-            {length.toLocaleString('ko-KR')}자 / {PDF_TEXT_MAX.toLocaleString('ko-KR')}자
-          </p>
-        </section>
+        )}
+        <PageRuns result={result} handwritten={handwritten} />
+        {handwritten && unknownGroups.length > 0 && (
+          <UnknownRegionList groups={unknownGroups} page={page} onShowPage={showPage} />
+        )}
+
+        {handwritten ? (
+          <>
+            {source.state === 'unavailable' && (
+              <p className={styles.caption}>{SOURCE_UNAVAILABLE_LINE}</p>
+            )}
+            <div
+              className={pdfStyles.compare}
+              data-source={source.state === 'unavailable' ? 'none' : undefined}
+            >
+              {source.state !== 'unavailable' && (
+                <SourcePane
+                  ref={sourceRef}
+                  source={source}
+                  page={page}
+                  total={totalPages}
+                  pages={result.pages}
+                  onPage={setPage}
+                />
+              )}
+              {textSection}
+            </div>
+          </>
+        ) : (
+          textSection
+        )}
 
         <section className={styles.section}>
           <label className={styles.sectionLabel} htmlFor="pdf-import-title-input">
@@ -803,6 +923,196 @@ export function ReviewStep({
         </Button>
       </div>
     </>
+  )
+}
+
+/** 확인 단계가 그릴 원본. unavailable이면 원본 없이 초안만 보인다 */
+export type SourceView =
+  | { state: 'loading' }
+  | { state: 'unavailable' }
+  | { state: 'ready'; kind: SourceKind; url: string }
+
+/**
+ * 올린 원본을 받아 브라우저가 그릴 수 있는 blob URL로 만든다. 받은 본문은 application/octet-stream이라 처음 몇 바이트로 형식을 가려
+ * PDF·PNG·JPEG의 형식을 붙인 Blob을 만든다(그 밖의 형식은 그리지 않는다). URL은 원본이 바뀌거나 화면이 사라질 때 해제한다.
+ * fileId가 null이면 받지 않고 unavailable이다
+ */
+function useSourceView(fileId: string | null): SourceView {
+  const file = useSourceFile(fileId)
+  const blob = file.data?.blob
+  const [made, setMade] = useState<{ from: Blob; kind: SourceKind | null; url: string | null }>()
+  useEffect(() => {
+    if (!blob) return
+    let url: string | null = null
+    let live = true
+    blob
+      .slice(0, 8)
+      .arrayBuffer()
+      .then(
+        (head) => {
+          if (!live) return
+          const kind = sourceKind(new Uint8Array(head))
+          url = kind && URL.createObjectURL(new Blob([blob], { type: SOURCE_MEDIA_TYPE[kind] }))
+          setMade({ from: blob, kind, url })
+        },
+        () => live && setMade({ from: blob, kind: null, url: null }),
+      )
+    return () => {
+      live = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [blob])
+  if (fileId === null || file.isError) return { state: 'unavailable' }
+  if (!blob || made?.from !== blob) return { state: 'loading' }
+  return made.kind && made.url
+    ? { state: 'ready', kind: made.kind, url: made.url }
+    : { state: 'unavailable' }
+}
+
+/** 원본 쪽: 쪽 넘기기와 그 쪽의 원본, 그 쪽의 변환 상태 한 줄 */
+function SourcePane({
+  ref,
+  source,
+  page,
+  total,
+  pages,
+  onPage,
+}: {
+  ref: Ref<HTMLElement>
+  source: Exclude<SourceView, { state: 'unavailable' }>
+  page: number
+  total: number
+  pages: readonly ConversionPage[]
+  onPage: (page: number) => void
+}) {
+  const row = pages.find((p) => p.page === page)
+  return (
+    <section ref={ref} className={styles.section} aria-labelledby="pdf-source-label">
+      <div className={pdfStyles.paneHead}>
+        <h3 id="pdf-source-label" className={styles.sectionLabel}>
+          원본
+        </h3>
+        {total > 1 && <Pager page={page} total={total} onPage={onPage} />}
+      </div>
+      <div className={pdfStyles.frame}>
+        {source.state === 'loading' ? (
+          <p className={styles.caption}>원본을 불러오는 중…</p>
+        ) : source.kind === 'pdf' ? (
+          // 쪽마다 새로 연다: 열린 PDF의 #page만 바꾸면 Chrome의 PDF 보기가 쪽을 옮기지 않는다
+          <iframe
+            key={page}
+            className={pdfStyles.sourceView}
+            title={`원본 ${page}쪽`}
+            src={sourcePageUrl(source.url, page)}
+          />
+        ) : (
+          <img className={pdfStyles.sourceView} src={source.url} alt="원본" />
+        )}
+      </div>
+      {row && (
+        <p className={styles.caption}>
+          {pageRange({ from: page, to: page })}:{' '}
+          {pageRunLabel(
+            { from: page, to: page, status: row.status, errorCode: row.errorCode },
+            true,
+          )}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * "3 / 20쪽"과 이전·다음. 끝에 닿아도 버튼을 끄지 않고(초점을 잃지 않게) aria-disabled로 알린다.
+ * 버튼에 초점이 있을 때 ←·→·PageUp·PageDown·Home·End로도 넘긴다
+ */
+function Pager({
+  page,
+  total,
+  onPage,
+}: {
+  page: number
+  total: number
+  onPage: (page: number) => void
+}) {
+  return (
+    <div
+      className={pdfStyles.pager}
+      role="group"
+      aria-label="원본 쪽 넘기기"
+      onKeyDown={(e) => {
+        const target = pagerKeyTarget(e.key, page, total)
+        if (target === null) return
+        e.preventDefault()
+        onPage(target)
+      }}
+    >
+      <IconButton
+        icon="chevron-right"
+        className={pdfStyles.previous}
+        label="이전 쪽"
+        aria-disabled={page <= 1 || undefined}
+        onClick={() => onPage(stepPage(page, -1, total))}
+      />
+      <span className={pdfStyles.pagerLabel} aria-live="polite">
+        {pagerLabel(page, total)}
+      </span>
+      <IconButton
+        icon="chevron-right"
+        label="다음 쪽"
+        aria-disabled={page >= total || undefined}
+        onClick={() => onPage(stepPage(page, 1, total))}
+      />
+    </div>
+  )
+}
+
+/**
+ * 읽지 못한 곳: 쪽 순서로 쪽, 이유, 자리의 설명을 보이고 누르면 원본을 그 쪽으로 넘긴다.
+ * 계약은 이 목록과 초안의 [읽지 못함] 표시가 순서·수까지 맞는다고 보장하지 않아 초안의 표시는 고르지 않는다(초안 쪽의 "다음 표시 선택"이 맡는다)
+ */
+function UnknownRegionList({
+  groups,
+  page,
+  onShowPage,
+}: {
+  groups: UnknownRegionGroup[]
+  /** 원본이 지금 보이는 쪽 */
+  page: number
+  onShowPage: (page: number) => void
+}) {
+  const count = groups.reduce((n, g) => n + g.items.length, 0)
+  return (
+    <section
+      className={`${styles.section} ${pdfStyles.unknown}`}
+      aria-labelledby="pdf-unknown-label"
+    >
+      <h3 id="pdf-unknown-label" className={styles.sectionLabel}>
+        {unknownRegionsLabel(count)}
+      </h3>
+      <ul className={pdfStyles.unknownList}>
+        {groups.flatMap((g) =>
+          g.items.map((item, i) => (
+            <li key={`${g.page}-${i}`}>
+              <button
+                type="button"
+                className={pdfStyles.unknownItem}
+                aria-current={g.page === page ? 'page' : undefined}
+                onClick={() => onShowPage(g.page)}
+              >
+                <span className={pdfStyles.pageRange}>
+                  {pageRange({ from: g.page, to: g.page })}
+                </span>
+                <span className={pdfStyles.unknownText}>
+                  {item.reason}
+                  {item.hint && <span className={styles.fileMeta}>{item.hint}</span>}
+                </span>
+              </button>
+            </li>
+          )),
+        )}
+      </ul>
+    </section>
   )
 }
 

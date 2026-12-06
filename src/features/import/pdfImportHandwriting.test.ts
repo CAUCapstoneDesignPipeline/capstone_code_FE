@@ -6,7 +6,21 @@ import {
   type ConversionUsage,
 } from '../../api'
 import {
+  countUnknownMarks,
+  groupPages,
+  groupUnknownRegions,
   handwritingOffer,
+  isSideBySideReview,
+  nextUnknownMark,
+  pageProblemNotice,
+  pagerKeyTarget,
+  pagerLabel,
+  pageRunLabel,
+  sourceKind,
+  sourcePageCount,
+  sourcePageUrl,
+  stepPage,
+  unknownRegionsLabel,
   isHandwritingGone,
   pageLimitHit,
   pageLimitLine,
@@ -283,5 +297,146 @@ describe('단계 정하기: 필기 변환 작업', () => {
     expect(pdfPhase(flow({ ...failedJob, handwritten: true }))).toMatchObject({
       failure: { description: expect.stringContaining('모든 쪽에서 글을 찾지 못했습니다') },
     })
+  })
+})
+
+// 필기 결과의 확인 단계 (제안서 5.5 "확인")
+
+const row = (
+  page: number,
+  status: 'converted' | 'failed' | 'unreadable',
+  errorCode: string | null = null,
+) => ({ page, status, errorCode, route: 'handwriting' as const })
+
+describe('확인: 쪽 설명과 안내', () => {
+  it('글자 층 작업은 지금 문구 그대로다', () => {
+    const pages = [
+      row(1, 'converted'),
+      row(2, 'unreadable', 'NO_TEXT'),
+      row(3, 'failed', 'UNAVAILABLE'),
+    ]
+    expect(groupPages(pages).map((r) => pageRunLabel(r))).toEqual([
+      '글을 뽑았습니다',
+      '글자가 없어 넣지 않았습니다',
+      '글을 뽑지 못했습니다',
+    ])
+    expect(pageProblemNotice(pages)).toBe('글자가 없는 쪽은 넣지 않았습니다.')
+  })
+
+  it('필기 작업은 모델이 옮긴 쪽, 빈 쪽, 옮기지 못한 쪽을 나눠 말하고 글자 층이 없다고 하지 않는다', () => {
+    const pages = [
+      row(1, 'converted'),
+      row(2, 'unreadable', 'NO_TEXT'),
+      row(3, 'failed', 'UNAVAILABLE'),
+    ]
+    expect(groupPages(pages).map((r) => pageRunLabel(r, true))).toEqual([
+      '모델이 옮겼습니다',
+      '빈 쪽이라 넣지 않았습니다',
+      '옮기지 못했습니다',
+    ])
+    const notice = pageProblemNotice(pages, true)
+    expect(notice).toBe(
+      '옮기지 못한 쪽은 초안에 없습니다. 원본을 보고 채워 주세요. 빈 쪽은 넣지 않았습니다.',
+    )
+    expect(notice).not.toContain('글자가 없는')
+    expect(pageProblemNotice([row(1, 'converted')], true)).toBeNull()
+    expect(pageProblemNotice([row(1, 'converted'), row(2, 'failed', 'UNAVAILABLE')], true)).toBe(
+      '옮기지 못한 쪽은 초안에 없습니다. 원본을 보고 채워 주세요.',
+    )
+  })
+
+  it('글자 수 한도를 넘은 쪽은 두 작업 모두 같은 안내다', () => {
+    const pages = [row(1, 'converted'), row(2, 'failed', 'TEXT_LIMIT')]
+    expect(pageProblemNotice(pages, true)).toBe(pageProblemNotice(pages))
+    expect(pageRunLabel(groupPages(pages)[1], true)).toBe('글자 수 한도를 넘어 넣지 못했습니다')
+  })
+})
+
+describe('확인: 쪽 넘기기', () => {
+  it('쪽 수는 가장 큰 쪽 번호다', () => {
+    expect(sourcePageCount([{ page: 2 }, { page: 6 }, { page: 1 }])).toBe(6)
+    expect(sourcePageCount([])).toBe(1)
+  })
+
+  it('넘겨도 1쪽과 마지막 쪽을 벗어나지 않는다', () => {
+    expect(stepPage(3, 1, 6)).toBe(4)
+    expect(stepPage(6, 1, 6)).toBe(6)
+    expect(stepPage(1, -1, 6)).toBe(1)
+    expect(pagerLabel(3, 20)).toBe('3 / 20쪽')
+  })
+
+  it('←·→·PageUp·PageDown·Home·End로 넘기고 다른 키는 받지 않는다', () => {
+    expect(pagerKeyTarget('ArrowRight', 2, 6)).toBe(3)
+    expect(pagerKeyTarget('PageDown', 6, 6)).toBe(6)
+    expect(pagerKeyTarget('ArrowLeft', 2, 6)).toBe(1)
+    expect(pagerKeyTarget('PageUp', 1, 6)).toBe(1)
+    expect(pagerKeyTarget('Home', 4, 6)).toBe(1)
+    expect(pagerKeyTarget('End', 4, 6)).toBe(6)
+    expect(pagerKeyTarget('Enter', 4, 6)).toBeNull()
+    expect(pagerKeyTarget('a', 4, 6)).toBeNull()
+  })
+
+  it('PDF는 #page=N으로 그 쪽을 연다', () => {
+    expect(sourcePageUrl('blob:http://x/abc', 4)).toBe('blob:http://x/abc#page=4&navpanes=0')
+  })
+
+  it('넓은 창은 필기 결과의 확인 단계에서만 쓴다', () => {
+    const result = {} as ConversionResult
+    expect(isSideBySideReview({ kind: 'review', result, handwritten: true })).toBe(true)
+    expect(isSideBySideReview({ kind: 'review', result })).toBe(false)
+    expect(isSideBySideReview({ kind: 'loadingResult' })).toBe(false)
+  })
+})
+
+describe('확인: 읽지 못한 곳', () => {
+  it('쪽 순서로 묶고 쪽 안에서는 온 순서를 지킨다. 빈 hint는 없는 것으로 본다', () => {
+    const groups = groupUnknownRegions([
+      { page: 4, reason: '흐림', hint: '' },
+      { page: 1, reason: '흘려 씀', hint: ' 오른쪽 여백 ' },
+      { page: 4, reason: '잘림' },
+      { page: 1, reason: '겹쳐 씀', hint: '둘째 줄' },
+    ])
+    expect(groups).toEqual([
+      {
+        page: 1,
+        items: [
+          { reason: '흘려 씀', hint: '오른쪽 여백' },
+          { reason: '겹쳐 씀', hint: '둘째 줄' },
+        ],
+      },
+      {
+        page: 4,
+        items: [
+          { reason: '흐림', hint: null },
+          { reason: '잘림', hint: null },
+        ],
+      },
+    ])
+    expect(groupUnknownRegions(undefined)).toEqual([])
+    expect(unknownRegionsLabel(3)).toBe('읽지 못한 곳 3곳')
+  })
+
+  it('초안의 [읽지 못함] 표시를 세고, 커서 뒤의 다음 표시를 찾되 끝에 닿으면 처음으로 돌아간다', () => {
+    const text = '가 [읽지 못함] 나\n\n$f(x) = \\text{[읽지 못함]}$'
+    expect(countUnknownMarks(text)).toBe(2)
+    expect(countUnknownMarks('없음')).toBe(0)
+    const first = nextUnknownMark(text, 0)
+    expect(first && text.slice(first.start, first.end)).toBe('[읽지 못함]')
+    const second = nextUnknownMark(text, first!.end)
+    expect(second!.start).toBeGreaterThan(first!.start)
+    expect(text.slice(second!.start - 6, second!.start)).toBe('\\text{')
+    expect(nextUnknownMark(text, second!.end)).toEqual(first)
+    expect(nextUnknownMark('표시 없음', 0)).toBeNull()
+  })
+})
+
+describe('확인: 원본 형식', () => {
+  const bytes = (...b: number[]) => new Uint8Array(b)
+  it('처음 몇 바이트로 PDF·PNG·JPEG를 가르고 그 밖의 형식은 그리지 않는다', () => {
+    expect(sourceKind(new TextEncoder().encode('%PDF-1.7\n'))).toBe('pdf')
+    expect(sourceKind(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe('png')
+    expect(sourceKind(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('jpeg')
+    expect(sourceKind(new TextEncoder().encode('<html>'))).toBeNull()
+    expect(sourceKind(bytes())).toBeNull()
   })
 })

@@ -10,6 +10,7 @@ import {
   type ConversionPage,
   type ConversionProgress,
   type ConversionResult,
+  type ConversionUnknownRegion,
   type ConversionUsage,
 } from '../../api'
 import { conversionPollGaveUp } from '../../data/queries'
@@ -169,19 +170,31 @@ export function pageRange(run: Pick<PageRun, 'from' | 'to'>): string {
   return run.from === run.to ? `${run.from}쪽` : `${run.from}–${run.to}쪽`
 }
 
-/** 쪽 묶음의 설명 */
-export function pageRunLabel(run: PageRun): string {
+/**
+ * 쪽 묶음의 설명. handwritten은 필기 변환 작업인지다: 모델이 쪽 이미지를 보고 옮긴 쪽이라 "뽑았다" 대신 "옮겼다"로 적고,
+ * 빈 쪽(unreadable)과 옮기지 못한 쪽(failed)을 글자 층이 없다는 말로 뭉뚱그리지 않는다 (rules.md "필기 변환")
+ */
+export function pageRunLabel(run: PageRun, handwritten = false): string {
+  if (run.errorCode === 'TEXT_LIMIT' && run.status !== 'converted')
+    return '글자 수 한도를 넘어 넣지 못했습니다'
+  if (handwritten) {
+    if (run.status === 'converted') return '모델이 옮겼습니다'
+    if (run.status === 'unreadable') return '빈 쪽이라 넣지 않았습니다'
+    return '옮기지 못했습니다'
+  }
   if (run.status === 'converted') return '글을 뽑았습니다'
-  if (run.errorCode === 'TEXT_LIMIT') return '글자 수 한도를 넘어 넣지 못했습니다'
   if (run.errorCode === 'NO_TEXT' || run.status === 'unreadable')
     return '글자가 없어 넣지 않았습니다'
   return '글을 뽑지 못했습니다'
 }
 
-/** 뽑은 글에 들어가지 못한 쪽에 대한 안내. 모두 들어갔으면 null */
-export function pageProblemNotice(pages: readonly ConversionPage[]): string | null {
+/** 뽑은 글에 들어가지 못한 쪽에 대한 안내. 모두 들어갔으면 null. handwritten이면 빈 쪽과 옮기지 못한 쪽을 나눠 말한다 */
+export function pageProblemNotice(
+  pages: readonly ConversionPage[],
+  handwritten = false,
+): string | null {
   const limit = pages.filter((p) => p.errorCode === 'TEXT_LIMIT')
-  const empty = pages.filter((p) => p.status !== 'converted' && p.errorCode !== 'TEXT_LIMIT')
+  const missing = pages.filter((p) => p.status !== 'converted' && p.errorCode !== 'TEXT_LIMIT')
   const lines: string[] = []
   if (limit.length > 0) {
     const first = Math.min(...limit.map((p) => p.page))
@@ -189,7 +202,11 @@ export function pageProblemNotice(pages: readonly ConversionPage[]): string | nu
       `글자 수 한도(${PDF_TEXT_MAX.toLocaleString('ko-KR')}자)를 넘어 ${first}쪽부터는 넣지 못했습니다. 나머지는 PDF를 나눠 다시 올려 주세요.`,
     )
   }
-  if (empty.length > 0) lines.push('글자가 없는 쪽은 넣지 않았습니다.')
+  if (handwritten) {
+    if (missing.some((p) => p.status === 'failed'))
+      lines.push('옮기지 못한 쪽은 초안에 없습니다. 원본을 보고 채워 주세요.')
+    if (missing.some((p) => p.status === 'unreadable')) lines.push('빈 쪽은 넣지 않았습니다.')
+  } else if (missing.length > 0) lines.push('글자가 없는 쪽은 넣지 않았습니다.')
   return lines.length > 0 ? lines.join(' ') : null
 }
 
@@ -197,6 +214,120 @@ export function pageProblemNotice(pages: readonly ConversionPage[]): string | nu
 export function pageSummary(pages: readonly ConversionPage[]): string {
   const read = pages.filter((p) => p.status === 'converted').length
   return `${pages.length}쪽 중 ${read}쪽에서 글을 뽑았습니다`
+}
+
+// --- 필기 변환의 확인 단계 (docs #73, 제안서 5.5 "확인"): 원본 쪽과 초안을 나란히 보인다 ---
+
+/** 확인 단계 위쪽의 안내. 모델이 옮긴 글은 틀릴 수 있고, 확인하지 않고 확정하면 틀린 글이 노트가 된다는 한계를 화면에 적는다 */
+export const HANDWRITING_REVIEW_TITLE = '모델이 쪽 이미지를 보고 옮긴 글입니다'
+export const HANDWRITING_REVIEW_LINE =
+  '원본과 견주어 확인해 주세요. 확인하지 않고 노트를 만들면 틀린 글이 노트에 남을 수 있습니다.'
+/** 원본을 받지 못했을 때(만료·삭제·오류, 알 수 없는 형식) 초안만 보이며 알리는 한 줄 */
+export const SOURCE_UNAVAILABLE_LINE = '원본을 불러오지 못해 뽑은 글만 보입니다.'
+
+/** 모델이 읽지 못한 자리에 쓰는 표시 (수식 안에서는 \text{[읽지 못함]}이라 같은 글자를 찾으면 둘 다 잡힌다) */
+export const UNKNOWN_MARK = '[읽지 못함]'
+
+/** 원본과 초안을 나란히 두는 확인 단계인가: 필기 결과의 확인 단계만이다. 이때만 대화 상자를 넓힌다 (다른 단계와 글자 층 결과는 지금 크기 그대로) */
+export function isSideBySideReview(phase: PdfPhase): boolean {
+  return phase.kind === 'review' && phase.handwritten === true
+}
+
+/** 원본의 쪽 수: 결과의 쪽 줄 가운데 가장 큰 쪽 번호 (쪽마다 한 줄이 있다). 없으면 1 */
+export function sourcePageCount(pages: readonly Pick<ConversionPage, 'page'>[]): number {
+  return pages.reduce((max, p) => Math.max(max, p.page), 1)
+}
+
+/** 쪽 넘기기: 지금 쪽에서 delta만큼 옮기되 1~total을 벗어나지 않는다 */
+export function stepPage(current: number, delta: number, total: number): number {
+  return Math.min(Math.max(1, current + delta), Math.max(1, total))
+}
+
+/** "3 / 20쪽" */
+export function pagerLabel(page: number, total: number): string {
+  return `${page} / ${total}쪽`
+}
+
+/** 쪽 넘기기 키: ←·PageUp은 이전 쪽, →·PageDown은 다음 쪽, Home·End는 처음과 끝. 그 밖의 키는 null */
+export function pagerKeyTarget(key: string, current: number, total: number): number | null {
+  switch (key) {
+    case 'ArrowLeft':
+    case 'PageUp':
+      return stepPage(current, -1, total)
+    case 'ArrowRight':
+    case 'PageDown':
+      return stepPage(current, 1, total)
+    case 'Home':
+      return 1
+    case 'End':
+      return Math.max(1, total)
+    default:
+      return null
+  }
+}
+
+/** 읽지 못한 곳을 쪽별로 묶은 것. 쪽 번호 순서, 쪽 안에서는 결과에 온 순서 그대로다 */
+export interface UnknownRegionGroup {
+  page: number
+  items: { reason: string; hint: string | null }[]
+}
+
+/** 읽지 못한 곳(unknownRegions)을 쪽별로 묶는다. 이유가 비었으면 "이유 없음" 대신 빈 글로 두고, 빈 hint는 null이다 */
+export function groupUnknownRegions(
+  regions: readonly ConversionUnknownRegion[] | undefined,
+): UnknownRegionGroup[] {
+  const groups = new Map<number, UnknownRegionGroup>()
+  for (const r of regions ?? []) {
+    let group = groups.get(r.page)
+    if (!group) groups.set(r.page, (group = { page: r.page, items: [] }))
+    group.items.push({ reason: r.reason.trim(), hint: r.hint?.trim() || null })
+  }
+  return [...groups.values()].sort((a, b) => a.page - b.page)
+}
+
+/** "읽지 못한 곳 3곳" */
+export function unknownRegionsLabel(count: number): string {
+  return `읽지 못한 곳 ${count.toLocaleString('ko-KR')}곳`
+}
+
+/** 초안에 남은 [읽지 못함] 표시의 수 */
+export function countUnknownMarks(text: string): number {
+  return text.split(UNKNOWN_MARK).length - 1
+}
+
+/**
+ * from(커서 자리) 뒤의 첫 [읽지 못함] 표시. 뒤에 없으면 처음부터 다시 찾는다. 없으면 null.
+ * 계약은 표시와 unknownRegions의 순서·수가 맞는다고 보장하지 않는다(rules.md "필기 변환"). 그래서 목록의 항목과 표시를 짝짓지 않고 표시만 차례로 찾는다
+ */
+export function nextUnknownMark(text: string, from: number): { start: number; end: number } | null {
+  let start = text.indexOf(UNKNOWN_MARK, from)
+  if (start < 0) start = text.indexOf(UNKNOWN_MARK)
+  return start < 0 ? null : { start, end: start + UNKNOWN_MARK.length }
+}
+
+/** 원본 파일의 형식 (받은 본문은 application/octet-stream이라 처음 몇 바이트로 가른다). 모르는 형식은 null이고 그리지 않는다 */
+export type SourceKind = 'pdf' | 'png' | 'jpeg'
+
+export const SOURCE_MEDIA_TYPE: Record<SourceKind, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+}
+
+export function sourceKind(head: Uint8Array): SourceKind | null {
+  const starts = (bytes: number[]) => bytes.every((b, i) => head[i] === b)
+  if (starts([0x25, 0x50, 0x44, 0x46, 0x2d])) return 'pdf' // %PDF-
+  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png'
+  if (starts([0xff, 0xd8, 0xff])) return 'jpeg'
+  return null
+}
+
+/**
+ * PDF를 브라우저가 그 쪽부터 그리게 하는 주소. #page=N과 navpanes=0(쪽 썸네일 칸을 닫는다)은 PDF 열기 매개변수이고,
+ * 지원하지 않는 브라우저는 무시하고 첫 쪽부터 보인다. 이미 열린 PDF에서 #page만 바꾸면 Chrome이 쪽을 옮기지 않아 화면은 쪽마다 새로 연다
+ */
+export function sourcePageUrl(url: string, page: number): string {
+  return `${url}#page=${page}&navpanes=0`
 }
 
 /**
