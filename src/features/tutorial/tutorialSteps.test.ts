@@ -7,6 +7,7 @@ import {
   initialTutorialState,
   INTRO_COPY,
   placeCoach,
+  placeCoachCorner,
   progressLabel,
   TUTORIAL_STEPS,
   tutorialReducer,
@@ -255,5 +256,17 @@ describe('placeCoach: 안내 상자는 강조한 곳을 가리지 않는다', ()
     const target = { left: 500, top: 44, width: 440, height: 856 }
     const p = placeCoach(target, size, area)
     expect(overlaps(p, target)).toBe(false)
+  })
+})
+
+describe('placeCoachCorner: 그래프를 보는 동안', () => {
+  it('위쪽 띠 바로 아래 오른쪽 구석에 둔다', () => {
+    const area = { left: 260, top: 44, width: 1180, height: 856 }
+    expect(placeCoachCorner({ width: 320, height: 90 }, area)).toEqual({ left: 1104, top: 60 })
+  })
+
+  it('작업 공간보다 넓으면 왼쪽 끝을 넘지 않는다', () => {
+    const area = { left: 0, top: 44, width: 300, height: 600 }
+    expect(placeCoachCorner({ width: 320, height: 90 }, area).left).toBe(0)
   })
 })

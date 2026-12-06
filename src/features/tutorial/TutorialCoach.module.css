@@ -69,3 +69,8 @@
     animation: global(t-fade-in) var(--duration-open) var(--ease-out);
   }
 }
+
+/* 그래프를 보는 동안: 한 줄과 "마치기"만 있으니 좁게 두어 그래프를 덜 가린다 */
+.box[data-corner] {
+  width: min(320px, calc(100vw - var(--space-32)));
+}

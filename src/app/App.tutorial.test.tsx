@@ -77,6 +77,21 @@ describe('로그인 튜토리얼 (login_tutorial, FE #168)', () => {
     expect(render(qc, true)).toBe(html)
   })
 
+  it('--login-tutorial 서버를 띄웠다가 플래그를 끄면 옵션 없는 서버와 화면이 같다', async () => {
+    api = await startMock()
+    const plain = render(await api.seed())
+    await api.close()
+    api = await startMock({ loginTutorial: true })
+    const on = await api.seed()
+    expect((on.getQueryData(['features']) as Features).loginTutorialEnabled).toBe(true)
+    await api.call('PUT', '/developer/features/login_tutorial', { enabled: false })
+    const off = await api.seed()
+    expect(off.getQueryData(['features'])).not.toHaveProperty('loginTutorialEnabled')
+    expect(render(off, true)).toBe(plain)
+    expect(render(off)).toBe(plain)
+    expect(plain).toContain('열린 노트가 없습니다')
+  })
+
   it('플래그를 받기 전의 화면은 꺼진 계정과 같다', async () => {
     const qc = await seeded()
     const off = render(qc, true)
@@ -106,7 +121,7 @@ describe('로그인 튜토리얼 (login_tutorial, FE #168)', () => {
 describe('빈 화면의 "내 노트로 시작하기"', () => {
   const noop = () => {}
 
-  it('넘겨준 내용이 있으면 "열린 노트가 없습니다" 대신 세 가지 길을 보인다', () => {
+  it('넘겨준 내용이 있으면 "열린 노트가 없습니다" 대신 두 가지 길을 보인다', () => {
     const html = renderToStaticMarkup(
       <NotePane
         noteId={null}
@@ -119,6 +134,8 @@ describe('빈 화면의 "내 노트로 시작하기"', () => {
     expect(html).toContain('내 노트로 시작하기')
     expect(html).toContain('파일 가져오기')
     expect(html).toContain('새 노트 쓰기')
+    expect(html).not.toContain('AI 서비스')
+    expect(html.match(/<li>/g)).toHaveLength(2)
     expect(html).not.toContain('열린 노트가 없습니다')
   })
 

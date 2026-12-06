@@ -7,6 +7,8 @@ import { keys } from '../data/queries'
 export interface MockOptions {
   connectionsHome?: boolean
   folderLink?: boolean
+  /** 로그인 튜토리얼(FE #168)을 켠다 */
+  loginTutorial?: boolean
   noteCardLimit?: number
   /** 가져오기 변환(PDF 텍스트, docs #63)을 켠다 */
   conversion?: boolean

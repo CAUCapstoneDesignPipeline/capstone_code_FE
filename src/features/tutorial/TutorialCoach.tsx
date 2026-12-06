@@ -7,6 +7,7 @@ import {
   currentInstruction,
   FINISH_LABEL,
   placeCoach,
+  placeCoachCorner,
   progressLabel,
   type Box,
   type TutorialState,
@@ -57,6 +58,20 @@ function visibleBox(el: HTMLElement, root: HTMLElement): Box | null {
   return { left, top, width: right - left, height: bottom - top }
 }
 
+/**
+ * 그래프가 그려지는 곳: 작업 공간 안에서 가장 큰 canvas. 그래프 화면의 오른쪽 목록은 canvas 밖이라
+ * 이 영역의 위쪽 구석에 두면 목록도, 노드·연결도 가리지 않는다. 없으면 null
+ */
+function graphArea(root: HTMLElement): DOMRect | null {
+  let best: DOMRect | null = null
+  for (const c of root.querySelectorAll('canvas')) {
+    const r = c.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0 && (!best || r.width * r.height > best.width * best.height))
+      best = r
+  }
+  return best
+}
+
 interface Layout {
   target: Box | null
   area: Box | null
@@ -96,7 +111,7 @@ export function TutorialCoach({ state, root, onFinish }: Props) {
       const box = boxRef.current?.getBoundingClientRect()
       const next: Layout = {
         target: el ? visibleBox(el, root) : null,
-        area: toBox(root.getBoundingClientRect()),
+        area: toBox((state.phase === 'review' && graphArea(root)) || root.getBoundingClientRect()),
         size: box ? { width: box.width, height: box.height } : null,
       }
       setLayout((prev) =>
@@ -116,7 +131,13 @@ export function TutorialCoach({ state, root, onFinish }: Props) {
 
   const spoken = [progress, after, instruction].filter(Boolean).join(' ')
   const highlight = showBox && target !== null ? layout.target : null
-  const pos = layout.area && layout.size ? placeCoach(highlight, layout.size, layout.area) : null
+  // 그래프를 보는 동안은 노드·연결을 가리지 않게 위쪽 구석에 둔다
+  const pos =
+    layout.area && layout.size
+      ? state.phase === 'review'
+        ? placeCoachCorner(layout.size, layout.area)
+        : placeCoach(highlight, layout.size, layout.area)
+      : null
 
   return (
     <>
@@ -139,6 +160,7 @@ export function TutorialCoach({ state, root, onFinish }: Props) {
         <div
           ref={boxRef}
           className={styles.box}
+          data-corner={state.phase === 'review' || undefined}
           data-placed={pos ? true : undefined}
           style={pos ? { left: pos.left, top: pos.top } : undefined}
         >

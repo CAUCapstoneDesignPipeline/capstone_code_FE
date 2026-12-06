@@ -222,6 +222,21 @@ export function placeCoach(
   return best
 }
 
+/**
+ * 그래프를 보는 동안(review)의 안내 상자 자리: area(그래프가 그려지는 곳)의 오른쪽 위 구석.
+ * 그래프는 노드·연결을 가운데에 모으고, 도구 막대는 왼쪽 위, 확대 막대는 왼쪽 아래, 범례는 오른쪽 아래에 둔다
+ */
+export function placeCoachCorner(
+  size: { width: number; height: number },
+  area: Box,
+  margin = 16,
+): { left: number; top: number } {
+  return {
+    left: Math.max(area.left, area.left + area.width - size.width - margin),
+    top: area.top + margin,
+  }
+}
+
 /** 진행 표시 "2 / 4". 시작 화면에서는 아직 시작하지 않았으므로 null */
 export function progressLabel(state: TutorialState): string | null {
   if (state.phase === 'intro' || state.phase === 'closed') return null

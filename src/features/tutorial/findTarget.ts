@@ -47,3 +47,24 @@ export const findTutorialTarget: FindTutorialTarget = (root, target) => {
   )
   return [...answers].find((b) => text(b).trim() === CONFUSED_LABEL) ?? null
 }
+
+/**
+ * 예시 작업 공간에서 누를 수 없게 하는 단추: 서버에 쓰는 동작을 여는 것들.
+ * 계정 메뉴(탈퇴·로그아웃·내보내기·연결 관리·튜토리얼 다시 보기), 사이드바의 가져오기·폴더 연결·새 주제·새 노트,
+ * 편집기의 노트 메뉴(삭제)와 주제 바꾸기
+ */
+export function isTutorialBlockedControl(el: Element): boolean {
+  const button = el.closest('button')
+  if (!button) return false
+  const label = button.getAttribute('aria-label') ?? ''
+  const name = text(button).trim()
+  return (
+    label.startsWith('계정') ||
+    label === '새 주제' ||
+    label === '새 노트' ||
+    label === '노트 메뉴' ||
+    name === '가져오기' ||
+    name === '폴더 연결' ||
+    button.closest('nav[aria-label="노트 위치"]') !== null
+  )
+}

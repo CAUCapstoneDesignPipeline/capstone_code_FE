@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
   type CSSProperties,
+  type SyntheticEvent,
 } from 'react'
 import type { RecommendationEvidence } from '../../api'
 import { ToastProvider } from '../../components/Toast'
@@ -29,6 +30,8 @@ import {
   tutorialNoteForTarget,
   type TutorialState,
 } from './tutorialData'
+import { isTutorialBlockedControl } from './findTarget'
+import { TutorialReplayContext } from './tutorialGate'
 import { createTutorialQueryClient } from './tutorialQueryClient'
 import { createTutorialTransport, type TutorialTransport } from './tutorialTransport'
 import type { ExampleWorkspaceProps, TutorialEvent, TutorialTarget } from './types'
@@ -81,13 +84,40 @@ export function ExampleWorkspace({ onEvent, activeTarget }: ExampleWorkspaceProp
         <div className={styles.toastScope}>
           <ToastProvider>
             <InsertBridgeContext.Provider value={session.bridge}>
-              <Workspace state={session.state} emit={session.emit} activeTarget={activeTarget} />
+              {/* 예시 작업 공간 안에서는 튜토리얼 다시 보기를 두지 않는다 */}
+              <TutorialReplayContext.Provider value={null}>
+                <Workspace state={session.state} emit={session.emit} activeTarget={activeTarget} />
+              </TutorialReplayContext.Provider>
             </InsertBridgeContext.Provider>
           </ToastProvider>
         </div>
       </AuthContext.Provider>
     </QueryClientProvider>
   )
+}
+
+/** 막은 단추를 누름: 그 조각에 닿지 않게 한다 (inert를 붙이기 전의 누름과 키보드 누름도 여기서 막는다) */
+function blockControl(e: SyntheticEvent) {
+  if (e.target instanceof Element && isTutorialBlockedControl(e.target)) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
+
+/** 사이드바의 주제·노트 메뉴(이름 변경, 하위 주제, 순서, 이동, 삭제)는 열지 않는다 */
+function blockMenu(e: SyntheticEvent) {
+  if (e.target instanceof Element && e.target.closest('nav[aria-label="주제와 노트"]')) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
+
+/** 사이드바의 노트를 끌어 다른 주제로 옮기지 않는다. 추천 카드 끌기는 패널에서 시작하므로 그대로다 */
+function blockNoteDrag(e: SyntheticEvent) {
+  if (e.target instanceof Element && e.target.closest('nav[aria-label="주제와 노트"]')) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
 }
 
 type Emitter = ReturnType<typeof createEmitter>
@@ -134,12 +164,16 @@ function Workspace({
     if (!viaEvidence) setPanelNoteId(noteId)
   }
 
-  // 단계가 바뀌면 그 단계의 동작을 할 수 있게 패널(필요하면 편집기도)이 볼 노트를 맞춘다 (렌더 중 조정)
-  const [appliedTarget, setAppliedTarget] = useState(activeTarget)
-  if (activeTarget !== appliedTarget) {
-    setAppliedTarget(activeTarget)
+  // 단계가 처음 시작될 때 한 번만, 그 단계의 동작을 할 수 있게 패널(필요하면 편집기도)이 볼 노트를 맞춘다 (렌더 중 조정).
+  // 같은 단계로 다시 그려지거나 activeTarget이 잠깐 바뀌었다 돌아와도 다시 옮기지 않는다
+  const [startedTargets, setStartedTargets] = useState<ReadonlySet<TutorialTarget>>(
+    () => new Set(activeTarget ? [activeTarget] : []),
+  )
+  if (activeTarget && !startedTargets.has(activeTarget)) {
+    setStartedTargets(new Set([...startedTargets, activeTarget]))
     const noteId = tutorialNoteForTarget(state, activeTarget, graphOpen ? null : selectedNoteId)
-    if (noteId) showNote(noteId)
+    if (noteId && noteId !== selectedNoteId) showNote(noteId)
+    else if (noteId) setPanelNoteId(noteId)
   }
 
   /** 추천 카드의 근거: 그 노트를 열고 문장을 강조한다. 패널은 원래 노트의 추천을 그대로 보인다 */
@@ -161,8 +195,28 @@ function Workspace({
     emit.emit({ kind: 'graph-opened' })
   }
 
+  // 서버에 쓰는 동작(계정 메뉴, 가져오기·새 주제·새 노트, 주제·노트 메뉴, 노트 끌어 옮기기)은 열지 않는다.
+  // 훅을 거치는 쓰기는 QueryClient가 이미 막지만, 누르면 끝나지 않는 채로 남으므로 처음부터 누를 수 없게 한다
+  const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    if (!root) return
+    const mark = () => {
+      for (const button of root.querySelectorAll('button')) {
+        if (isTutorialBlockedControl(button) && !button.inert) button.inert = true
+      }
+    }
+    mark()
+    const observer = new MutationObserver(mark)
+    observer.observe(root, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [root])
+
   return (
     <div
+      ref={setRoot}
+      onClickCapture={blockControl}
+      onContextMenuCapture={blockMenu}
+      onDragStartCapture={blockNoteDrag}
       className={[styles.workspace, graphOpen && styles.graphOpen].filter(Boolean).join(' ')}
       style={
         {
@@ -200,7 +254,7 @@ function Workspace({
               evidenceRequest?.evidence.noteId === selectedNoteId ? evidenceRequest : null
             }
             onCreateNote={noop}
-            onCreateTopic={() => setAddingTopic(true)}
+            onCreateTopic={noop}
             onNoteGone={noop}
             onOpenNote={showNote}
             onOpenReminderSource={openGraphEvidence}

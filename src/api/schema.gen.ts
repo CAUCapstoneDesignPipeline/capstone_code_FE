@@ -592,6 +592,7 @@ export interface paths {
          *     앱은 시작할 때와 창에 다시 초점이 올 때 읽는다. 공개 GET /capabilities와는 별개다.
          *     선택 필드 analogyEnabled(비슷한 개념 추천, docs #55, 제안)와 reminderEnabled(전에 배운 내용 알림, docs #59, 제안)만 계정에 따라 다르다. 각각 기능 플래그 analogy·reminder가 이 계정에 켜져 있을 때만 오고, 꺼져 있으면 응답은 이전과 같다.
          *     선택 필드 connectionsHomeEnabled·folderLinkEnabled(docs #63, 제안)도 같은 방식이다. 기능 플래그 connections_home·folder_link가 이 계정에 켜져 있을 때만 온다.
+         *     선택 필드 loginTutorialEnabled(로그인 튜토리얼, docs #71, 제안)도 같은 방식이다. 기능 플래그 login_tutorial이 이 계정에 켜져 있을 때만 온다.
          *     선택 필드 conversionEnabled(docs #63, 제안)는 계정이 아니라 서버 설정을 따른다. 파일 변환을 시작할 수 있는 서버에서만 온다.
          */
         get: operations["getFeatures"];
@@ -1052,7 +1053,7 @@ export interface paths {
         };
         /**
          * 추천 작업 결과 조회 (polling)
-         * @description status가 pending이면 아직 만드는 중이고, completed면 끝났다. completed가 되면 FE는 polling을 멈춘다.
+         * @description status가 pending이면 아직 만드는 중이고, completed면 끝났다. completed가 되면 FE는 polling을 멈춘다. 선택 필드 analogyStatus가 pending인 동안만 예외로 이어 간다(아래).
          *     completed이면 outcome으로 끝난 이유를 구분한다(11/4 결정, BE #74):
          *     - RECOMMENDED: 추천이 1개 이상 있다.
          *     - NO_RECOMMENDATIONS: 정상 분석 뒤 보여 줄 추천이 없다. 보류·기각만 나온 경우와 연속 대체 상한으로 이어 실행하지 않은 경우를 포함한다.
@@ -1069,6 +1070,9 @@ export interface paths {
          *     끝난 작업은 페이지가 지워질 때까지 보관한다. 페이지를 지우면 함께 지워져 404다 (BE 결정 11/11, 팀 회의 확인 전).
          *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 위 5개 뒤에 kind=analogy인 추천이 따로 최대 3개 더 온다(가장 새 것부터). outcome은 두 종류를 합쳐 정한다.
          *     비슷한 개념 흐름이 실패하거나 건너뛰어도 outcome은 RECOMMENDATION_FAILED가 되지 않는다. 꺼져 있으면 kind=analogy인 추천은 오지 않고 outcome도 이전처럼 정한다(api/rules.md "비슷한 개념 추천").
+         *     completed는 일반 결과의 게시를 뜻하고 비슷한 개념 추천은 그 뒤에 따로 게시된다(docs #69, 제안). 그래서 completed 직후에는 kind=analogy인 추천이 아직 없을 수 있다.
+         *     선택 필드 analogyStatus가 pending이면 FE는 비슷한 개념 구역에만 대기 표시를 두고 completed 뒤에도 이 조회를 이어 간다.
+         *     pending이 아니게 되면(completed가 되거나 필드가 없어지면) 조회를 멈추고 GET /recommendations와 GET /graph/bridges를 다시 받는다. 필드가 없으면 지금처럼 completed에서 멈춘다.
          */
         get: operations["getRecommendationJob"];
         put?: never;
@@ -1433,6 +1437,7 @@ export interface paths {
          *     실패한 작업은 failureCode와, completed가 false인 마지막 단계로 어디서 멈췄는지 본다.
          *     jobId가 정규 UUID가 아니면 400, 없는 작업이면 404다. 지운 노트의 작업도 없는 작업과 같게 404다(docs #63 제안으로 행이 남게 돼도 같다). 응답은 Cache-Control: no-store다.
          *     비슷한 개념 추천 흐름(docs #55, 제안)을 따져 본 작업에는 선택 필드 analogy가 온다. 그 흐름의 실패는 작업의 status·failureCode를 바꾸지 않고 여기에만 남는다.
+         *     그 흐름은 작업이 succeeded가 된 뒤에 따로 돈다(docs #69, 제안). succeeded인 작업의 analogy.status가 queued·running일 수 있다.
          */
         get: operations["getDeveloperAnalysisJob"];
         put?: never;
@@ -1495,7 +1500,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial) */
                 key: string;
             };
             cookie?: never;
@@ -1511,6 +1516,7 @@ export interface paths {
          *     그래서 enabled만 보내 켜면 언제나 개발자 계정에만 켜지고, 전체로 넓히려면 켤 때마다 audience=all을 함께 보낸다.
          *     audience가 허용 값이 아니거나 analogy·reminder가 아닌 key에 audience를 보내면 400(field=audience, reason=invalid)이다. 없는 key는 audience를 함께 보내도 404가 먼저다.
          *     connections_home과 folder_link(연결한 노트, docs #63 제안)도 analogy·reminder와 같은 규칙으로 audience를 받는다.
+         *     login_tutorial(로그인 튜토리얼, docs #71 제안)도 같은 규칙으로 audience를 받는다.
          */
         put: operations["setDeveloperFeature"];
         post?: never;
@@ -2485,6 +2491,19 @@ export interface components {
             outcome: "RECOMMENDED" | "NO_RECOMMENDATIONS" | "RECOMMENDATION_FAILED" | null;
             /** @description completed일 때만 채운다. pending이면 빈 배열 */
             recommendations: components["schemas"]["Recommendation"][];
+            /**
+             * @description 선택. 비슷한 개념 추천의 진행 상태 (docs #69, 팀 확인 전 제안). status=completed는 일반 결과의 게시를 뜻하고, 비슷한 개념 카드는 그 뒤에 따로 게시된다.
+             *     pending: 이 작업의 추천 실행이 기다리거나 돌고 있다. kind=analogy인 카드가 더 올 수 있다.
+             *     completed: 추천 실행이 끝났다. 카드가 나왔든 안 나왔든(건너뜀·실패·버림 포함) 같은 값이다. recommendations와 GET /recommendations에 그 결과가 들어 있다.
+             *     필드가 없으면 이 작업에 추천 실행이 없다. 그 기능이 이 사용자에게 꺼져 있거나(실행 기록이 남아 있어도 같다), status가 pending이거나,
+             *     작업이 실패·취소됐거나, 이 필드를 주지 않는 서버다. FE는 필드가 없으면 대기 표시를 두지 않고 지금처럼 completed에서 조회를 멈춘다.
+             *     조회한 작업 자신의 실행을 따르므로 예전 작업을 조회해도 값이 정해진다. 그 노트가 다시 분석돼 버려진 실행도 completed다.
+             *     더 새 저장으로 대체된 작업은 status와 같이 이어 실행 작업의 값을 따른다.
+             *     기존 필드의 모양은 그대로다. 그 기능이 꺼진 계정은 값도 이전과 같다. 켜진 계정은 완료 시점(status=completed, completedAt)이 일반 결과의 게시로 당겨지고,
+             *     그때 recommendations에 이번 실행의 비슷한 개념 카드가 아직 없을 수 있다. outcome은 조회 시점의 recommendations로 정하므로 pending인 동안 NO_RECOMMENDATIONS였다가 카드가 게시되면 RECOMMENDED가 될 수 있다.
+             * @enum {string}
+             */
+            analogyStatus?: "pending" | "completed";
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2907,12 +2926,14 @@ export interface components {
             /** @description 작업에 넣은 노트(analysis_snapshot), noteId 순 */
             inputs: components["schemas"]["DeveloperAnalysisInput"][];
             results: components["schemas"]["DeveloperAnalysisResults"];
-            /** @description 비슷한 개념 추천 흐름의 실행 기록 (docs #55, 제안). 그 기능이 노트 소유자에게 켜져 있어 흐름을 따져 본 작업에만 온다 */
+            /** @description 비슷한 개념 추천 흐름의 실행 기록 (docs #55, 제안). 일반 결과를 게시할 때 그 기능이 노트 소유자에게 켜져 있던 작업에만 온다. docs #69 뒤로 만든 작업은 실패·취소·대체로 끝났으면 없다(그 전의 작업에는 partial·SUPERSEDED 기록이 남아 있다) (docs #69, 제안) */
             analogy?: components["schemas"]["DeveloperAnalogyRun"];
         };
         /**
          * @description 분석 작업 하나에서 비슷한 개념 추천 흐름이 어떻게 끝났는지 (docs #55, 팀 확인 전 제안). 문단·근거·카드 내용은 주지 않는다.
          *     이 흐름의 결과는 작업의 status·failureCode를 바꾸지 않는다. AI 호출은 stages에 다른 단계와 함께 보인다.
+         *     흐름은 작업이 일반 결과를 게시한 뒤 추천 전용 줄에서 따로 돈다(docs #69, 제안). 끝나기 전에는 status가 queued·running이고,
+         *     그때 reason은 null, queries·candidates·attempts·cards·durationMs와 feedback의 세 값은 0, inputTokens·outputTokens는 없다. 값은 끝날 때 채운다.
          * @example {
          *       "status": "partial",
          *       "reason": "TIMEOUT",
@@ -2932,19 +2953,25 @@ export interface components {
          */
         DeveloperAnalogyRun: {
             /**
-             * @description completed: 끝까지 돌았다(카드가 0장이어도).
-             *     partial: 시간이 다 되거나 오류가 나거나 다른 분석 작업에 양보해 도중에 멈췄다. 그때까지 검사를 통과한 카드는 저장했다(작업이 대체된 SUPERSEDED만 저장하지 않는다).
+             * @description queued: 줄에서 차례를 기다린다 (docs #69, 제안).
+             *     running: 추천 worker가 돌리고 있다 (docs #69, 제안). worker가 주기적으로 남기는 살아 있다는 표시가 끊기면(서버 재시작 등) queued로 돌아간다.
+             *     completed: 끝까지 돌았다(카드가 0장이어도).
+             *     partial: 시간이 다 되거나 오류가 나 도중에 멈췄거나, 낡은 결과라 카드를 버렸다(SUPERSEDED). 그때까지 검사를 통과한 카드는 저장했다(SUPERSEDED만 저장하지 않는다).
              *     skipped: 시작하지 않았다.
              *     failed: 시작했지만 오류로 카드 없이 끝났다.
              * @enum {string}
              */
-            status: "completed" | "partial" | "skipped" | "failed";
+            status: "queued" | "running" | "completed" | "partial" | "skipped" | "failed";
             /**
-             * @description completed면 null. 그 밖에는 이유 코드.
-             *     skipped: TIME_BUDGET(남은 시간 부족) · AI_UNAVAILABLE(AI가 꺼져 있거나 준비되지 않음) · NO_PARAGRAPHS(질의할 문단 없음) · NO_CANDIDATES(다른 주제의 색인된 문단 없음) · CARD_LIMIT(답 대기 카드가 이미 3장) · YIELDED(다른 분석 작업이 기다리고 있어 시작하지 않음).
+             * @description completed·queued·running이면 null. 그 밖에는 이유 코드.
+             *     skipped: AI_UNAVAILABLE(AI가 꺼져 있거나 준비되지 않음) · NO_PARAGRAPHS(질의할 문단 없음) · NO_CANDIDATES(다른 주제의 색인된 문단 없음) · CARD_LIMIT(답 대기 카드가 이미 3장)
+             *     · SUPERSEDED(기다리는 동안 그 노트의 더 새 분석 작업이 성공해 일반 결과를 게시해 시작하지 않음, docs #69) · DISABLED(기다리는 동안 그 기능이 노트 소유자에게 꺼짐, docs #69).
              *     partial·failed: 분석 작업의 failureCode와 같은 코드(TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL).
-             *     partial에는 YIELDED(도는 중에 다른 분석 작업이 생겨 멈춤) · SUPERSEDED(이 분석 작업이 대체되거나 취소돼 멈춤. 이 작업의 카드는 게시되지 않아 cards는 0)도 온다.
+             *     partial에는 SUPERSEDED도 온다. 돌던 중이나 카드를 게시하기 직전에 그 노트의 더 새 분석 작업이 완료된 것을 알아 카드를 버린 경우이고 cards는 0이다.
              *     INPUT_LIMIT은 견줄 후보 문단 수가 BE의 안전 상한(시작값 20,000개)을 넘어 가상 대응을 부르기 전에 멈춘 경우에도 온다(failed).
+             *     failed의 INTERNAL은 살아 있다는 표시가 끊겨 대기로 되돌린 횟수가 상한을 넘은 경우에도 온다(docs #69).
+             *     docs #69부터 새로 생기지 않고 과거 기록에만 남은 값: YIELDED(다른 분석 작업에 양보. 시작하지 않았으면 skipped, 도는 중이면 partial) · TIME_BUDGET(작업 마감까지 남은 시간 부족, skipped)
+             *     · 분석 작업이 대체되거나 취소돼 멈춘 partial의 SUPERSEDED.
              */
             reason: string | null;
             /** @description 질의로 쓴 문단 수 */
@@ -2955,7 +2982,7 @@ export interface components {
             attempts: number;
             /** @description 검사를 통과해 저장한 카드 수 */
             cards: number;
-            /** @description 흐름이 쓴 시간. skipped면 0 */
+            /** @description 흐름이 쓴 시간. 줄에서 기다린 시간은 넣지 않는다. 일반 분석 때문에 임베딩 차례를 기다린 시간은 들어가므로 300000을 넘을 수 있다. skipped·queued·running이면 0 */
             durationMs: number;
             /** @description AI가 알려 준 LLM 입력 토큰 합. 알 수 없으면 필드가 없다 */
             inputTokens?: number;
@@ -3052,6 +3079,12 @@ export interface components {
              */
             folderLinkEnabled?: boolean;
             /**
+             * @description 로그인 튜토리얼(기능 플래그 login_tutorial, docs #71, 팀 확인 전 제안)이 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다:
+             *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. 서버는 이 값으로 다른 응답을 바꾸지 않는다
+             */
+            loginTutorialEnabled?: boolean;
+            /**
              * @description 이 서버에서 파일 변환(POST /source-files → POST /conversions)을 시작할 수 있다 (docs #63, 팀 확인 전 제안).
              *     서버 설정이 켜져 있고 저장소·한도·변환 엔진이 갖춰졌을 때만 true로 오고, 아니면 필드가 없다(앱은 없으면 false로 보고 PDF 가져오기 입구를 숨긴다).
              *     POST /conversions가 503 CONVERSION_UNAVAILABLE을 내지 않는 조건과 같다. 기능 플래그가 아니라 서버 설정이며 모든 계정에 같다. 운영 서버는 꺼져 있다
@@ -3088,7 +3121,7 @@ export interface components {
             enabled: boolean;
             /**
              * @description 켜졌을 때 적용되는 범위 (docs #55, 팀 확인 전 제안). developers는 개발자 계정만, all은 모든 사용자다.
-             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
+             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link, docs #71 제안의 login_tutorial)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
              *     enabled=false면 꺼짐, enabled=true + developers면 개발자 계정만, enabled=true + all이면 전체다. 꺼져 있는 동안의 값은 늘 developers다(끌 때 되돌린다)
              * @enum {string}
              */
@@ -3110,7 +3143,7 @@ export interface components {
         DeveloperFeatureUpdate: {
             enabled: boolean;
             /**
-             * @description 선택. analogy·reminder·connections_home·folder_link에만 보낼 수 있다(docs #55·#59·#63, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
+             * @description 선택. analogy·reminder·connections_home·folder_link·login_tutorial에만 보낼 수 있다(docs #55·#59·#63·#71, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
              * @enum {string}
              */
             audience?: "all" | "developers";
@@ -6512,7 +6545,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial) */
                 key: string;
             };
             cookie?: never;

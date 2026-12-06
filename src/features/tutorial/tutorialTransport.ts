@@ -7,6 +7,7 @@ import {
   type RequestInterceptor,
 } from '../../api/client'
 import type { Note, NoteUpdate, RecommendationJob, Topic, TopicUpdate } from '../../api'
+import { escapeMarkdown } from '../../lib/insertedKnowledge'
 import type { RecommendationAnswer } from '../../lib/recommendations'
 import {
   hasTutorialId,
@@ -59,6 +60,11 @@ function chatStream(): Response {
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
 }
 
+/** 본문에 결론이 들었는지. 넣은 블록은 마크다운 특수문자를 이스케이프하므로(O\_DIRECT) 둘 다 본다 */
+function hasConclusion(body: string | undefined, conclusion: string): boolean {
+  return !!body && (body.includes(conclusion) || body.includes(escapeMarkdown(conclusion)))
+}
+
 /** 노트의 추천 작업 id (노트마다 하나) */
 const jobIdOf = (noteId: string) => `${TUTORIAL_ID_PREFIX}4${noteId.slice(-11)}`
 
@@ -105,7 +111,8 @@ export function createTutorialTransport(
     const r = TUTORIAL_CARDS.find((c) => c.card === card)!.recommendation
     // 넣기에서 온 '이해함': 근거 노트 중 하나가 저장됐고 그 본문에 결론이 들어 있다 ('이해함' 버튼만 누른 것과 가른다)
     const inserted = [r.evidenceA.noteId, r.evidenceB.noteId].some(
-      (noteId) => savedNotes.has(noteId) && state.notes.get(noteId)?.body.includes(r.conclusion),
+      (noteId) =>
+        savedNotes.has(noteId) && hasConclusion(state.notes.get(noteId)?.body, r.conclusion),
     )
     if (action === 'understood' && inserted) emit({ kind: 'card-inserted', card })
     if (action === 'confused') openChat(card)

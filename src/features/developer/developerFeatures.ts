@@ -107,12 +107,14 @@ export function featureSwitchesReducer(
 export type AudienceLevel = 'off' | 'developers' | 'all'
 export type AnalogyLevel = AudienceLevel
 
-/** 세 단계를 가진 플래그 둘의 화면 이름 (기존 "전체 그래프 v2"처럼 기능 이름 하나) */
+/** 세 단계를 가진 플래그의 화면 이름 (기존 "전체 그래프 v2"처럼 기능 이름 하나) */
 export const ANALOGY_FEATURE_LABEL = '비슷한 개념 추천'
 export const REMINDER_FEATURE_LABEL = '전에 배운 내용 알림'
 /** 찾은 연결 첫 화면과 폴더 연결 (docs #63, 팀 확인 전 제안). 같은 세 단계를 따로 켜고 끈다 */
 export const CONNECTIONS_HOME_FEATURE_LABEL = '찾은 연결 첫 화면'
 export const FOLDER_LINK_FEATURE_LABEL = '폴더 연결'
+/** 로그인 직후 예시 작업 공간 (FE #168, 팀 확인 전 제안). 같은 세 단계다 */
+export const LOGIN_TUTORIAL_FEATURE_LABEL = '로그인 튜토리얼'
 
 /** 단계를 고르는 버튼의 글. 이 순서로 보인다 */
 export const AUDIENCE_LEVELS: readonly { level: AudienceLevel; label: string }[] = [
@@ -208,6 +210,7 @@ export const AUDIENCE_FEATURES: Record<AudienceFeatureKey, { label: string; allW
     reminder: { label: REMINDER_FEATURE_LABEL },
     connections_home: { label: CONNECTIONS_HOME_FEATURE_LABEL },
     folder_link: { label: FOLDER_LINK_FEATURE_LABEL },
+    login_tutorial: { label: LOGIN_TUTORIAL_FEATURE_LABEL },
   }
 
 /** 세 단계 줄의 순서 (서버 목록의 순서와 같다) */
@@ -258,6 +261,18 @@ export function folderLinkConfirmText(level: AudienceLevel): string {
   return `모든 사용자에게 ${label}이 보입니다. 전체로 켤까요?`
 }
 
+/** 로그인 튜토리얼을 바꿀 때. 끄면 로그인 직후 예시 작업 공간이 열리지 않고 계정 메뉴의 다시 보기도 사라진다 */
+export function loginTutorialConfirmText(level: AudienceLevel): string {
+  const label = LOGIN_TUTORIAL_FEATURE_LABEL
+  if (level === 'off') {
+    return `모든 사용자에게서 ${label}이 사라지고 계정 메뉴의 다시 보기도 없어집니다. 끌까요?`
+  }
+  if (level === 'developers') {
+    return `개발자 계정에만 ${label}이 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
+  }
+  return `모든 사용자에게 ${label}이 보입니다. 전체로 켤까요?`
+}
+
 export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLevel): string {
   switch (key) {
     case 'analogy':
@@ -268,6 +283,8 @@ export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLeve
       return connectionsHomeConfirmText(level)
     case 'folder_link':
       return folderLinkConfirmText(level)
+    case 'login_tutorial':
+      return loginTutorialConfirmText(level)
   }
 }
 
