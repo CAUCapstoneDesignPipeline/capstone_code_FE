@@ -5,6 +5,7 @@ import { setDeveloperFeature, type DeveloperFeature } from '../../api/features'
 import { DeveloperFeaturesView, type AnalogyControls } from './DeveloperFeatureSettings'
 import {
   ANALOGY_ALL_WARNING,
+  CONVERT_HANDWRITING_ALL_WARNING,
   analogyConfirmText,
   analogyLevelOf,
   analogyLevelReducer,
@@ -626,5 +627,81 @@ describe('찾은 연결 첫 화면·폴더 연결 세 단계 (docs #63)', () => 
     )
     expect(audienceConfirmText('folder_link', 'off')).toContain('읽기 전용으로 남습니다')
     expect(audienceConfirmText('analogy', 'all')).toBe(analogyConfirmText('all'))
+  })
+})
+
+const findOff: DeveloperFeature = { ...analogyOff, key: 'in_note_find' }
+const handwritingOff: DeveloperFeature = { ...analogyOff, key: 'convert_handwriting' }
+
+describe('노트 안에서 찾기·필기 PDF 변환 세 단계 (docs #73)', () => {
+  function newView(features: DeveloperFeature[], withControls = true) {
+    return renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff, analogyOff, reminderOff, tutorialOff, ...features]}
+        loading={false}
+        loadError={null}
+        states={initialFeatureSwitches}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        analogy={noop}
+        reminder={noop}
+        loginTutorial={noop}
+        {...(withControls && { inNoteFind: noop, convertHandwriting: noop })}
+      />,
+    )
+  }
+
+  it('서버가 두 행을 주면 로그인 튜토리얼 줄 아래에 두 줄을 이 순서로 그린다', () => {
+    const html = newView([findOff, handwritingOff])
+    expect(html).toContain('id="developer-feature-in-note-find"')
+    expect(html).toContain('id="developer-feature-convert-handwriting"')
+    expect(html.indexOf('로그인 튜토리얼')).toBeLessThan(html.indexOf('노트 안에서 찾기'))
+    expect(html.indexOf('노트 안에서 찾기')).toBeLessThan(html.indexOf('필기 PDF 변환'))
+  })
+
+  it('행이 없거나 컨트롤이 없으면 그리지 않아 화면이 지금과 같다', () => {
+    const before = newView([], false)
+    expect(newView([])).toBe(before)
+    expect(newView([findOff, handwritingOff], false)).toBe(before)
+    expect(before).not.toContain('필기 PDF 변환')
+    expect(before).not.toContain('노트 안에서 찾기')
+  })
+
+  it('필기 PDF 변환은 전체 단계 곁에 외부 전송과 비용 경고를 늘 보이고, 노트 안에서 찾기는 경고가 없다', () => {
+    const html = newView([findOff, handwritingOff])
+    expect(html).toContain(CONVERT_HANDWRITING_ALL_WARNING)
+    expect(html).toContain('외부 모델 회사로 전송되고 비용이 듭니다')
+    expect(html.match(/외부 모델 회사로 전송/g)).toHaveLength(1)
+    expect(html).toContain('aria-describedby="developer-feature-convert-handwriting-warning"')
+    expect(html).not.toContain('developer-feature-in-note-find-warning')
+  })
+
+  it('흐름은 다른 줄과 따로 돈다', () => {
+    const asked = audienceLevelsReducer(initialAudienceLevelStates, {
+      key: 'convert_handwriting',
+      action: { type: 'request', level: 'all' },
+    })
+    expect(asked.convert_handwriting.confirming).toBe('all')
+    expect(asked.in_note_find).toBe(initialAudienceLevelStates.in_note_find)
+    expect(asked.login_tutorial).toBe(initialAudienceLevelStates.login_tutorial)
+  })
+
+  it('확인 문구가 단계마다 다르고 필기 PDF 변환을 전체로 켤 때 경고를 말한다', () => {
+    expect(audienceConfirmText('in_note_find', 'off')).toContain('브라우저의 찾기')
+    expect(audienceConfirmText('in_note_find', 'developers')).toContain(
+      '개발자 계정에만 노트 안에서 찾기가 보입니다',
+    )
+    expect(audienceConfirmText('in_note_find', 'all')).toContain('전체로 켤까요?')
+    expect(audienceConfirmText('convert_handwriting', 'off')).toContain('이미 시작한 변환은')
+    expect(audienceConfirmText('convert_handwriting', 'developers')).toContain(
+      '개발자 계정에만 필기 PDF 변환이 보입니다',
+    )
+    const all = audienceConfirmText('convert_handwriting', 'all')
+    expect(all).toContain(CONVERT_HANDWRITING_ALL_WARNING)
+    expect(all).toContain('전체로 켤까요?')
+    expect(audienceConfirmText('convert_handwriting', 'developers')).not.toContain(
+      CONVERT_HANDWRITING_ALL_WARNING,
+    )
   })
 })

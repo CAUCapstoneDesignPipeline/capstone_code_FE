@@ -179,7 +179,9 @@ async function send<T>(
   token: string | null,
 ): Promise<T> {
   const headers: Record<string, string> = {
-    Accept: blob ? 'application/zip, application/json' : 'application/json',
+    Accept: blob
+      ? 'application/zip, application/octet-stream, application/json'
+      : 'application/json',
   }
   // FormData(파일 올리기)는 브라우저가 boundary를 붙인 Content-Type을 정하게 둔다
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData

@@ -82,7 +82,7 @@ describe('PDF 고르기', () => {
   it('손글씨·스캔본 미지원, 한도, 외부 전송 안내를 먼저 보이고 회사·모델 이름은 적지 않는다', () => {
     const out = view(null)
     expect(out).toContain('손글씨나 스캔한 PDF는 글자를 읽지 못해 지원하지 않습니다.')
-    expect(out).toContain('10MB와 20쪽까지')
+    expect(out).toContain('30MB와 60쪽까지')
     expect(out).toContain(PDF_SEND_NOTICE)
     expect(out).toContain('외부 AI 모델 제공 회사로 전송됩니다')
     expect(out).not.toMatch(/Anthropic|OpenAI|Claude|GPT|Gemini/i)

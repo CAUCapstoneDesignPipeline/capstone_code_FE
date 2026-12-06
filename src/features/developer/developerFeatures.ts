@@ -99,9 +99,9 @@ export function featureSwitchesReducer(
   return next === states[key] ? states : { ...states, [key]: next }
 }
 
-// 비슷한 개념 추천(analogy, docs #55 제안)과 전에 배운 내용 알림(reminder, docs #59 제안)은 켜고 끄는 스위치가 아니라
+// 비슷한 개념 추천(analogy, docs #55 제안)·전에 배운 내용 알림(reminder, docs #59 제안) 같은 플래그는 켜고 끄는 스위치가 아니라
 // 꺼짐 · 개발자 계정만 · 전체의 세 단계다. 단계를 고르면 스위치처럼 확인 창을 거쳐 저장하고,
-// 화면은 서버 값을 그대로 보인다 (낙관적 갱신 없음). 두 플래그는 같은 흐름을 쓰고 따로 켜고 끈다.
+// 화면은 서버 값을 그대로 보인다 (낙관적 갱신 없음). 이 플래그들은 같은 흐름을 쓰고 따로 켜고 끈다.
 
 /** 꺼짐 · 개발자 계정만 · 전체. 서버는 enabled와 audience 둘로 저장한다 */
 export type AudienceLevel = 'off' | 'developers' | 'all'
@@ -115,6 +115,9 @@ export const CONNECTIONS_HOME_FEATURE_LABEL = '찾은 연결 첫 화면'
 export const FOLDER_LINK_FEATURE_LABEL = '폴더 연결'
 /** 로그인 직후 예시 작업 공간 (FE #168, 팀 확인 전 제안). 같은 세 단계다 */
 export const LOGIN_TUTORIAL_FEATURE_LABEL = '로그인 튜토리얼'
+/** 노트 안에서 찾기(in_note_find)와 필기 PDF 변환(convert_handwriting) (docs #73, 팀 확인 전 제안). 같은 세 단계를 따로 켜고 끈다 */
+export const IN_NOTE_FIND_FEATURE_LABEL = '노트 안에서 찾기'
+export const CONVERT_HANDWRITING_FEATURE_LABEL = '필기 PDF 변환'
 
 /** 단계를 고르는 버튼의 글. 이 순서로 보인다 */
 export const AUDIENCE_LEVELS: readonly { level: AudienceLevel; label: string }[] = [
@@ -126,6 +129,10 @@ export const AUDIENCE_LEVELS: readonly { level: AudienceLevel; label: string }[]
 /** 전체로 켜면 남는 것 (제안서 5.6). 전체 단계 곁에 늘 보이고 확인 창에도 같은 뜻을 쓴다 */
 export const ANALOGY_ALL_WARNING =
   '전체로 켜면 다른 사용자의 노트에 되돌릴 수 없는 인용 블록이 남을 수 있습니다.'
+
+/** 필기 PDF 변환을 전체로 켜면 남는 것 (docs #73 "외부 전송 안내"·"비용"). 전체 단계 곁에 늘 보이고 확인 창에도 같은 뜻을 쓴다 */
+export const CONVERT_HANDWRITING_ALL_WARNING =
+  '전체로 켜면 사용자가 올린 쪽 이미지가 외부 모델 회사로 전송되고 비용이 듭니다.'
 
 /** 서버가 준 행의 단계. 켜져 있는데 audience가 없으면 가장 좁은 개발자 계정만으로 본다 */
 export function audienceLevelOf(
@@ -211,6 +218,11 @@ export const AUDIENCE_FEATURES: Record<AudienceFeatureKey, { label: string; allW
     connections_home: { label: CONNECTIONS_HOME_FEATURE_LABEL },
     folder_link: { label: FOLDER_LINK_FEATURE_LABEL },
     login_tutorial: { label: LOGIN_TUTORIAL_FEATURE_LABEL },
+    in_note_find: { label: IN_NOTE_FIND_FEATURE_LABEL },
+    convert_handwriting: {
+      label: CONVERT_HANDWRITING_FEATURE_LABEL,
+      allWarning: CONVERT_HANDWRITING_ALL_WARNING,
+    },
   }
 
 /** 세 단계 줄의 순서 (서버 목록의 순서와 같다) */
@@ -273,6 +285,30 @@ export function loginTutorialConfirmText(level: AudienceLevel): string {
   return `모든 사용자에게 ${label}이 보입니다. 전체로 켤까요?`
 }
 
+/** 노트 안에서 찾기를 바꿀 때. 끄면 Ctrl+F(⌘F)가 브라우저의 찾기를 연다 */
+export function inNoteFindConfirmText(level: AudienceLevel): string {
+  const label = IN_NOTE_FIND_FEATURE_LABEL
+  if (level === 'off') {
+    return `모든 사용자에게서 편집기의 ${label}가 사라지고 Ctrl+F는 브라우저의 찾기를 엽니다. 끌까요?`
+  }
+  if (level === 'developers') {
+    return `개발자 계정에만 ${label}가 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
+  }
+  return `모든 사용자에게 ${label}가 보입니다. 전체로 켤까요?`
+}
+
+/** 필기 PDF 변환을 바꿀 때. 끄면 올리기 전 질문이 사라지지만 이미 시작한 변환은 끝까지 돌고 센 쪽 수는 그대로다 */
+export function convertHandwritingConfirmText(level: AudienceLevel): string {
+  const label = CONVERT_HANDWRITING_FEATURE_LABEL
+  if (level === 'off') {
+    return `모든 사용자에게서 ${label}이 사라집니다. 이미 시작한 변환은 끝까지 돌고, 센 쪽 수는 그대로 남습니다. 끌까요?`
+  }
+  if (level === 'developers') {
+    return `개발자 계정에만 ${label}이 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
+  }
+  return `모든 사용자에게 ${label}이 보입니다. ${CONVERT_HANDWRITING_ALL_WARNING} 전체로 켤까요?`
+}
+
 export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLevel): string {
   switch (key) {
     case 'analogy':
@@ -285,6 +321,10 @@ export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLeve
       return folderLinkConfirmText(level)
     case 'login_tutorial':
       return loginTutorialConfirmText(level)
+    case 'in_note_find':
+      return inNoteFindConfirmText(level)
+    case 'convert_handwriting':
+      return convertHandwritingConfirmText(level)
   }
 }
 
