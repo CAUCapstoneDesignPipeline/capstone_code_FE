@@ -14,6 +14,11 @@ export type InsertOutcome =
 /** 열린 노트 편집기 */
 export interface InsertTarget {
   noteId: string
+  /**
+   * 읽기 전용 노트(폴더에서 읽어 온 노트, docs #63)라 카드를 넣을 수 없다. 패널은 끌기를 막고 이유를 보이며,
+   * 답은 버튼으로 받는다. 없으면 넣을 수 있다
+   */
+  readOnly?: boolean
   /** 블록 사이 자리 (문서 위치, 오름차순) */
   boundaries(): number[]
   /** 자리 앞 블록의 첫 줄. 맨 앞이면 null */

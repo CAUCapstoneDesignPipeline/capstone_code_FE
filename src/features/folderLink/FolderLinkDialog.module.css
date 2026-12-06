@@ -1,0 +1,41 @@
+/* 연결하기 전에 보이는 안내: 옅은 면 위의 짧은 목록 (왼쪽 색 막대 없이) */
+.notice {
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+}
+
+.noticeList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-16);
+  color: var(--color-ink);
+  font: var(--text-ui-body-sm);
+}
+
+/* 결과 요약: 이름과 개수의 두 칸 줄 */
+.counts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.count {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-16);
+  font: var(--text-ui-body-sm);
+}
+
+.count dt {
+  color: var(--color-ink-muted);
+}
+
+.count dd {
+  margin: 0;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}

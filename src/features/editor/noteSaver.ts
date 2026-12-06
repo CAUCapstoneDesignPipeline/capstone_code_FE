@@ -11,6 +11,7 @@ import {
   type Note,
   type NoteUpdate,
 } from '../../api'
+import { NOTE_READ_ONLY_MESSAGE } from '../../lib/errorMessages'
 import { checkName, normalizeName, NOTE_TITLE_MAX } from '../../lib/names'
 
 export type SaveStatus =
@@ -337,7 +338,11 @@ export class NoteSaver {
       if (this.draft.title !== snapshot.title) this.edit({})
     } else {
       if (isApiError(e, 'NETWORK_ERROR')) this.unconfirmed = snapshot
-      const message = isApiError(e) ? e.message : '저장하지 못했습니다.'
+      const message = isApiError(e, 'NOTE_READ_ONLY')
+        ? NOTE_READ_ONLY_MESSAGE
+        : isApiError(e)
+          ? e.message
+          : '저장하지 못했습니다.'
       this.setState({ status: 'error', message })
     }
   }

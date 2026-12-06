@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
 import { useIconOnly } from './useIconOnly'
-import { isConnectionsHomeEnabled, type Topic } from '../../api'
+import { isConnectionsHomeEnabled, isFolderLinkEnabled, type Topic } from '../../api'
 import { Button, PanelToggleButton } from '../../components/Button'
 import { Icon } from '../../components/Icon'
 import { Tooltip } from '../../components/Tooltip'
@@ -24,6 +24,7 @@ import {
   waitingCountsByTopic,
   waitingRecommendations,
 } from '../../lib/openRecommendations'
+import { FolderLinkDialog } from '../folderLink/FolderLinkDialog'
 import { ImportDialog } from '../import/ImportDialog'
 import { summarize, useImportRunner } from '../import/useImportRunner'
 import { moveNoteErrorMessage } from '../../lib/errorMessages'
@@ -110,6 +111,9 @@ export function Sidebar(props: Props) {
   const graphV2Enabled = features?.graphV2Enabled === true
   const connectionsHome =
     isConnectionsHomeEnabled(features) && props.onOpenConnections !== undefined
+  // 폴더 연결 (docs #63): 켜진 계정에만 가져오기 옆에 입구가 있다. 꺼져 있으면 가져오기 줄은 그대로다
+  const folderLink = isFolderLinkEnabled(features)
+  const [folderLinkOpen, setFolderLinkOpen] = useState(false)
   const topics = useTopics()
   // 그래프와 같은 주제 색 (최상위 주제마다 한 칸, 하위 주제는 최상위 색)
   const colorKeys = useTopicColorKeys(topics.data?.topics)
@@ -460,14 +464,35 @@ export function Sidebar(props: Props) {
 
       {/* Figma W3-01 Sidebar/Import. Markdown 여러 파일 가져오기 (P01·U03) */}
       <div className={styles.import}>
-        <Button
-          variant="secondary"
-          icon="import"
-          className={styles.importButton}
-          onClick={() => setImportOpen(true)}
-        >
-          가져오기
-        </Button>
+        {folderLink ? (
+          <div className={styles.importRow}>
+            <Button
+              variant="secondary"
+              icon="import"
+              className={styles.importButton}
+              onClick={() => setImportOpen(true)}
+            >
+              가져오기
+            </Button>
+            <Button
+              variant="secondary"
+              icon="topic"
+              className={styles.importButton}
+              onClick={() => setFolderLinkOpen(true)}
+            >
+              폴더 연결
+            </Button>
+          </div>
+        ) : (
+          <Button
+            variant="secondary"
+            icon="import"
+            className={styles.importButton}
+            onClick={() => setImportOpen(true)}
+          >
+            가져오기
+          </Button>
+        )}
       </div>
 
       {/* 테마 단추는 제 크기, 새 주제·새 노트는 남는 너비를 똑같이 나눈다. 사이드바가 좁아 글자가 들어가지 않으면
@@ -530,6 +555,15 @@ export function Sidebar(props: Props) {
             }
           }}
           onClose={() => setMovingTopic(null)}
+        />
+      )}
+      {folderLinkOpen && (
+        <FolderLinkDialog
+          onClose={() => setFolderLinkOpen(false)}
+          onOpenImport={() => {
+            setFolderLinkOpen(false)
+            setImportOpen(true)
+          }}
         />
       )}
       {importOpen && (

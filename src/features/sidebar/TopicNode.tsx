@@ -336,8 +336,9 @@ function NoteList({
             className={styles.note}
             aria-current={n.id === selectedNoteId}
             onClick={() => onSelectNote(n.id)}
-            title={n.title}
-            draggable
+            // 폴더에서 읽어 온 노트는 옮길 수 없어 끌지 않는다 (docs #63, 409 NOTE_READ_ONLY)
+            title={n.readOnly ? `${n.title} · 폴더에서 읽어 온 노트` : n.title}
+            draggable={!n.readOnly}
             onDragStart={(e) => {
               setNoteDrag(e.dataTransfer, { noteId: n.id, fromTopicId: topicId })
               e.dataTransfer.effectAllowed = 'move'

@@ -405,6 +405,10 @@ export const DRAG_KEYBOARD_HELP =
   'Space나 Enter로 카드를 집고, 위·아래 화살표로 넣을 자리를 고른 뒤 Enter로 넣습니다. Esc로 취소합니다.'
 
 /** 카드는 그 추천 패널의 노트에만 넣는다. 다른 노트가 열려 있을 때 카드의 툴팁 */
+/** 열린 노트가 읽기 전용(폴더에서 읽어 온 노트)이라 카드를 넣을 수 없을 때. 답은 버튼으로 한다 */
+export const READ_ONLY_INSERT_MESSAGE =
+  '폴더에서 읽어 온 노트에는 카드를 넣을 수 없습니다. 아래 버튼으로 답해 주세요.'
+
 export function insertOnlyIntoMessage(noteTitle: string): string {
   return noteTitle
     ? `이 추천은 '${noteTitle}' 노트에만 넣을 수 있습니다.`

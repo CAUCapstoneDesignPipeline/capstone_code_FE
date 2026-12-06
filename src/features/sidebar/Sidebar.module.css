@@ -102,6 +102,17 @@
   width: 100%;
 }
 
+/* 폴더 연결이 켜진 계정: 가져오기와 폴더 연결을 반씩 */
+.importRow {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.importRow .importButton {
+  flex: 1;
+  min-width: 0;
+}
+
 /* 맨 아래 줄: 테마 바꾸기(자리 임시) · 새 주제 · 새 노트 */
 .actions {
   display: flex;
