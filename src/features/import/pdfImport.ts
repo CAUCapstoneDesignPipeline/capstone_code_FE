@@ -2,11 +2,15 @@
 // 화면에 쓰는 문구, 오류 분기(error.code), 쪽 상태 묶기, 확정 요청을 이곳에 모은다.
 import {
   isApiError,
+  pageLimitDetails,
+  validationFields,
   type ConversionConfirmation,
   type ConversionConfirmed,
   type ConversionJob,
   type ConversionPage,
+  type ConversionProgress,
   type ConversionResult,
+  type ConversionUsage,
 } from '../../api'
 import { conversionPollGaveUp } from '../../data/queries'
 import { checkName, NOTE_TITLE_MAX, normalizeName, UNTITLED } from '../../lib/names'
@@ -21,6 +25,9 @@ export const PDF_TEXT_MAX = 50_000
 
 export const PDF_ACCEPT = '.pdf,application/pdf'
 export const PDF_UNSUPPORTED_LINE = '손글씨나 스캔한 PDF는 글자를 읽지 못해 지원하지 않습니다.'
+/** 필기 변환을 쓸 수 있는 계정(손으로 쓴 내용이 있나요? 질문이 보이는 계정)의 고정 문구. 손글씨는 질문으로 옮기고 스캔한 인쇄물만 남는다 */
+export const PDF_UNSUPPORTED_LINE_HANDWRITING =
+  '인쇄물을 스캔한 PDF는 글자를 읽지 못해 지원하지 않습니다.'
 export const PDF_LIMIT_LINE = `한 번에 파일 하나, 30MB와 ${PDF_MAX_PAGES}쪽까지`
 export const PDF_SEND_NOTICE = '분석할 때 노트의 문장이 외부 AI 모델 제공 회사로 전송됩니다.'
 
@@ -41,15 +48,24 @@ export function pdfTitle(fileName: string): string {
   return chars.length <= NOTE_TITLE_MAX ? title : chars.slice(0, NOTE_TITLE_MAX).join('').trim()
 }
 
-/** 서버가 거절한 이유를 화면 문구로 (올리기·변환 시작). error.code로 가른다 */
-export function pdfUploadErrorMessage(e: unknown): string {
+/** 서버가 거절한 이유를 화면 문구로 (올리기·변환 시작). error.code로 가른다. handwritten은 필기 변환으로 시작한 요청인지다 */
+export function pdfUploadErrorMessage(e: unknown, handwritten = false): string {
+  if (isApiError(e, 'CONVERSION_PAGE_LIMIT_EXCEEDED')) {
+    const hit = pageLimitHit(e)
+    return hit
+      ? pageLimitLine(hit)
+      : '이번 달 남은 쪽을 넘는 파일입니다. 다음 달에 다시 시도해 주세요.'
+  }
+  if (isHandwritingGone(e)) return '필기 변환을 더는 쓸 수 없습니다.'
   // 413은 값을 박아 말하지 않는다: 옛 서버(10MiB·20쪽)와 만나는 동안에는 서버의 한도가 이 앱의 상수와 다르다
   if (isApiError(e, 'UPLOAD_LIMIT_EXCEEDED'))
     return '파일이 한도를 넘었습니다. 파일을 나눠서 올려 주세요.'
   if (isApiError(e, 'UNSUPPORTED_FILE_TYPE'))
     return '읽을 수 없는 파일입니다. PDF가 아니거나 파일이 손상되었을 수 있습니다.'
   if (isApiError(e, 'CONVERSION_UNAVAILABLE'))
-    return '지금은 PDF를 가져올 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
+    return handwritten
+      ? '지금은 필기 변환을 쓸 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
+      : '지금은 PDF를 가져올 수 없습니다. 잠시 뒤 다시 시도해 주세요.'
   if (isApiError(e, 'NETWORK_ERROR')) return '서버에 닿지 못했습니다. 연결을 확인해 주세요.'
   return `올리지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
 }
@@ -60,14 +76,27 @@ export interface PdfFailure {
   description: string
 }
 
-/** 작업이 failed·cancelled로 끝났을 때의 안내 (errorCode로 가른다) */
-export function pdfFailure(job: Pick<ConversionJob, 'status' | 'errorCode'>): PdfFailure {
+/**
+ * 작업이 failed·cancelled로 끝났을 때의 안내 (errorCode로 가른다).
+ * handwritingOffered는 이 창이 필기 여부를 물었는지다: 글자 층만 읽은 작업의 NO_TEXT를 "손글씨는 지원하지 않는다"고 안내하면 사실과 어긋난다
+ */
+export function pdfFailure(
+  job: Pick<ConversionJob, 'status' | 'errorCode' | 'handwritten'>,
+  handwritingOffered = false,
+): PdfFailure {
   const code = job.status === 'cancelled' ? 'CANCELLED' : job.errorCode
   switch (code) {
     case 'NO_TEXT':
+      if (job.handwritten === true)
+        return {
+          title: '글자를 읽을 수 없는 파일입니다',
+          description: '모든 쪽에서 글을 찾지 못했습니다. 파일을 확인해 다시 올려 주세요.',
+        }
       return {
         title: '글자를 읽을 수 없는 파일입니다',
-        description: `${PDF_UNSUPPORTED_LINE} 글자를 선택할 수 있는 PDF를 올려 주세요.`,
+        description: handwritingOffered
+          ? '글자 층이 없는 PDF입니다. 손으로 쓴 내용이 있으면 "있음"을 골라 다시 올려 주세요.'
+          : `${PDF_UNSUPPORTED_LINE} 글자를 선택할 수 있는 PDF를 올려 주세요.`,
       }
     case 'TEXT_LIMIT':
       return {
@@ -168,6 +197,106 @@ export function pageProblemNotice(pages: readonly ConversionPage[]): string | nu
 export function pageSummary(pages: readonly ConversionPage[]): string {
   const read = pages.filter((p) => p.status === 'converted').length
   return `${pages.length}쪽 중 ${read}쪽에서 글을 뽑았습니다`
+}
+
+/**
+ * 필기 여부를 묻는 데 필요한 값 (docs #73, rules.md "필기 변환"). 질문은 이 계정에 convertHandwritingEnabled가 켜져 있고
+ * 사용량 응답에 externalProvider가 있을 때만 보인다. 없으면 서버가 필기 변환을 받지 않는 상태(503)라 묻지 않는다
+ */
+export interface HandwritingOffer {
+  /** 쪽 이미지를 받는 외부 모델 회사의 식별자 */
+  provider: string
+  /** 이번 달 남은 쪽 수. 한도가 없으면(limitPages 0) null이라 보이지 않는다 */
+  remainingPages: number | null
+  /** 달이 바뀌어 쪽 수가 다시 채워지는 시각 */
+  resetAt: string
+}
+
+/** 남은 쪽 수 = limitPages - usedPages - pendingPages (0 미만은 0). 한도가 0이면 한도 없음이라 null */
+export function remainingPages(
+  usage: Pick<ConversionUsage, 'limitPages' | 'usedPages' | 'pendingPages'>,
+): number | null {
+  if (usage.limitPages <= 0) return null
+  return Math.max(0, usage.limitPages - usage.usedPages - usage.pendingPages)
+}
+
+/** 필기 여부를 물을지. 묻지 않으면 null이고 창은 이 기능이 없을 때와 같다 */
+export function handwritingOffer(
+  enabled: boolean,
+  usage: ConversionUsage | undefined,
+): HandwritingOffer | null {
+  const provider = usage?.externalProvider?.trim()
+  if (!enabled || !usage || !provider) return null
+  return { provider, remainingPages: remainingPages(usage), resetAt: usage.resetAt }
+}
+
+/** 고르기 단계 아래의 고정 문구: 필기 여부를 묻는 계정이면 손글씨 대신 스캔한 인쇄물만 지원하지 않는다고 적는다 */
+export function pdfUnsupportedLine(handwritingAsked: boolean): string {
+  return handwritingAsked ? PDF_UNSUPPORTED_LINE_HANDWRITING : PDF_UNSUPPORTED_LINE
+}
+
+/** "이번 달 남은 쪽은 50쪽입니다." 한도가 없으면 null */
+export function remainingPagesLine(offer: Pick<HandwritingOffer, 'remainingPages'>): string | null {
+  return offer.remainingPages === null
+    ? null
+    : `이번 달 남은 쪽은 ${offer.remainingPages.toLocaleString('ko-KR')}쪽입니다.`
+}
+
+/** 쪽 수가 다시 채워지는 날: "1월 1일" (Asia/Seoul 기준). 읽을 수 없으면 null */
+export function resetDayLabel(resetAt: string): string | null {
+  const at = new Date(resetAt)
+  if (Number.isNaN(at.getTime())) return null
+  return at.toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' })
+}
+
+/** 서버가 쪽 수 한도로 거절한 요청 (409 CONVERSION_PAGE_LIMIT_EXCEEDED의 details) */
+export interface PageLimitHit {
+  /** 이 파일의 쪽 수 */
+  requestedPages: number
+  remainingPages: number
+  resetAt: string
+}
+
+/** 쪽 수 한도로 거절당했으면 그 내용, 아니면(details가 계약 모양이 아닌 경우도) null */
+export function pageLimitHit(e: unknown): PageLimitHit | null {
+  if (!isApiError(e, 'CONVERSION_PAGE_LIMIT_EXCEEDED')) return null
+  const details = pageLimitDetails(e)
+  if (!details) return null
+  return {
+    requestedPages: details.requestedPages,
+    remainingPages: Math.max(0, details.limitPages - details.usedPages - details.pendingPages),
+    resetAt: details.resetAt,
+  }
+}
+
+/** "남은 쪽은 30쪽인데 이 파일은 45쪽입니다." */
+export function pageLimitSummary(hit: PageLimitHit): string {
+  return `남은 쪽은 ${hit.remainingPages.toLocaleString('ko-KR')}쪽인데 이 파일은 ${hit.requestedPages.toLocaleString('ko-KR')}쪽입니다.`
+}
+
+/** "1월 1일에 다시 채워집니다." 날짜를 읽을 수 없으면 null */
+export function pageResetLine(hit: Pick<PageLimitHit, 'resetAt'>): string | null {
+  const day = resetDayLabel(hit.resetAt)
+  return day ? `${day}에 다시 채워집니다.` : null
+}
+
+/** "남은 쪽은 30쪽인데 이 파일은 45쪽입니다. 1월 1일에 다시 채워집니다." */
+export function pageLimitLine(hit: PageLimitHit): string {
+  return [pageLimitSummary(hit), pageResetLine(hit)].filter(Boolean).join(' ')
+}
+
+/** 필기 변환 플래그가 그 사이 꺼졌다: handwritten: true가 400 VALIDATION_FAILED(field handwritten)다 */
+export function isHandwritingGone(e: unknown): boolean {
+  return (
+    isApiError(e, 'VALIDATION_FAILED') && validationFields(e).some((f) => f.field === 'handwritten')
+  )
+}
+
+/** 필기 변환 작업의 진행 한 줄: "20쪽 중 7쪽 변환함". 쪽 수를 알 수 없으면 null */
+export function pdfProgressLine(progress: ConversionProgress | undefined): string | null {
+  if (!progress || !(progress.totalPages > 0)) return null
+  const done = Math.min(Math.max(0, progress.finishedPages), progress.totalPages)
+  return `${progress.totalPages}쪽 중 ${done}쪽 변환함`
 }
 
 const encoder = new TextEncoder()
@@ -316,11 +445,21 @@ export interface PdfDone {
 export type PdfPhase =
   | { kind: 'pick'; error: string | null }
   | { kind: 'uploading' }
-  | { kind: 'converting'; status: 'queued' | 'running' }
+  | {
+      kind: 'converting'
+      status: 'queued' | 'running'
+      /** 필기 변환 작업이 알려 주는 쪽 단위 진행. 글자 층 작업에는 없다 */
+      progress?: ConversionProgress
+    }
   | { kind: 'failed'; failure: PdfFailure }
   | { kind: 'pollError'; message: string }
   | { kind: 'loadingResult' }
-  | { kind: 'review'; result: ConversionResult }
+  | {
+      kind: 'review'
+      result: ConversionResult
+      /** 필기 변환으로 시작한 작업이다 (글자 층 작업이면 필드가 없다) */
+      handwritten?: true
+    }
   | ({ kind: 'done' } & PdfDone)
 
 export interface PdfFlowState {
@@ -333,6 +472,8 @@ export interface PdfFlowState {
   job: { data: ConversionJob | undefined; error: unknown; failures?: number }
   result: { data: ConversionResult | undefined; error: unknown }
   done: PdfDone | null
+  /** 이 창이 필기 여부를 묻고 있다 (실패 안내가 글자 층 작업의 NO_TEXT를 손글씨 미지원으로 말하지 않게) */
+  handwritingOffered?: boolean
 }
 
 export function pdfPhase(s: PdfFlowState): PdfPhase {
@@ -346,11 +487,19 @@ export function pdfPhase(s: PdfFlowState): PdfPhase {
     (!job || (inProgress && conversionPollGaveUp(s.job.error, s.job.failures ?? 0)))
   )
     return { kind: 'pollError', message: pdfPollErrorMessage(s.job.error) }
-  if (!job || job.status === 'queued') return { kind: 'converting', status: 'queued' }
-  if (job.status === 'running') return { kind: 'converting', status: 'running' }
+  const progress = job?.handwritten === true ? job.progress : undefined
+  if (!job || job.status === 'queued')
+    return { kind: 'converting', status: 'queued', ...(progress && { progress }) }
+  if (job.status === 'running')
+    return { kind: 'converting', status: 'running', ...(progress && { progress }) }
   if (job.status === 'failed' || job.status === 'cancelled')
-    return { kind: 'failed', failure: pdfFailure(job) }
-  if (s.result.data) return { kind: 'review', result: s.result.data }
+    return { kind: 'failed', failure: pdfFailure(job, s.handwritingOffered) }
+  if (s.result.data)
+    return {
+      kind: 'review',
+      result: s.result.data,
+      ...(job.handwritten === true && { handwritten: true as const }),
+    }
   if (s.result.error) return { kind: 'pollError', message: pdfResultErrorMessage(s.result.error) }
   return { kind: 'loadingResult' }
 }

@@ -1,6 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { cancelConversion, deleteSourceFile, isApiError, type ConversionResult } from '../../api'
+import {
+  cancelConversion,
+  deleteSourceFile,
+  isApiError,
+  isConvertHandwritingEnabled,
+  type ConversionProgress,
+  type ConversionResult,
+} from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button, IconButton } from '../../components/Button'
 import { FieldError } from '../../components/FieldError'
@@ -11,6 +18,8 @@ import {
   useConfirmConversion,
   useConversion,
   useConversionResult,
+  useConversionUsage,
+  useFeatures,
   useFetchTitlesIn,
   useRecommendTrigger,
   useStartConversionFromFile,
@@ -25,6 +34,11 @@ import {
   confirmOutcomeUnknown,
   createNoteFromConversion,
   groupPages,
+  handwritingOffer,
+  isHandwritingGone,
+  pageLimitHit,
+  pageLimitSummary,
+  pageResetLine,
   pageProblemNotice,
   pageRange,
   pageRunLabel,
@@ -32,16 +46,20 @@ import {
   pdfConfirmError,
   pdfFileProblem,
   pdfPhase,
+  pdfProgressLine,
   pdfTitle,
+  pdfUnsupportedLine,
   pdfUploadErrorMessage,
+  remainingPagesLine,
   retryPdfCheck,
   PDF_ACCEPT,
   PDF_LIMIT_LINE,
   PDF_SEND_NOTICE,
   PDF_TEXT_MAX,
-  PDF_UNSUPPORTED_LINE,
   textLength,
   type ConfirmSent,
+  type HandwritingOffer,
+  type PageLimitHit,
   type PdfDone,
   type PdfFailure,
   type PdfPhase,
@@ -74,6 +92,14 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   const start = useStartConversionFromFile()
   const [picked, setPicked] = useState<Picked | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
+  // 필기 여부 (필기 변환이 켜진 계정에서만 묻는다). 처음 답은 "없음"
+  const features = useFeatures()
+  const usage = useConversionUsage()
+  const offer = handwritingOffer(isConvertHandwritingEnabled(features.data), usage.data)
+  const [handwrittenAnswer, setHandwrittenAnswer] = useState(false)
+  /** 쪽 수 한도로 거절당한 파일: 올리기 전에 알려 준다 (한도가 다시 채워지거나 답·파일을 바꾸면 사라진다) */
+  const [limitHit, setLimitHit] = useState<PageLimitHit | null>(null)
+  const handwritten = offer !== null && handwrittenAnswer
   const [conversionId, setConversionId] = useState<string | null>(null)
   const [fileId, setFileId] = useState<string | null>(null)
   const [done, setDone] = useState<PdfDone | null>(null)
@@ -86,6 +112,7 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   const phase = pdfPhase({
     uploading: start.isPending,
     uploadError,
+    handwritingOffered: offer !== null,
     conversionId,
     job: { data: job.data, error: job.error, failures: job.failureCount },
     result: { data: result.data, error: result.error },
@@ -120,6 +147,8 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
     setConversionId(null)
     setFileId(null)
     setMaybeCreated(false)
+    setHandwrittenAnswer(false)
+    setLimitHit(null)
   }
 
   function pick(list: FileList | File[]) {
@@ -127,20 +156,38 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
     if (!file) return
     setPicked({ file, problem: pdfFileProblem(file), trimmed: list.length > 1 })
     setUploadError(null)
+    setLimitHit(null)
   }
 
   function begin() {
     if (!picked || picked.problem || start.isPending) return
     setUploadError(null)
+    setLimitHit(null)
     start.mutate(
-      { file: picked.file, filename: picked.file.name, idempotencyKey: crypto.randomUUID() },
+      {
+        file: picked.file,
+        filename: picked.file.name,
+        idempotencyKey: crypto.randomUUID(),
+        // true일 때만 보낸다 (없음이면 필드를 넣지 않는다)
+        ...(handwritten && { handwritten: true }),
+      },
       {
         onSuccess: ({ receipt, job: started }) => {
           qc.setQueryData(keys.conversion(started.id), started)
           setFileId(receipt.fileId)
           setConversionId(started.id)
         },
-        onError: (e) => setUploadError(pdfUploadErrorMessage(e)),
+        onError: (e) => {
+          const hit = handwritten ? pageLimitHit(e) : null
+          if (hit) {
+            setLimitHit(hit)
+            return
+          }
+          setUploadError(pdfUploadErrorMessage(e, handwritten))
+          // 필기 변환이 그 사이 꺼졌다: 질문을 거두도록 플래그를 다시 받는다
+          if (handwritten && isHandwritingGone(e))
+            void qc.invalidateQueries({ queryKey: keys.features })
+        },
       },
     )
   }
@@ -160,11 +207,25 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
         picked={picked}
         fileName={picked?.file.name ?? ''}
         conversionId={conversionId}
+        fileId={fileId}
         defaultTopicId={defaultTopicId}
+        handwriting={
+          offer && {
+            offer,
+            handwritten,
+            onChange: (value) => {
+              setHandwrittenAnswer(value)
+              setLimitHit(null)
+              setUploadError(null)
+            },
+            limit: limitHit,
+          }
+        }
         onPick={pick}
         onClearPick={() => {
           setPicked(null)
           setUploadError(null)
+          setLimitHit(null)
         }}
         onBegin={begin}
         onClose={close}
@@ -182,12 +243,25 @@ export function PdfImportDialog({ defaultTopicId, onClose, onOpenNote }: Props) 
   )
 }
 
+/** 필기 여부 질문 (고르기 단계). 없으면(필기 변환이 꺼진 계정 등) 질문과 안내가 나오지 않는다 */
+export interface HandwritingAsk {
+  offer: HandwritingOffer
+  /** 지금 답: true면 "있음" */
+  handwritten: boolean
+  onChange: (handwritten: boolean) => void
+  /** 쪽 수 한도로 거절당한 파일이 있다 */
+  limit: PageLimitHit | null
+}
+
 interface ViewProps {
   phase: PdfPhase
   picked: Picked | null
   fileName: string
   conversionId: string | null
+  /** 올린 원본 파일의 id (확인 단계가 원본 쪽을 받을 때 쓴다). 올리기 전에는 null */
+  fileId?: string | null
   defaultTopicId: string | null
+  handwriting?: HandwritingAsk | null
   onPick: (files: FileList | File[]) => void
   onClearPick: () => void
   onBegin: () => void
@@ -211,7 +285,7 @@ export function PdfImportView(props: ViewProps) {
     case 'uploading':
       return <WorkingStep stage="uploading" onClose={props.onClose} />
     case 'converting':
-      return <WorkingStep stage={phase.status} onClose={props.onClose} />
+      return <WorkingStep stage={phase.status} progress={phase.progress} onClose={props.onClose} />
     case 'loadingResult':
       return <WorkingStep stage="result" onClose={props.onClose} />
     case 'failed':
@@ -232,6 +306,8 @@ export function PdfImportView(props: ViewProps) {
         <ReviewStep
           result={phase.result}
           conversionId={props.conversionId ?? phase.result.conversionId}
+          fileId={props.fileId ?? null}
+          handwritten={phase.handwritten === true}
           fileName={props.fileName}
           defaultTopicId={props.defaultTopicId}
           onClose={props.onClose}
@@ -249,11 +325,12 @@ export function PdfImportView(props: ViewProps) {
 export function PickStep({
   picked,
   error,
+  handwriting,
   onPick,
   onClearPick,
   onBegin,
   onClose,
-}: Pick<ViewProps, 'picked' | 'onPick' | 'onClearPick' | 'onBegin' | 'onClose'> & {
+}: Pick<ViewProps, 'picked' | 'handwriting' | 'onPick' | 'onClearPick' | 'onBegin' | 'onClose'> & {
   error: string | null
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -303,10 +380,10 @@ export function PickStep({
         </Button>
         <span className={styles.caption}>{PDF_LIMIT_LINE}</span>
       </div>
-      <p className={styles.caption}>{PDF_UNSUPPORTED_LINE}</p>
+      <p className={styles.caption}>{pdfUnsupportedLine(!!handwriting)}</p>
 
       {picked && (
-        <ul className={styles.fileList}>
+        <ul className={handwriting ? `${styles.fileList} ${pdfStyles.keepSize}` : styles.fileList}>
           <li className={styles.fileRow} data-tone={picked.problem ? 'excluded' : undefined}>
             <Icon name={picked.problem ? 'alert' : 'note'} />
             <div className={styles.fileText}>
@@ -322,6 +399,7 @@ export function PickStep({
       {picked?.trimmed && (
         <p className={styles.caption}>한 번에 하나만 올릴 수 있어 첫 파일만 골랐습니다.</p>
       )}
+      {handwriting && <HandwritingQuestion {...handwriting} />}
       {error && <Banner kind="alert" title="올리지 못했습니다" description={error} />}
       <p className={styles.caption}>{PDF_SEND_NOTICE}</p>
 
@@ -337,6 +415,74 @@ export function PickStep({
   )
 }
 
+const HANDWRITING_CHOICES = [
+  {
+    value: false,
+    label: '없음',
+    detail: '글자 층에서 글을 뽑고 밖으로 전송하지 않습니다.',
+  },
+  { value: true, label: '있음', detail: '모든 쪽을 이미지로 읽어 옮깁니다.' },
+] as const
+
+/**
+ * "손으로 쓴 내용이 있나요?" (docs #73). 처음 답은 "없음"이다. "있음"이면 파일을 올리기 전에 쪽 이미지가 외부 회사로 전송된다는 것과
+ * 이번 달 남은 쪽 수(한도가 있을 때)를 보인다
+ */
+function HandwritingQuestion({ offer, handwritten, onChange, limit }: HandwritingAsk) {
+  const remaining = remainingPagesLine(offer)
+  return (
+    <section
+      className={`${styles.section} ${pdfStyles.ask}`}
+      aria-labelledby="pdf-handwriting-label"
+    >
+      <h3 id="pdf-handwriting-label" className={pdfStyles.question}>
+        손으로 쓴 내용이 있나요?
+      </h3>
+      <ul role="radiogroup" aria-labelledby="pdf-handwriting-label" className={pdfStyles.choices}>
+        {HANDWRITING_CHOICES.map((choice) => (
+          <li key={choice.label} role="none">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={handwritten === choice.value}
+              className={pdfStyles.choice}
+              onClick={() => onChange(choice.value)}
+            >
+              {handwritten === choice.value ? (
+                <Icon name="check" />
+              ) : (
+                <span aria-hidden className={pdfStyles.choiceEmpty} />
+              )}
+              <span className={pdfStyles.choiceText}>
+                {choice.label}
+                <span className={pdfStyles.choiceDetail}>{choice.detail}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {handwritten && (
+        <>
+          <Banner
+            kind="info"
+            title="쪽 이미지가 외부 회사로 전송됩니다"
+            description={`전송받는 회사는 ${offer.provider}입니다. 올린 원본은 서버에 보관되고, 노트를 만들지 않고 닫으면 지워집니다.`}
+          />
+          {limit ? (
+            <Banner
+              kind="alert"
+              title={pageLimitSummary(limit)}
+              description={pageResetLine(limit) ?? '다음 달에 다시 시도해 주세요.'}
+            />
+          ) : (
+            remaining && <p className={styles.caption}>{remaining}</p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 type Stage = 'uploading' | 'queued' | 'running' | 'result'
 
 const STAGE_TITLE: Record<Stage, string> = {
@@ -347,7 +493,17 @@ const STAGE_TITLE: Record<Stage, string> = {
 }
 
 /** 올리기와 글 뽑기의 진행. 두 줄에 완료·진행 중·대기를 아이콘과 글자로 보인다 */
-export function WorkingStep({ stage, onClose }: { stage: Stage; onClose: () => void }) {
+export function WorkingStep({
+  stage,
+  progress,
+  onClose,
+}: {
+  stage: Stage
+  /** 필기 변환 작업의 쪽 단위 진행. 글자 층 작업에는 없다 */
+  progress?: ConversionProgress
+  onClose: () => void
+}) {
+  const progressLine = stage === 'running' ? pdfProgressLine(progress) : null
   const rows: { label: string; icon: IconName; meta: string; spin?: boolean; pending?: boolean }[] =
     [
       stage === 'uploading'
@@ -358,7 +514,7 @@ export function WorkingStep({ stage, onClose }: { stage: Stage; onClose: () => v
         : stage === 'queued'
           ? { label: '글 뽑기', icon: 'clock', meta: '순서를 기다리는 중', pending: true }
           : stage === 'running'
-            ? { label: '글 뽑기', icon: 'loader', meta: '뽑는 중', spin: true }
+            ? { label: '글 뽑기', icon: 'loader', meta: progressLine ?? '뽑는 중', spin: true }
             : { label: '글 뽑기', icon: 'check', meta: '완료' },
     ]
   return (
@@ -366,6 +522,23 @@ export function WorkingStep({ stage, onClose }: { stage: Stage; onClose: () => v
       <h2 id="pdf-import-title" className={styles.title}>
         {STAGE_TITLE[stage]}
       </h2>
+      {progressLine && progress && (
+        <div
+          className={styles.progress}
+          role="progressbar"
+          aria-label="필기 변환 진행"
+          aria-valuemin={0}
+          aria-valuemax={progress.totalPages}
+          aria-valuenow={Math.min(progress.finishedPages, progress.totalPages)}
+        >
+          <div
+            className={styles.progressFill}
+            style={{
+              transform: `scaleX(${Math.min(progress.finishedPages, progress.totalPages) / progress.totalPages})`,
+            }}
+          />
+        </div>
+      )}
       <ul className={styles.fileList} role="status" aria-label="PDF 가져오기 진행">
         {rows.map((r) => (
           <li
@@ -483,6 +656,10 @@ export function ReviewStep({
 }: {
   result: ConversionResult
   conversionId: string
+  /** 올린 원본 파일의 id (원본 쪽 보이기용). 아직 쓰지 않는다 */
+  fileId?: string | null
+  /** 필기 변환으로 시작한 작업이다 (모델이 옮긴 글이라 확인이 더 필요하다). 아직 쓰지 않는다 */
+  handwritten?: boolean
   fileName: string
   defaultTopicId: string | null
   onClose: () => void
