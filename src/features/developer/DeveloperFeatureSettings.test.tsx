@@ -9,6 +9,10 @@ import {
   analogyLevelOf,
   analogyLevelReducer,
   analogyLevelRequest,
+  audienceLevelRequest,
+  reminderConfirmText,
+  type AudienceLevelState,
+  initialAudienceLevelState,
   initialAnalogyLevelState,
   type AnalogyLevelState,
   featureConfirmText,
@@ -376,5 +380,141 @@ describe('PUT /developer/features/analogy 본문', () => {
     await setDeveloperFeature('graph_v2', true)
     const [, options] = fetchMock.mock.calls[0]
     expect(JSON.parse(options.body as string)).toEqual({ enabled: true })
+  })
+})
+
+const reminderOff: DeveloperFeature = { ...analogyOff, key: 'reminder' }
+const reminderDevelopers: DeveloperFeature = { ...reminderOff, enabled: true }
+const reminderAll: DeveloperFeature = { ...reminderOff, enabled: true, audience: 'all' }
+
+function reminderView(
+  features: DeveloperFeature[],
+  state: AudienceLevelState = initialAudienceLevelState,
+) {
+  return renderToStaticMarkup(
+    <DeveloperFeaturesView
+      features={[off, starfieldOff, ...features]}
+      loading={false}
+      loadError={null}
+      states={initialFeatureSwitches}
+      onRequest={() => {}}
+      onConfirm={() => {}}
+      onCancel={() => {}}
+      analogy={noop}
+      reminder={{ ...noop, state }}
+    />,
+  )
+}
+
+describe('전에 배운 내용 알림 세 단계', () => {
+  it('서버가 reminder 행을 주지 않으면 줄을 그리지 않는다', () => {
+    const html = reminderView([analogyOff])
+    expect(html).not.toContain('전에 배운 내용')
+    expect(html).not.toContain('developer-feature-reminder')
+    // 컨트롤을 넘기지 않은 호출은 행이 있어도 그리지 않는다
+    const rowOnly = renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff, analogyOff, reminderOff]}
+        loading={false}
+        loadError={null}
+        states={initialFeatureSwitches}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        analogy={noop}
+      />,
+    )
+    expect(rowOnly).toBe(html)
+  })
+
+  it.each([
+    [reminderOff, '꺼짐 · 사용자에게 보이지 않습니다', '꺼짐'],
+    [reminderDevelopers, '켜짐 · 개발자 계정에만 보입니다', '개발자 계정만'],
+    [reminderAll, '켜짐 · 모든 사용자에게 보입니다', '전체'],
+  ])('서버가 준 단계를 눌린 채로 보인다', (feature, caption, pressedLabel) => {
+    const html = reminderView([analogyOff, feature])
+    expect(html).toContain('전에 배운 내용 알림')
+    expect(html).toMatch(/role="group" aria-labelledby="developer-feature-reminder"/)
+    const row = html.slice(html.indexOf('id="developer-feature-reminder"'))
+    expect(row).toContain(caption)
+    expect(row.match(/aria-pressed="true"/g)).toHaveLength(1)
+    expect(row).toMatch(new RegExp(`aria-pressed="true"[^>]*>${pressedLabel}<`))
+  })
+
+  it('analogy 줄은 reminder 줄이 있어도 같은 마크업으로 남고 경고는 analogy에만 있다', () => {
+    const analogyOnly = analogyView(analogyOff)
+    const both = reminderView([analogyOff, reminderOff])
+    expect(both.startsWith(analogyOnly.replace('</section>', ''))).toBe(true)
+    expect(both.split(ANALOGY_ALL_WARNING)).toHaveLength(2)
+    expect(both).not.toContain('developer-feature-reminder-warning')
+  })
+
+  it('저장 중 문구와 실패 문구를 보인다', () => {
+    expect(reminderView([reminderOff], { confirming: null, saving: 'all', error: null })).toContain(
+      '켜는 중…',
+    )
+    const html = reminderView([reminderAll], { confirming: null, saving: 'off', error: null })
+    expect(html).toContain('끄는 중…')
+    expect(html).toContain('disabled')
+    const failed = reminderView([reminderOff], {
+      confirming: null,
+      saving: null,
+      error: '서버 오류',
+    })
+    expect(failed).toContain('전에 배운 내용 알림을 바꾸지 못했습니다. 서버 오류')
+  })
+
+  it('고르면 확인 창에 analogy와 같은 문장 구조로 묻는다', () => {
+    const html = reminderView([reminderDevelopers], {
+      confirming: 'all',
+      saving: null,
+      error: null,
+    })
+    expect(html).toContain('전에 배운 내용 알림 전체로 켜기')
+    expect(html).toContain(reminderConfirmText('all'))
+    expect(reminderConfirmText('all')).toContain('전체로 켤까요?')
+    expect(reminderConfirmText('off')).toContain('끌까요?')
+    expect(reminderConfirmText('developers')).toContain('개발자 계정에만')
+    expect(reminderView([reminderDevelopers])).not.toContain('<dialog')
+  })
+})
+
+describe('PUT /developer/features/reminder 본문', () => {
+  const fetchMock = vi.fn()
+  beforeEach(() => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://api.test/api')
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify(reminderAll), { status: 200 }),
+    )
+    setSession({
+      accessToken: 'test-developer',
+      tokenType: 'Bearer',
+      expiresIn: 1800,
+      user: { id: 'dev', email: 'dev@example.test', displayName: 'dev', providers: ['google'] },
+    })
+  })
+  afterEach(() => {
+    setSession(null)
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    fetchMock.mockReset()
+  })
+
+  it('꺼짐 · 개발자 계정만 · 전체가 각각 계약의 본문을 보낸다', async () => {
+    const sent: unknown[] = []
+    for (const level of ['off', 'developers', 'all'] as const) {
+      const { enabled, audience } = audienceLevelRequest(level)
+      await setDeveloperFeature('reminder', enabled, audience)
+      const [url, options] = fetchMock.mock.calls.at(-1)!
+      expect(url).toBe('http://api.test/api/developer/features/reminder')
+      expect(options.method).toBe('PUT')
+      sent.push(JSON.parse(options.body as string) as unknown)
+    }
+    expect(sent).toEqual([
+      { enabled: false },
+      { enabled: true, audience: 'developers' },
+      { enabled: true, audience: 'all' },
+    ])
   })
 })
