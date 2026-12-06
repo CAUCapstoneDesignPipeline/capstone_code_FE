@@ -10,6 +10,7 @@ import {
 } from 'react'
 import {
   getNote,
+  isApiError,
   onSessionChange,
   updateNote,
   type AnalysisJob,
@@ -181,7 +182,10 @@ export function NoteEditor({
     else onOpenNote?.(reminder.source.noteId)
   }
 
-  /** "이 키워드는 그만 보기": 표시를 바로 지우고 보낸다. 실패하면 알리고 표시를 되돌린다 */
+  /**
+   * "이 키워드는 그만 보기": 표시를 바로 지우고 보낸다. 실패하면 알리고 표시를 되돌린다.
+   * 404 NOT_FOUND는 이 계정에 플래그가 꺼진 것이라 되돌리지 않는다 (기능 플래그를 다시 받으면 남은 표시도 사라진다)
+   */
   function dismissReminderKeyword(reminder: Reminder) {
     const key = reminder.keywordKey
     closeReminder()
@@ -190,6 +194,7 @@ export function NoteEditor({
     dismissReminder.mutate(key, {
       onError: (e) => {
         dismissedKeys.current.delete(key)
+        if (isApiError(e, 'NOT_FOUND')) return
         toast('error', `${REMINDER_DISMISS_FAILED} ${e.message}`)
         setReminderRedraw((n) => n + 1)
       },

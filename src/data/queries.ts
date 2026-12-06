@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type MutationOptions,
   type QueryClient,
+  type QueryObserverOptions,
 } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import {
@@ -45,8 +46,10 @@ import {
   type DeveloperFeature,
   type DeveloperFeatureKey,
   type FeatureAudience,
+  type Features,
   type Note,
   type NoteCreate,
+  type NoteReminders,
   type NoteSummary,
   type Recommendation,
   type RecommendationJob,
@@ -381,35 +384,81 @@ export function useBridgeGraph(enabled: boolean) {
   })
 }
 
+/** 꺼진 계정에서 캐시에 남은 알림을 가린다 (useNoteReminders) */
+const hideReminders = () => undefined
+
 /**
- * 노트의 전에 배운 내용 알림 (GET /notes/{noteId}/reminders — src/api/reminders.ts). 이 계정에 reminderEnabled가 켜져 있을 때만 요청한다.
- * 꺼져 있거나 아직 받지 못했으면(useFeatures가 받는 중이거나 실패) 요청을 보내지 않는다. 서버가 요청마다 계산하므로 캐시를 오래 두지 않는다.
+ * 노트의 전에 배운 내용 알림 조회 옵션. features는 useFeatures의 data다.
+ * reminderEnabled가 켜져 있지 않으면(꺼짐·받는 중·실패) 요청을 보내지 않고, 캐시에 남은 목록도 data로 주지 않는다.
+ * 세션 중에 플래그가 꺼지면 그 전에 열어 본 노트의 목록이 캐시(gcTime)에 남아 있어서다.
  */
-export function useNoteReminders(noteId: string | null) {
-  const enabled = isReminderEnabled(useFeatures().data)
-  return useQuery({
+export function noteRemindersOptions(
+  noteId: string | null,
+  features: Features | undefined,
+): QueryObserverOptions<NoteReminders, Error, NoteReminders | undefined> {
+  const enabled = isReminderEnabled(features)
+  return {
     queryKey: keys.noteReminders(noteId ?? ''),
     queryFn: ({ signal }) => listNoteReminders(noteId!, signal),
     enabled: enabled && noteId !== null,
+    select: enabled ? undefined : hideReminders,
     staleTime: 0,
     retry: false,
-  })
+  }
+}
+
+/**
+ * 노트의 전에 배운 내용 알림 (GET /notes/{noteId}/reminders — src/api/reminders.ts). 이 계정에 reminderEnabled가 켜져 있을 때만 요청한다.
+ * 꺼져 있거나 아직 받지 못했으면(useFeatures가 받는 중이거나 실패) 요청을 보내지 않고 data도 없다. 서버가 요청마다 계산하므로 캐시를 오래 두지 않는다.
+ */
+export function useNoteReminders(noteId: string | null) {
+  return useQuery(noteRemindersOptions(noteId, useFeatures().data))
+}
+
+/**
+ * 그만 보기·열람 기록이 404 NOT_FOUND면 이 계정에 플래그가 꺼졌을 수 있다(그만 보기는 꺼졌을 때만 404다).
+ * 기능 플래그와 알림을 다시 받아 꺼진 뒤 남은 표시를 지운다
+ */
+function afterReminderWriteFailed(qc: QueryClient, error: Error) {
+  if (!isApiError(error, 'NOT_FOUND')) return
+  void qc.invalidateQueries({ queryKey: keys.features })
+  void qc.invalidateQueries({ queryKey: keys.reminders })
 }
 
 /** "이 키워드는 그만 보기". 성공하면 모든 노트의 알림 조회를 다시 받는다 (그만 보기는 사용자 단위라 다른 노트에서도 빠진다) */
-export function useDismissReminderKeyword() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (keywordKey: string) => dismissReminderKeyword(keywordKey),
+export function dismissReminderKeywordOptions(
+  qc: QueryClient,
+): MutationOptions<void, Error, string> {
+  return {
+    mutationFn: (keywordKey) => dismissReminderKeyword(keywordKey),
+    retry: false,
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.reminders }),
-  })
+    onError: (e) => afterReminderWriteFailed(qc, e),
+  }
 }
 
-/** 열람 기록 (opened · navigated). 어떤 응답에도 영향을 주지 않으므로 아무것도 다시 받지 않는다. 실패해도 화면은 알리지 않는다 */
+export function useDismissReminderKeyword() {
+  const qc = useQueryClient()
+  return useMutation(dismissReminderKeywordOptions(qc))
+}
+
+/**
+ * 열람 기록 (opened · navigated). 어떤 응답에도 영향을 주지 않으므로 성공해도 아무것도 다시 받지 않는다.
+ * 실패해도 화면은 알리지 않는다 (404면 위처럼 플래그와 알림만 다시 받는다)
+ */
+export function recordReminderEventOptions(
+  qc: QueryClient,
+): MutationOptions<void, Error, ReminderEventRequest> {
+  return {
+    mutationFn: (event) => recordReminderEvent(event),
+    retry: false,
+    onError: (e) => afterReminderWriteFailed(qc, e),
+  }
+}
+
 export function useRecordReminderEvent() {
-  return useMutation({
-    mutationFn: (event: ReminderEventRequest) => recordReminderEvent(event),
-  })
+  const qc = useQueryClient()
+  return useMutation(recordReminderEventOptions(qc))
 }
 
 /** 개발자 대시보드의 기능 플래그 목록. 항상 새로 받는다 */
