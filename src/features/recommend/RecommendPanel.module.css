@@ -209,6 +209,14 @@
   font: var(--text-ui-caption);
 }
 
+/* 비슷한 개념 추천을 기다리는 줄 (카드가 있을 때): 회색 막대와 안내 글 */
+.analogyWaiting {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+}
+
 /* W3-08 없음: 패널 가운데 */
 .empty {
   display: flex;

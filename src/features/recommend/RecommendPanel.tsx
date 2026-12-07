@@ -57,6 +57,8 @@ import {
   INSERTED_STALE_TOAST,
   INSERTED_TOAST,
   insertOnlyIntoMessage,
+  INITIAL_ANALOGY_WAIT,
+  isAnalogyPending,
   READ_ONLY_INSERT_MESSAGE,
   insertPlaceMessage,
   OPEN_INSERTED_NOTE_TOAST,
@@ -64,6 +66,7 @@ import {
   UNSAVED_NOTICE,
   mergeRecommendations,
   mergeToast,
+  nextAnalogyWait,
   STALE_ANSWER_TOAST,
   groupByNotePair,
   recommendationKind,
@@ -162,6 +165,19 @@ export function RecommendPanel({
     job.data?.status === 'pending' ||
     (noteId !== null && !off && open.isPending) ||
     (incoming !== null && loadedAt !== deck.mergedAt)
+
+  // 일반 결과는 게시됐고 비슷한 개념 추천은 아직 도는 중 (docs #69). 그 구역에만 대기 표시를 두고, 없다고 확정하는 화면은 보이지 않는다
+  // 대기가 끝난 직후에도 새 카드를 담은 목록을 다 받을 때까지 대기 표시를 이어 간다 ("추천 없음"이 잠깐 보이지 않게).
+  // 대기한 적 없는 노트는 목록을 다시 받아도(60초 주기) 화면이 그대로다
+  const [wait, setWait] = useState(INITIAL_ANALOGY_WAIT)
+  const nextWait = nextAnalogyWait(wait, noteId, isAnalogyPending(job.data), open.isFetching)
+  if (
+    nextWait.noteId !== wait.noteId ||
+    nextWait.pending !== wait.pending ||
+    nextWait.holding !== wait.holding
+  )
+    setWait(nextWait)
+  const analogyPending = nextWait.pending || nextWait.holding
 
   // 답한 카드는 빼고(W3-10·11) 앞 5장만 보인다. 나머지는 대기하다 카드가 빠지면 끝에 붙는다.
   const { visible: list, waiting } = splitRecommendations(deck.cards, answers, cardLimit)
@@ -540,6 +556,8 @@ export function RecommendPanel({
               <StatusPill label="분석 중" icon="loader" stuck={false} spinning status="running" />
             </div>
           )}
+          {/* 비슷한 개념 구역의 대기 표시. 카드가 없으면 아래 본문이 같은 표시를 크게 보인다 */}
+          {analogyPending && list.length > 0 && <AnalogyWaiting compact />}
         </>
       )}
 
@@ -596,6 +614,8 @@ export function RecommendPanel({
         />
       ) : pending ? (
         <Analyzing noteTitle={noteTitle} />
+      ) : analogyPending ? (
+        <AnalogyWaiting />
       ) : failed ? (
         <Failed />
       ) : allAnswered ? (
@@ -631,6 +651,36 @@ function Analyzing({ noteTitle }: { noteTitle: string }) {
       <p className={styles.hint}>
         {noteTitle ? `'${noteTitle}'을 분석하고 있습니다. ` : '분석하고 있습니다. '}
         끝나면 새로운 지식을 여기에 보여 드립니다.
+      </p>
+    </div>
+  )
+}
+
+const ANALOGY_WAITING_TEXT = '비슷한 개념을 찾는 중'
+
+/**
+ * 비슷한 개념 추천을 기다리는 표시 (docs #69). 분석 중(Analyzing)과 같은 회색 막대와 안내 글 모양이다.
+ * 카드가 있으면 compact로 줄 하나만, 없으면 "추천 없음" 대신 자리 표시를 보인다
+ */
+function AnalogyWaiting({ compact = false }: { compact?: boolean }) {
+  if (compact) {
+    return (
+      <div className={styles.analogyWaiting}>
+        <span className={`${styles.skeleton} ${styles.skeletonLabel}`} aria-hidden />
+        <p className={styles.hint} role="status">
+          {ANALOGY_WAITING_TEXT}
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className={styles.body} aria-busy>
+      <div className={styles.section}>
+        <span className={`${styles.skeleton} ${styles.skeletonLabel}`} aria-hidden />
+        <span className={`${styles.skeleton} ${styles.skeletonBlock}`} aria-hidden />
+      </div>
+      <p className={styles.hint} role="status">
+        {ANALOGY_WAITING_TEXT}
       </p>
     </div>
   )

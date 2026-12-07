@@ -101,12 +101,13 @@ const run: DeveloperAnalogyRun = {
   outputTokens: 9800,
   feedback: { understood: 1, known: 0, confused: 2 },
 }
-it('비슷한 개념 추천 실행 기록: 끝난 모양, 이유 코드, 수를 보인다', () => {
+it('비슷한 개념 추천 실행 기록: 상태, 이유 코드, 수를 보인다', () => {
   const html = renderToStaticMarkup(
     <DeveloperJobView job={{ ...job, analogy: run }} error={null} loading={false} />,
   )
   expect(html).toContain('비슷한 개념 추천')
-  expect(html).toContain('도중에 멈춤')
+  expect(html).toMatch(/<dt>상태<\/dt><dd[^>]*>도중에 멈춤</)
+  expect(html).not.toContain('끝난 모양')
   expect(html).toContain('TIMEOUT')
   for (const text of ['18개', '2140개', '2번', '1장', '300.0초']) expect(html).toContain(text)
   expect(html).toContain('입력 212000 · 출력 9800')
@@ -114,7 +115,7 @@ it('비슷한 개념 추천 실행 기록: 끝난 모양, 이유 코드, 수를 
   // 작업의 상태와 실패 코드는 이 흐름과 따로 보인다
   expect(html).toContain('FACTS 단계에서 3번 시도한 뒤 TIMEOUT으로 실패')
 })
-it('비슷한 개념 추천: 끝난 모양마다 글이 다르고, 건너뜀은 이유와 소요 0을 지어내지 않는다', () => {
+it('비슷한 개념 추천: 상태마다 글이 다르고, 건너뜀은 이유와 소요 0을 지어내지 않는다', () => {
   const view = (analogy: DeveloperAnalogyRun) =>
     renderToStaticMarkup(
       <DeveloperJobView job={{ ...job, analogy }} error={null} loading={false} />,
@@ -141,8 +142,70 @@ it('비슷한 개념 추천: 끝난 모양마다 글이 다르고, 건너뜀은 
     'INVALID_RESPONSE',
   )
 })
+it('비슷한 개념 추천: 대기·실행 중은 글이 따로 있고 채우기 전의 0을 소요·수로 지어내지 않는다', () => {
+  const view = (analogy: DeveloperAnalogyRun) =>
+    renderToStaticMarkup(
+      <DeveloperJobView job={{ ...job, analogy }} error={null} loading={false} />,
+    )
+  const unfinished = {
+    reason: null,
+    queries: 0,
+    candidates: 0,
+    attempts: 0,
+    cards: 0,
+    durationMs: 0,
+    feedback: { understood: 0, known: 0, confused: 0 },
+  }
+  // 작업 요약에도 0이 있으니 이 흐름의 기록만 본다
+  const section = (html: string) =>
+    html.slice(html.indexOf('aria-label="비슷한 개념 추천 실행 기록"'))
+  const queued = section(view({ ...unfinished, status: 'queued' }))
+  expect(queued).toContain('>대기<')
+  expect(queued).not.toContain('0.0초')
+  expect(queued).not.toContain('0개')
+  expect(queued).not.toContain('0장')
+  expect(queued).not.toContain('이해함 0')
+  const running = section(view({ ...unfinished, status: 'running' }))
+  expect(running).toContain('>실행 중<')
+  expect(running).not.toContain('0번')
+  // 이유 코드는 비어 있으니 —다
+  expect(running).toMatch(/이유 코드<\/dt><dd[^>]*>—</)
+})
+it('비슷한 개념 추천: 기다리는 동안 꺼진 실행은 건너뜀과 이유 DISABLED로 보인다', () => {
+  const html = renderToStaticMarkup(
+    <DeveloperJobView
+      job={{
+        ...job,
+        analogy: {
+          status: 'skipped',
+          reason: 'DISABLED',
+          queries: 0,
+          candidates: 0,
+          attempts: 0,
+          cards: 0,
+          durationMs: 0,
+        },
+      }}
+      error={null}
+      loading={false}
+    />,
+  )
+  expect(html).toContain('건너뜀')
+  expect(html).toContain('DISABLED')
+})
+it('비슷한 개념 추천: 모르는 상태값이 와도 깨지지 않고 받은 값을 그대로 보인다', () => {
+  const html = renderToStaticMarkup(
+    <DeveloperJobView
+      job={{ ...job, analogy: { ...run, status: 'paused' as DeveloperAnalogyRun['status'] } }}
+      error={null}
+      loading={false}
+    />,
+  )
+  expect(html).toContain('>paused<')
+  expect(html).toContain('TIMEOUT')
+})
 it('analogy가 없는 작업은 비슷한 개념 추천 구역을 그리지 않는다', () => {
   const html = renderToStaticMarkup(<DeveloperJobView job={job} error={null} loading={false} />)
   expect(html).not.toContain('비슷한 개념')
-  expect(html).not.toContain('끝난 모양')
+  expect(html).not.toContain('비슷한 개념 추천 실행 기록')
 })

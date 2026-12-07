@@ -3079,17 +3079,17 @@ export interface components {
              *     running: 추천 worker가 돌리고 있다 (docs #69, 제안). worker가 주기적으로 남기는 살아 있다는 표시가 끊기면(서버 재시작 등) queued로 돌아간다.
              *     completed: 끝까지 돌았다(카드가 0장이어도).
              *     partial: 시간이 다 되거나 오류가 나 도중에 멈췄거나, 낡은 결과라 카드를 버렸다(SUPERSEDED). 그때까지 검사를 통과한 카드는 저장했다(SUPERSEDED만 저장하지 않는다).
-             *     skipped: 시작하지 않았다.
+             *     skipped: 시작하지 않았다. AI 사용이 꺼져 닫은 AI_UNAVAILABLE에는 돌다가 살아 있다는 표시가 끊긴 실행도 있다 (docs #74).
              *     failed: 시작했지만 오류로 카드 없이 끝났다.
              * @enum {string}
              */
             status: "queued" | "running" | "completed" | "partial" | "skipped" | "failed";
             /**
              * @description completed·queued·running이면 null. 그 밖에는 이유 코드.
-             *     skipped: AI_UNAVAILABLE(AI가 꺼져 있거나 준비되지 않음) · NO_PARAGRAPHS(질의할 문단 없음) · NO_CANDIDATES(다른 주제의 색인된 문단 없음) · CARD_LIMIT(답 대기 카드가 이미 3장)
-             *     · SUPERSEDED(기다리는 동안 그 노트의 더 새 분석 작업이 성공해 일반 결과를 게시해 시작하지 않음, docs #69) · DISABLED(기다리는 동안 그 기능이 노트 소유자에게 꺼짐, docs #69).
+             *     skipped: AI_UNAVAILABLE(AI 사용이 꺼졌거나 AI가 이 기능만 꺼 둠. AI가 잠깐 준비되지 않은 동안에는 닫지 않고 queued로 둔다, docs #74) · NO_PARAGRAPHS(질의할 문단 없음) · NO_CANDIDATES(다른 주제의 색인된 문단 없음) · CARD_LIMIT(답 대기 카드가 이미 3장)
+             *     · SUPERSEDED(기다리는 동안 그 노트의 더 새 분석 작업이 성공해 일반 결과를 게시했거나, 요청 노트가 분석한 뒤 고쳐지거나 지워져 시작하지 않음, docs #69·#74) · DISABLED(기다리는 동안 그 기능이 노트 소유자에게 꺼짐, docs #69).
              *     partial·failed: 분석 작업의 failureCode와 같은 코드(TIMEOUT · INVALID_RESPONSE · UNAVAILABLE · INPUT_LIMIT · PROFILE · AUTHENTICATION · CONFIGURATION · INTERNAL).
-             *     partial에는 SUPERSEDED도 온다. 돌던 중이나 카드를 게시하기 직전에 그 노트의 더 새 분석 작업이 완료된 것을 알아 카드를 버린 경우이고 cards는 0이다.
+             *     partial에는 SUPERSEDED도 온다. 돌던 중이나 카드를 게시할 때 그 노트의 더 새 분석 작업이 완료됐거나 요청 노트가 고쳐지거나 지워진 것(docs #74)을 알아 카드를 버린 경우이고 cards는 0이다.
              *     INPUT_LIMIT은 견줄 후보 문단 수가 BE의 안전 상한(시작값 20,000개)을 넘어 가상 대응을 부르기 전에 멈춘 경우에도 온다(failed).
              *     failed의 INTERNAL은 살아 있다는 표시가 끊겨 대기로 되돌린 횟수가 상한을 넘은 경우에도 온다(docs #69).
              *     docs #69부터 새로 생기지 않고 과거 기록에만 남은 값: YIELDED(다른 분석 작업에 양보. 시작하지 않았으면 skipped, 도는 중이면 partial) · TIME_BUDGET(작업 마감까지 남은 시간 부족, skipped)
