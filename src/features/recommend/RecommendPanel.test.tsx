@@ -7,6 +7,7 @@ import { cardsForNote, panelCardLimit } from '../../lib/openRecommendations'
 import { conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
 import { ANALOGY_KIND_LABEL, CONCLUSION_KIND_LABEL } from './AnalogyCard'
 import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from '../../test/analogyFixture'
+import { InsertBridge, InsertBridgeContext, type InsertTarget } from './insertBridge'
 import { RecommendPanel } from './RecommendPanel'
 
 // 서버 그리기(renderToStaticMarkup)에는 useSyncExternalStore의 서버 값이 필요하다. 테스트에서만 지금 값을 쓴다
@@ -60,7 +61,14 @@ function render(
     noteCardLimit,
     moreShown,
     job = null,
-  }: { noteCardLimit?: number; moreShown?: boolean; job?: RecommendationJob | null } = {},
+    opened,
+  }: {
+    noteCardLimit?: number
+    moreShown?: boolean
+    job?: RecommendationJob | null
+    /** 열린 노트 편집기 (없으면 열린 노트가 없다) */
+    opened?: { noteId: string; readOnly?: boolean }
+  } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(keys.capabilities, {
@@ -91,14 +99,28 @@ function render(
     ...(moreShown === undefined ? {} : { moreShown }),
   }
   qc.setQueryData(keys.recommendationDeck(NOTE), deck)
+  const bridge = new InsertBridge()
+  if (opened) {
+    const target: InsertTarget = {
+      ...opened,
+      boundaries: () => [],
+      describe: () => null,
+      showIndicator: () => {},
+      insert: async () => ({ ok: true }),
+      save: async () => ({ ok: true }),
+    }
+    bridge.setTarget(target)
+  }
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
-      <RecommendPanel
-        noteId={NOTE}
-        hidden={false}
-        onOpenEvidence={() => {}}
-        onCollapse={() => {}}
-      />
+      <InsertBridgeContext.Provider value={bridge}>
+        <RecommendPanel
+          noteId={NOTE}
+          hidden={false}
+          onOpenEvidence={() => {}}
+          onCollapse={() => {}}
+        />
+      </InsertBridgeContext.Provider>
     </QueryClientProvider>,
   )
 }
@@ -297,5 +319,36 @@ describe('추천 패널: 비슷한 개념 추천을 기다리는 중 (analogySta
     const html = render([], undefined, { job: jobOf(undefined, 'pending') })
     expect(text(html)).toContain('분석하고 있습니다')
     expect(waiting(html)).toBe(false)
+  })
+})
+
+describe('추천 패널: 답 버튼 (이해함은 끌어 놓기로)', () => {
+  /** 답 버튼 줄의 버튼 글 */
+  const labelsOf = (html: string) =>
+    footerOf(html)
+      .split('<button')
+      .slice(1)
+      .map((b) => text(`<button${b}`.slice(0, `<button${b}`.indexOf('</button>') + 9)))
+
+  it('이 노트가 열려 있어 끌어 놓을 수 있으면 이해함 버튼이 없다', () => {
+    const html = render(conclusions, undefined, { opened: { noteId: NOTE } })
+    expect(labelsOf(html)).toEqual(['알고 있던 내용', '이해가 안 됨'])
+    expect(html).toContain('draggable="true"')
+  })
+
+  it('끌어 놓을 수 없으면(열린 노트 없음 · 다른 노트 · 읽기 전용) 이해함 버튼을 보인다', () => {
+    for (const opened of [undefined, { noteId: OTHER }, { noteId: NOTE, readOnly: true }]) {
+      expect(labelsOf(render(conclusions, undefined, { opened }))).toEqual([
+        '이해함',
+        '알고 있던 내용',
+        '이해가 안 됨',
+      ])
+    }
+  })
+
+  it('답 버튼은 모두 secondary 모양이다 (어느 답도 권하지 않는다)', () => {
+    const footer = footerOf(render(conclusions))
+    expect(footer).not.toMatch(/_primary_/)
+    expect(footer.match(/_secondary_/g)).toHaveLength(3)
   })
 })
