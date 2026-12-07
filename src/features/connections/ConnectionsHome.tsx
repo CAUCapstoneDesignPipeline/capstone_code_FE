@@ -26,7 +26,6 @@ import {
   analyzableRest,
   CONNECTIONS_EMPTY_HINT,
   CONNECTIONS_EMPTY_TEXT,
-  CONNECTIONS_PAGE_SIZE,
   CONNECTIONS_TITLE,
   DELETE_EXAMPLES_CONFIRM,
   DELETE_EXAMPLES_TEXT,
@@ -39,14 +38,18 @@ import {
   TRY_EXAMPLES_TEXT,
 } from '../../lib/connectionsHome'
 import { josaWa } from '../../lib/korean'
-import { recentConnections } from '../../lib/openRecommendations'
+import { connectionGroups } from '../../lib/openRecommendations'
 import { recommendationKind } from '../../lib/recommendations'
+import { useAuth } from '../auth/authContext'
+import { CompactToggle, TopicGroupSections, TopicGroupView } from '../discover/TopicGroup'
+import { useTopicGroupColors, useTopicGroupFold } from '../discover/topicGroupFold'
 import { COPY_CONCLUSION_TEXT, useCopyConclusion } from './copyConclusion'
 import styles from './ConnectionsHome.module.css'
 
 /**
  * "찾은 연결" (design.md 찾은 연결, docs #63 제안): connections_home이 켜진 계정의 첫 화면.
- * 답 대기 추천을 주제로 묶지 않고 최근 순 한 목록으로 보이고, 위에 분석 현황 한 줄을 둔다.
+ * 위에 분석 현황 한 줄을 두고, 답 대기 추천을 "발견"처럼 주제 쌍으로 묶어 보인다(FE #179). 과목을 넘는 연결이 위,
+ * 과목 안의 연결이 아래이고, 묶음은 가장 새 연결이 든 묶음부터, 묶음 안은 최근 순이다. 접고 편 상태는 "발견"과 따로 기억한다.
  * 항목을 누르면 근거 A 노트를 열어 문장을 강조하고 오른쪽 패널에 그 카드를 띄운다(카드의 근거 B를 누르면 B 노트로 간다).
  * 노트가 하나도 없으면 예시 노트로 체험하기를, 예시 노트가 있으면 한 번에 지우기를 보인다.
  */
@@ -55,16 +58,24 @@ export function ConnectionsHome({
 }: {
   onOpen: (recommendation: OpenRecommendation) => void
 }) {
+  const { user } = useAuth()
   const features = useFeatures().data
   const capabilities = useCapabilities()
   const discoveriesOff = capabilities?.discoveriesEnabled === false
   const analysisOff = capabilities?.analysisEnabled === false
   const open = useOpenRecommendations(!discoveriesOff)
   const { answers } = useRecommendationAnswers()
-  const items = useMemo(
-    () => recentConnections(open.data?.recommendations ?? [], answers),
+  const groups = useMemo(
+    () => connectionGroups(open.data?.recommendations ?? [], answers),
     [open.data, answers],
   )
+  const groupIds = useMemo(
+    () => (open.data ? groups.map((g) => g.id) : undefined),
+    [open.data, groups],
+  )
+  const total = groups.reduce((n, g) => n + g.items.length, 0)
+  const fold = useTopicGroupFold(user.id, 'connections', groupIds)
+  const colors = useTopicGroupColors()
   const progress = useAnalysisProgress(features).data
   const notes = useAllNotes(true)
   const noNotes = notes.data !== undefined && notes.data.length === 0
@@ -74,7 +85,6 @@ export function ConnectionsHome({
   const batch = useRequestAnalysisBatch()
   const deleteExamples = useDeleteExampleNotes()
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const [shown, setShown] = useState(CONNECTIONS_PAGE_SIZE)
   const copy = useCopyConclusion()
 
   // 분석이 하나씩 끝날 때마다 찾은 연결을 다시 받는다 (그때까지 찾은 연결을 같은 화면에 보인다)
@@ -118,14 +128,15 @@ export function ConnectionsHome({
   const progressText = progress ? analysisProgressText(progress) : null
   const busy = progress ? isAnalysisBusy(progress) : false
   const rest = progress ? analyzableRest(progress) : 0
-  const visible = items.slice(0, shown)
-  const hidden = items.length - visible.length
 
   return (
     <div className={styles.view}>
       <header className={styles.topBar}>
         <h1 className={styles.title}>{CONNECTIONS_TITLE}</h1>
-        {items.length > 0 && <CandidateCountBadge count={items.length} />}
+        {total > 0 && <CandidateCountBadge count={total} />}
+        {total > 0 && !noNotes && (
+          <CompactToggle compact={fold.compact} onToggle={fold.toggleCompact} />
+        )}
       </header>
       <div className={styles.body}>
         {(progressText || examples) && (
@@ -173,30 +184,31 @@ export function ConnectionsHome({
               다시 시도
             </Button>
           </div>
-        ) : items.length === 0 ? (
+        ) : groups.length === 0 ? (
           <div className={styles.message}>
             <Icon name="compass" />
             <p className={styles.emptyTitle}>{CONNECTIONS_EMPTY_TEXT}</p>
             <p className={styles.hint}>{CONNECTIONS_EMPTY_HINT}</p>
           </div>
         ) : (
-          <ul className={styles.list} aria-label={CONNECTIONS_TITLE}>
-            {visible.map((r) => (
-              <ConnectionItem key={r.id} recommendation={r} onOpen={onOpen} onCopy={copy} />
-            ))}
-            {hidden > 0 && (
-              <li>
-                <button
-                  type="button"
-                  className={styles.more}
-                  onClick={() => setShown((n) => n + CONNECTIONS_PAGE_SIZE)}
-                >
-                  {Math.min(hidden, CONNECTIONS_PAGE_SIZE)}개 더 보기
-                  <Icon name="chevron-down" className={styles.smallIcon} />
-                </button>
-              </li>
+          <TopicGroupSections
+            groups={groups}
+            idPrefix="connections"
+            renderGroup={(g) => (
+              <TopicGroupView
+                key={g.id}
+                group={g}
+                colors={colors}
+                open={fold.isOpen(g.id)}
+                onToggle={() => fold.toggle(g.id)}
+                entries={g.items}
+                entryKey={(r) => r.id}
+                renderEntry={(r) => (
+                  <ConnectionItem recommendation={r} onOpen={onOpen} onCopy={copy} />
+                )}
+              />
             )}
-          </ul>
+          />
         )}
       </div>
       {confirmingDelete && (
@@ -224,7 +236,10 @@ export function ConnectionsHome({
   )
 }
 
-/** 항목 하나: 결론 두 줄까지와 두 노트 제목, 오른쪽에 "결론 복사"(새 결론 추천만) */
+/**
+ * 묶음 아래의 항목 하나: 결론 두 줄까지와 두 노트 제목, 오른쪽에 "결론 복사"(새 결론 추천만).
+ * 올리면 줄에 옅은 음영과 "결론 복사"가 보인다(마우스가 없는 기기와 키보드 초점에서는 늘 보인다)
+ */
 function ConnectionItem({
   recommendation: r,
   onOpen,

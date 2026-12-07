@@ -128,7 +128,7 @@ export function byCheckRank<T extends Pick<OpenRecommendation, 'checkRank'>>(
 }
 
 /**
- * "찾은 연결" 목록 (design.md 찾은 연결): 답 대기 추천을 묶지 않고 최근 순 한 줄로 둔다.
+ * 답 대기 추천을 최근 순으로 둔다 ("찾은 연결" 묶음의 바탕).
  * 서버 목록이 이미 최신순이지만, 같은 시각은 받은 순서를 지키며 createdAt으로 한 번 더 맞춘다
  */
 export function recentConnections(
@@ -243,8 +243,22 @@ export function discoveryGroups(
 }
 
 /**
+ * "찾은 연결" 묶음 (design.md 찾은 연결, FE #179): "발견"과 같은 주제 쌍 묶음이지만 순서는 최근 순이다.
+ * 묶음 안은 새로 나온 순, 묶음은 가장 새 연결이 든 묶음부터다.
+ */
+export function connectionGroups(
+  list: readonly OpenRecommendation[],
+  answers: Readonly<Record<string, RecommendationAnswer>>,
+): DiscoveryGroup[] {
+  const newest = (g: DiscoveryGroup) => g.items[0]?.createdAt ?? ''
+  return discoveryGroups(recentConnections(list, answers), answers).sort(
+    (x, y) => newest(y).localeCompare(newest(x)) || x.id.localeCompare(y.id),
+  )
+}
+
+/**
  * "발견"의 두 구역 (주제색·라벨 설계서 8장): 과목을 넘는 연결을 위에, 과목 안의 연결을 아래에 둔다.
- * 각 구역 안은 discoveryGroups의 순서(많은 순, 같으면 새 것 순) 그대로다.
+ * 각 구역 안은 받은 묶음 순서 그대로다 (발견은 많은 순, 찾은 연결은 최근 순).
  */
 export function discoverySections(groups: readonly DiscoveryGroup[]): {
   cross: DiscoveryGroup[]

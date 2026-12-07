@@ -1,0 +1,124 @@
+/* 주제 쌍 묶음 ("발견"·"찾은 연결", 주제색·라벨 설계서 8장 · Figma TC-08): 구역 제목, 묶음 머리, "N개 더 보기" */
+
+/* 상단 막대 오른쪽 끝의 "간단히 보기"·"모두 펼치기" */
+.compactToggle {
+  margin-left: auto;
+}
+
+/* 구역 제목: 회색 작은 글자. 두 번째 구역은 위를 띄운다 */
+.section + .section {
+  margin-top: 20px;
+}
+
+.sectionLabel {
+  margin: 0 0 var(--space-4);
+  padding: 0 var(--space-8);
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+  font-weight: 400;
+}
+
+/* 묶음: 머리와 항목 사이 2, 아래 8 */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-8);
+}
+
+.groupHeading {
+  margin: 0;
+  font: inherit;
+}
+
+/* Figma GroupHeader: 꺾쇠 16 + 알약, 위아래 6 · 왼쪽 4 · 오른쪽 8, 사이 4. 줄 전체가 접고 펴는 손잡이 */
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+  padding: 6px var(--space-8) 6px var(--space-4);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.groupHeader:hover {
+  background: var(--color-surface-emphasis);
+}
+
+.groupHeader:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
+.groupHeader > * {
+  min-width: 0;
+}
+
+/* 두 알약 사이 "확인 전" 점선: 4px 조각 셋, 사이 2 (그래프 범례의 가는 점선) */
+.connector {
+  flex: none;
+  width: 16px;
+  height: 1.5px;
+  background: repeating-linear-gradient(to right, var(--color-ink) 0 4px, transparent 4px 6px);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* "N개 더 보기": 항목과 같은 들여쓰기(28) */
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 0 6px 28px;
+  border: 0;
+  background: none;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  cursor: pointer;
+}
+
+.more:hover {
+  text-decoration: underline;
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+.smallIcon {
+  width: 12px;
+  height: 12px;
+  mask-size: 12px 12px;
+}
+
+/* 사이드바 주제 줄과 같은 꺾쇠 회전과 펼침 (transitions.dev accordion) */
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chevron {
+    transition: transform var(--duration-open) var(--ease-out);
+  }
+
+  .group > .list {
+    animation: global(t-reveal-down) var(--duration-open) var(--ease-out);
+  }
+}

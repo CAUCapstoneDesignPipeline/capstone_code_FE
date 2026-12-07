@@ -71,5 +71,3 @@ export const EXAMPLES_NONE_TOAST =
 export const ANALYZE_REST_TEXT = '남은 노트 분석'
 /** 사이드바와 주제 화면에서 이 화면으로 가는 글 */
 export const CONNECTIONS_OPEN_ALL_TEXT = '찾은 연결에서 모두 보기'
-/** 처음 보이는 항목 수. 나머지는 "N개 더 보기" */
-export const CONNECTIONS_PAGE_SIZE = 30
