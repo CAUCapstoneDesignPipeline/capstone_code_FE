@@ -546,6 +546,7 @@ export function RecommendPanel({
           onRespond={respond}
           insert={{
             available: insertable && !pendingInserts.has(current.id),
+            droppable: insertable,
             // 다른 노트가 열려 있으면 그 노트에는 넣을 수 없다. 카드에 이유를 툴팁으로 보인다
             // 읽기 전용 노트(폴더에서 읽어 온 노트)에는 넣지 않고 버튼으로만 답한다
             unavailableReason:
@@ -714,6 +715,11 @@ function AllAnswered() {
 interface InsertControls {
   /** 이 패널의 노트가 열려 있고, 넣는 중이거나 이미 넣은 카드가 아니다 */
   available: boolean
+  /**
+   * 열린 노트에 카드를 넣을 수 있다 (이 패널의 노트이고 읽기 전용이 아니다).
+   * 넣을 수 있으면 '이해함'은 끌어 놓기로만 남기고, 넣을 수 없을 때만 '이해함' 버튼을 보인다
+   */
+  droppable: boolean
   /** 넣을 수 없는 이유 (다른 노트가 열려 있음). 카드에 툴팁으로 보인다 */
   unavailableReason: string | null
   /** 끌거나 키보드로 집고 있다 (W3-22b: 패널의 카드를 흐리게) */
@@ -926,10 +932,12 @@ function RecommendView({
 
       <div className={styles.footer}>
         <div className={styles.actions} role="group" aria-label="이 추천에 대한 답">
-          {ANSWER_BUTTONS.map((r) => (
+          {/* '이해함'은 노트에 끌어 놓아 남긴다. 넣을 수 없을 때(다른 노트·읽기 전용·노트 없음)만 버튼을 둔다.
+              어느 답도 권하지 않으므로 모두 secondary다 */}
+          {ANSWER_BUTTONS.filter((r) => r.id !== 'understood' || !insert.droppable).map((r) => (
             <Button
               key={r.id}
-              variant={r.variant}
+              variant="secondary"
               className={styles.action}
               disabled={working}
               onClick={() => onRespond(r.id)}
