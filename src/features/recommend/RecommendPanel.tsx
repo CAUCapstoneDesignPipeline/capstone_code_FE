@@ -79,7 +79,7 @@ import { insertedKnowledgeMarkdown } from '../../lib/insertedKnowledge'
 import { RECOMMENDATION_DRAG_TYPE } from '../editor/recommendDrop'
 import { StatusPill } from '../editor/StatusPill'
 import { COPY_CONCLUSION_TEXT, useCopyConclusion } from '../connections/copyConclusion'
-import { AnalogyCard, ANALOGY_KIND_LABEL } from './AnalogyCard'
+import { AnalogyCard, ANALOGY_KIND_LABEL, CONCLUSION_KIND_LABEL } from './AnalogyCard'
 import { ChatView } from './ChatView'
 import styles from './RecommendPanel.module.css'
 import { useInsertBridge, useInsertTarget } from './insertBridge'
@@ -197,18 +197,10 @@ export function RecommendPanel({
   // 보고 있는 카드는 노트별로 id로 기억한다. 앞의 카드가 빠지거나(답함) 원래 자리로 돌아와도(전송 실패),
   // 새 추천이 합쳐져도 같은 카드를 보인다. 보던 카드가 대기로 밀리면 제자리로 돌아온 카드를 본다.
   // 같은 두 노트의 카드는 한 묶음이다 (#110). 넘기기는 묶음 단위이고, 묶음 안의 다른 카드는 "비슷한 연결"로 펼쳐 본다
-  // 구역 (docs api/rules.md "카드 상한과 기존 필드"): 비슷한 개념 카드가 있으면 새 결론 추천과 구역을 나눈다.
-  // 구역은 보고 있는 카드의 종류다. 넘기기와 "비슷한 연결"은 그 구역 안에서만 한다. 비슷한 개념 카드가 없으면 구역이 하나라 지금과 같다
+  // 연결형(새 결론)과 대응형(비슷한 개념) 카드는 한 목록으로 넘긴다. 종류는 카드 머리의 표시로 알린다.
+  // 같은 두 노트라도 종류가 다르면 묶음이 따로다 (notePairKey)
   const current = list[viewingIndex(list, waiting, deck.currentId)] ?? null
-  const section: RecommendationKind = current ? recommendationKind(current) : 'conclusion'
-  const sectionList = list.filter((r) => recommendationKind(r) === section)
-  const groups = groupByNotePair(sectionList)
-  const sections = list.some((r) => recommendationKind(r) === 'analogy')
-    ? SECTIONS.map((s) => ({
-        ...s,
-        groups: groupByNotePair(list.filter((r) => recommendationKind(r) === s.kind)),
-      }))
-    : null
+  const groups = groupByNotePair(list)
   const found = current === null ? -1 : groups.findIndex((g) => g.some((r) => r.id === current.id))
   const index = found < 0 ? 0 : found
   const siblings = current ? (groups[index] ?? []).filter((r) => r.id !== current.id) : []
@@ -512,28 +504,8 @@ export function RecommendPanel({
       {/* 헤더 아래 줄들. 한 자리에 묶어 두어 비슷한 개념 카드가 없을 때 패널이 지금과 같다 (뒤 요소의 자리도 그대로) */}
       {!chatting && (
         <>
-          {/* 구역 고르기: 비슷한 개념 카드가 있을 때만. 고르면 그 구역의 첫 카드를 본다 */}
-          {sections && (
-            <div className={styles.sections} role="group" aria-label="추천 종류">
-              {sections.map((s) => (
-                <button
-                  key={s.kind}
-                  type="button"
-                  className={styles.sectionButton}
-                  aria-pressed={s.kind === section}
-                  disabled={s.groups.length === 0}
-                  onClick={() => {
-                    if (s.kind !== section) show(s.groups[0]?.[0]?.id ?? null)
-                  }}
-                >
-                  {s.label}
-                  <span className={styles.sectionCount}>{s.groups.length}</span>
-                </button>
-              ))}
-            </div>
-          )}
           {/* 한도 밖의 새 결론 추천 묶음을 펼친다. 펼치면 처음 올라온 묶음을 본다 */}
-          {section === 'conclusion' && moreGroups.length > 0 && (
+          {moreGroups.length > 0 && (
             <div className={styles.moreRow}>
               <Button
                 variant="ghost"
@@ -631,11 +603,11 @@ export function RecommendPanel({
   )
 }
 
-/** 패널의 구역. 처음 열리는 구역은 새 결론 추천이다 (제안서 5.7) */
-const SECTIONS: readonly { kind: RecommendationKind; label: string }[] = [
-  { kind: 'conclusion', label: '새 결론' },
-  { kind: 'analogy', label: ANALOGY_KIND_LABEL },
-]
+/** 카드 머리의 종류 표시: 새 결론 추천은 연결형, 비슷한 개념 추천은 대응형 (한 목록에 섞여 나오므로 글로 알린다) */
+const KIND_LABEL: Readonly<Record<RecommendationKind, string>> = {
+  conclusion: CONCLUSION_KIND_LABEL,
+  analogy: ANALOGY_KIND_LABEL,
+}
 
 /** W3-07 추천 · 분석 중: 자리 표시만, 버튼 없음 */
 function Analyzing({ noteTitle }: { noteTitle: string }) {
@@ -897,6 +869,7 @@ function RecommendView({
             </span>
           </>
         )}
+        <p className={styles.kind}>{KIND_LABEL[analogy ? 'analogy' : 'conclusion']}</p>
         {/* 비슷한 개념 카드는 근거 A·B 자리에 대응 표를, 화살표·결론 자리에는 아무것도 그리지 않는다 (뒤 요소의 자리는 그대로) */}
         {analogy ? (
           <AnalogyCard

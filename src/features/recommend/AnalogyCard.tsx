@@ -8,8 +8,10 @@ import { headingTrail } from '../../lib/insertedKnowledge'
 import styles from './AnalogyCard.module.css'
 import { useNoteTopicName } from './noteTopic'
 
-/** 카드 머리의 종류 표시. 한 패널에 새 결론 추천과 섞여 나오므로 글로 알린다 (docs #55 제안서 5.5) */
-export const ANALOGY_KIND_LABEL = '비슷한 개념'
+/** 카드 머리의 종류 표시. 한 패널에 새 결론 추천과 섞여 나오므로 글로 알린다 (docs #55 제안서 5.5). 머리는 RecommendView가 그린다 */
+export const ANALOGY_KIND_LABEL = '대응형'
+/** 새 결론 추천 카드의 종류 표시 */
+export const CONCLUSION_KIND_LABEL = '연결형'
 /** 두 문단에 공통인 발상 한 문장 (analogy.idea) */
 export const ANALOGY_IDEA_LABEL = '공통 발상'
 /** 대응 표의 접근 이름. 두 노트에서 서로 대응하는 항목을 나란히 둔 표다 */
@@ -31,7 +33,7 @@ export interface AnalogyCardProps {
 }
 
 /**
- * 비슷한 개념 카드의 본문 (docs api/rules.md "비슷한 개념 추천", 제안서 2장): 종류 · 공통 발상 · 대응 표 · 다른 점.
+ * 비슷한 개념 카드의 본문 (docs api/rules.md "비슷한 개념 추천", 제안서 2장): 공통 발상 · 대응 표 · 다른 점.
  * 끌기 손잡이·답 버튼·"비슷한 연결"은 기존 카드(RecommendView)의 것을 그대로 두고, 근거 A·B와 결론 자리만 바꾼다.
  * 두 노트의 주제 이름은 기존 근거처럼 사이드바 목록에서 찾는다.
  */
@@ -103,7 +105,6 @@ export function AnalogyCardView({
   }
   return (
     <>
-      <p className={styles.kind}>{ANALOGY_KIND_LABEL}</p>
       <section className={styles.idea} aria-label={ANALOGY_IDEA_LABEL}>
         <h3 className={styles.label}>{ANALOGY_IDEA_LABEL}</h3>
         <p className={styles.ideaText}>{analogy.idea}</p>

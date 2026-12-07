@@ -5,7 +5,7 @@ import type { OpenRecommendation, RecommendationJob } from '../../api'
 import { keys, type RecommendationDeck } from '../../data/queries'
 import { cardsForNote, panelCardLimit } from '../../lib/openRecommendations'
 import { conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
-import { ANALOGY_KIND_LABEL } from './AnalogyCard'
+import { ANALOGY_KIND_LABEL, CONCLUSION_KIND_LABEL } from './AnalogyCard'
 import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from '../../test/analogyFixture'
 import { RecommendPanel } from './RecommendPanel'
 
@@ -104,28 +104,20 @@ function render(
 }
 
 const text = (html: string) => html.replace(/<[^>]+>/g, '')
-/** 구역 고르기 줄 */
-const sectionsOf = (html: string) => {
-  const at = html.indexOf('aria-label="추천 종류"')
-  return at < 0 ? null : html.slice(html.indexOf('>', at) + 1, html.indexOf('</div>', at))
-}
-/** 구역 고르기 줄에서 고른 구역의 글 */
-const pressedOf = (sections: string) =>
-  sections
-    .split('<button')
-    .filter((b) => b.includes('aria-pressed="true"'))
-    .map((b) => text(`<button${b}`))
+/** 카드 머리의 종류 표시 (연결형 · 대응형) */
+const kindOf = (html: string) => (html.match(/class="_kind_[^"]*">([^<]*)</) ?? [])[1] ?? null
 /** 답 버튼 줄 */
 const footerOf = (html: string) => html.slice(html.indexOf('aria-label="이 추천에 대한 답"'))
 
 const conclusions = [rec('r1', OTHER), rec('r2', THIRD), rec('r3', OTHER)]
 
 describe('추천 패널: 비슷한 개념 카드가 없을 때', () => {
-  it('kind가 conclusion으로 와도 필드가 없을 때와 같은 DOM이다 (구역 줄·종류 표시 없음)', () => {
+  it('kind가 conclusion으로 와도 필드가 없을 때와 같은 DOM이다 (구역 줄 없음, 머리는 연결형)', () => {
     const before = render(conclusions)
     const withKind = render(conclusions.map((r) => ({ ...r, kind: 'conclusion' as const })))
     expect(withKind).toBe(before)
-    expect(sectionsOf(before)).toBeNull()
+    expect(before).not.toContain('aria-label="추천 종류"')
+    expect(kindOf(before)).toBe(CONCLUSION_KIND_LABEL)
     expect(before).not.toContain(ANALOGY_KIND_LABEL)
     expect(before).not.toContain('<table')
     expect(text(before)).toContain('r1 결론')
@@ -133,40 +125,36 @@ describe('추천 패널: 비슷한 개념 카드가 없을 때', () => {
     expect(text(before)).toContain('1 / 2')
   })
 
-  it('analogy가 빠진 kind=analogy 카드는 새 결론 카드로 그리고 구역도 나누지 않는다', () => {
+  it('analogy가 빠진 kind=analogy 카드는 연결형(새 결론) 카드로 그린다', () => {
     const { analogy: _omit, ...broken } = openAnalogy()
     const html = render([broken])
-    expect(sectionsOf(html)).toBeNull()
+    expect(kindOf(html)).toBe(CONCLUSION_KIND_LABEL)
     expect(html).not.toContain('<table')
     expect(text(html)).toContain(ANALOGY.idea)
   })
 })
 
 describe('추천 패널: 비슷한 개념 카드가 있을 때', () => {
-  // 목록(GET /recommendations)은 두 종류를 한 순서로 준다. 비슷한 개념 카드가 먼저 와도 처음 구역은 새 결론 추천이다
+  // 목록(GET /recommendations)은 두 종류를 한 순서로 준다. 비슷한 개념 카드가 먼저 와도 새 결론 추천을 앞에 둔다
   const mixed = [openAnalogy(), ...conclusions]
 
-  it('구역 줄이 생기고 처음 열리는 구역은 새 결론 추천이다', () => {
+  it('구역을 나누지 않고 한 목록으로 넘긴다. 첫 카드는 연결형이다', () => {
     const html = render(mixed)
-    const sections = sectionsOf(html)
-    expect(sections).not.toBeNull()
-    expect(text(sections!)).toBe(`새 결론2${ANALOGY_KIND_LABEL}1`)
-    expect(pressedOf(sections!)).toEqual(['새 결론2'])
-    // 보이는 카드는 새 결론 추천이고, 넘기기는 그 구역의 묶음만 센다
+    expect(html).not.toContain('aria-label="추천 종류"')
+    expect(kindOf(html)).toBe(CONCLUSION_KIND_LABEL)
     expect(text(html)).toContain('r1 결론')
     expect(html).not.toContain('<table')
-    expect(text(html)).toContain('1 / 2')
+    // 새 결론 두 묶음 + 비슷한 개념 한 묶음
+    expect(text(html)).toContain('1 / 3')
   })
 
-  it('비슷한 개념 구역을 고르면 그 카드를 대응 표로 그린다. 넘기기는 그 구역만 센다', () => {
+  it('비슷한 개념 카드는 머리에 대응형을 보이고 대응 표로 그린다. 같은 목록의 마지막이다', () => {
     const html = render(mixed, 'an-1')
-    const sections = sectionsOf(html)!
-    expect(pressedOf(sections)).toEqual([`${ANALOGY_KIND_LABEL}1`])
+    expect(kindOf(html)).toBe(ANALOGY_KIND_LABEL)
     expect(html).toContain('<table')
     expect(text(html)).toContain(ANALOGY.difference)
     expect(text(html)).not.toContain('결론r1')
-    // 한 장뿐이라 넘기기가 없다
-    expect(html).not.toContain('aria-label="추천 넘기기"')
+    expect(text(html)).toContain('3 / 3')
   })
 
   it('비슷한 개념 카드도 끌기 손잡이와 같은 답 버튼(같은 답 경로)을 쓴다', () => {
@@ -177,13 +165,11 @@ describe('추천 패널: 비슷한 개념 카드가 있을 때', () => {
     expect(analogyHtml).toContain('카드를 노트로 끌어 놓으면 이해함으로 기록')
   })
 
-  it('비슷한 개념 카드만 있으면 그 구역을 열고, 비어 있는 새 결론 구역은 고를 수 없다', () => {
+  it('비슷한 개념 카드만 있으면 그 카드를 대응형으로 보인다', () => {
     const html = render([openAnalogy()])
-    const sections = sectionsOf(html)!
-    expect(text(sections)).toBe(`새 결론0${ANALOGY_KIND_LABEL}1`)
-    expect(sections).toContain('disabled=""')
-    expect(pressedOf(sections)).toEqual([`${ANALOGY_KIND_LABEL}1`])
+    expect(kindOf(html)).toBe(ANALOGY_KIND_LABEL)
     expect(html).toContain('<table')
+    expect(html).not.toContain('aria-label="추천 넘기기"')
   })
 })
 
@@ -223,10 +209,12 @@ describe('추천 패널: 노트별 카드 장수와 "더 보기"', () => {
     expect(text(html)).toContain('g2 결론')
   })
 
-  it('비슷한 개념 구역을 보고 있으면 새 결론의 "더 보기"를 두지 않는다', () => {
+  it('비슷한 개념 카드를 보고 있어도 새 결론의 "더 보기"는 그대로다 (한 목록). 비슷한 개념 카드는 한도에 들지 않는다', () => {
     const list = [...conclusions, openAnalogy()]
     expect(moreOf(render(list, undefined, { noteCardLimit: 1 }))).toBe('1')
-    expect(render(list, 'an-1', { noteCardLimit: 1 })).not.toContain('더 보기')
+    const html = render(list, 'an-1', { noteCardLimit: 1 })
+    expect(moreOf(html)).toBe('1')
+    expect(text(html)).toContain('2 / 2')
   })
 })
 
@@ -272,20 +260,19 @@ describe('추천 패널: 비슷한 개념 추천을 기다리는 중 (analogySta
     expect(footerOf(html)).toBe(footerOf(before))
     expect(html).toMatch(/_skeleton_/)
     expect(html).not.toContain(EMPTY_TITLE)
-    // 구역 고르기 줄은 비슷한 개념 카드가 생긴 뒤에 나온다
-    expect(sectionsOf(html)).toBeNull()
+    expect(html).not.toContain('aria-label="추천 종류"')
   })
 
   it('이미 있던(예전 실행의) 비슷한 개념 카드는 그대로 보이고, 그 구역에 대기 표시만 더한다', () => {
     const mixed = [openAnalogy(), ...conclusions]
     const html = render(mixed, 'an-1', { job: jobOf('pending') })
     const before = render(mixed, 'an-1')
-    expect(pressedOf(sectionsOf(html)!)).toEqual([`${ANALOGY_KIND_LABEL}1`])
+    expect(kindOf(html)).toBe(ANALOGY_KIND_LABEL)
     expect(html).toContain('<table')
     expect(text(html)).toContain(ANALOGY.difference)
     expect(waiting(html)).toBe(true)
     expect(footerOf(html)).toBe(footerOf(before))
-    expect(sectionsOf(html)).toBe(sectionsOf(before))
+    expect(kindOf(html)).toBe(kindOf(before))
   })
 
   it('카드가 하나도 없으면 "추천 없음" 대신 대기 표시를 보인다', () => {

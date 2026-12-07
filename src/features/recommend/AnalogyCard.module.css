@@ -1,15 +1,7 @@
 /*
  * 비슷한 개념 카드의 본문. 기존 카드(RecommendPanel.module.css)의 글자 크기·간격·선을 그대로 쓴다.
- * 종류는 색이 아니라 글(머리의 "비슷한 개념", 구역 제목)과 표 모양으로 나눈다. 글자는 ink, 보조 글은 ink-muted.
+ * 종류는 색이 아니라 글(머리의 "대응형")과 표 모양으로 나눈다. 글자는 ink, 보조 글은 ink-muted.
  */
-
-/* 카드 머리의 종류: Label과 같은 12 Medium ink */
-.kind {
-  margin: 0;
-  color: var(--color-ink);
-  font: var(--text-ui-caption);
-  font-weight: 500;
-}
 
 /* Label/공통 발상·다른 점: 12 Medium ink */
 .label {
