@@ -448,6 +448,8 @@ export function buildDecorations(
           }
           return
         case 'ListMark':
+          // 항목 사이를 띄운다 (FE #160)
+          decos.push(line('cm-lp-list-item').range(doc.lineAt(node.from).from))
           // 번호 목록(1.)은 그대로 둔다 (W1-06)
           if (parentNode?.parent?.name !== 'BulletList') return
           if (parentNode.getChild('Task')) replaceBlockMark(node.from, node.to)
@@ -578,12 +580,12 @@ export function buildDecorations(
     }
   }
 
-  // 블록 사이 빈 줄은 절반 높이로 (W1-06 블록 간격 12). 커서가 오면 원래 높이
+  // 블록 사이 빈 줄은 줄인 높이로 (FE #160 블록 간격 16). 커서가 와도 높이가 같아 줄이 튀지 않는다
   const firstLine = doc.lineAt(from).number
   const lastLine = doc.lineAt(to).number
   for (let n = firstLine; n <= lastLine; n++) {
     const l = doc.line(n)
-    if (l.length === 0 && !active.has(n) && !codeLines.has(n)) {
+    if (l.length === 0 && !codeLines.has(n)) {
       decos.push(line('cm-lp-blank').range(l.from))
     }
   }
