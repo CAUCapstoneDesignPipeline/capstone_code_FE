@@ -40,16 +40,11 @@ function buttons(node: ReactNode): ReactElement<{ 'aria-label'?: string; onClick
 }
 
 describe('비슷한 개념 카드', () => {
-  it('머리에 종류, 공통 발상, 대응 표(왼쪽 이 노트 · 오른쪽 다른 노트), 다른 점 순서다', () => {
+  it('공통 발상, 대응 표(왼쪽 이 노트 · 오른쪽 다른 노트), 다른 점 순서다 (종류 머리는 패널이 그린다)', () => {
     const html = renderToStaticMarkup(<AnalogyCardView {...props()} />)
     const t = text(html)
-    const order = [
-      ANALOGY_KIND_LABEL,
-      ANALOGY_IDEA_LABEL,
-      ANALOGY.idea,
-      '<table',
-      ANALOGY_DIFFERENCE_LABEL,
-    ]
+    expect(html).not.toContain(ANALOGY_KIND_LABEL)
+    const order = [ANALOGY_IDEA_LABEL, ANALOGY.idea, '<table', ANALOGY_DIFFERENCE_LABEL]
     const at = order.map((s) => html.indexOf(s))
     expect(at.every((i) => i >= 0)).toBe(true)
     expect([...at].sort((x, y) => x - y)).toEqual(at)

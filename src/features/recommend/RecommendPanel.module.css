@@ -375,45 +375,10 @@
   outline-offset: 2px;
 }
 
-/*
- * 구역 고르기 (비슷한 개념 카드가 있을 때만): 그래프 v2의 "확인 전 연결 보기"와 같은 중립 알약.
- * surface-card + border-subtle, 12 Medium ink. 고른 구역은 ink 테두리 + surface-muted. 수는 ink-muted
- */
-.sections {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: var(--space-8);
-}
-
-.sectionButton {
-  padding: 6px var(--space-12);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-card);
+/* 카드 머리의 종류 (연결형 · 대응형): Label과 같은 12 Medium ink. 색이 아니라 글로 나눈다 */
+.kind {
+  margin: 0;
   color: var(--color-ink);
   font: var(--text-ui-caption);
   font-weight: 500;
-  cursor: pointer;
-}
-
-.sectionButton[aria-pressed='true'] {
-  border-color: var(--color-ink);
-  background: var(--color-surface-muted);
-}
-
-.sectionButton:disabled {
-  color: var(--color-ink-muted);
-  cursor: default;
-}
-
-.sectionCount {
-  margin-left: var(--space-4);
-  color: var(--color-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.sectionButton:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
 }
