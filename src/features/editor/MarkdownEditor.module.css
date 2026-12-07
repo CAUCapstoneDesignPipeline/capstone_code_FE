@@ -42,19 +42,19 @@
   background: var(--color-surface-selected);
 }
 
-/* 제목: content/h1~h3 */
+/* 제목: content/h1~h3. 위 여백을 블록 사이 빈 줄(16)보다 넉넉히 두어 제목이 아래 내용에 붙어 보이게 한다 */
 .editor :global(.cm-lp-h1) {
-  padding-top: var(--space-12);
+  padding-top: var(--space-32);
   font: var(--text-content-h1);
 }
 
 .editor :global(.cm-lp-h2) {
-  padding-top: var(--space-12);
+  padding-top: var(--space-24);
   font: var(--text-content-h2);
 }
 
 .editor :global(.cm-lp-h3) {
-  padding-top: var(--space-8);
+  padding-top: var(--space-16);
   font: var(--text-content-h3);
 }
 
@@ -91,6 +91,11 @@
 .editor :global(.cm-lp-link) {
   color: var(--color-accent-link);
   text-decoration: underline;
+}
+
+/* 목록 항목 사이: 항목 첫 줄마다 위 4. 커서와 무관하게 늘 붙어 줄이 튀지 않는다 */
+.editor :global(.cm-lp-list-item) {
+  padding-top: var(--space-4);
 }
 
 .editor :global(.cm-lp-bullet) {
@@ -147,13 +152,13 @@
 }
 
 .editor :global(.cm-lp-callout-title) {
-  padding-top: var(--space-8);
+  padding-top: var(--space-12);
   border-top-right-radius: 6px;
   font-weight: 700;
 }
 
 .editor :global(.cm-lp-callout-bottom) {
-  padding-bottom: var(--space-8);
+  padding-bottom: var(--space-12);
   border-bottom-right-radius: 6px;
 }
 
@@ -245,9 +250,9 @@
   padding-bottom: var(--space-4);
 }
 
-/* 블록 사이 빈 줄: 절반 높이 */
+/* 블록 사이 빈 줄: 16. 커서가 와도 같은 높이라 줄이 튀지 않는다 */
 .editor :global(.cm-lp-blank) {
-  line-height: var(--space-12);
+  line-height: var(--space-16);
 }
 
 /* 커서가 블록 밖일 때 ``` 줄은 글자 없이 위아래 여백(12)으로만 남는다 */
@@ -295,7 +300,7 @@
 /* 표 */
 .editor :global(.cm-lp-table-wrap) {
   overflow-x: auto;
-  padding: var(--space-4) 0;
+  padding: var(--space-8) 0;
 }
 
 .editor :global(.cm-lp-table) {
@@ -304,7 +309,7 @@
 
 .editor :global(.cm-lp-table th),
 .editor :global(.cm-lp-table td) {
-  padding: var(--space-4) var(--space-12);
+  padding: var(--space-8) var(--space-12);
   border: 1px solid var(--color-border-subtle);
   text-align: left;
   vertical-align: top;

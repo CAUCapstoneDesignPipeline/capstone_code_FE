@@ -174,7 +174,7 @@ describe('포커스·빈 줄', () => {
     expect(decorate('# 개요\n본문', 1, false).hidden).toEqual(['# '])
   })
 
-  it('블록 사이 빈 줄은 줄이고, 커서가 있는 빈 줄과 코드 블록 안 빈 줄은 그대로 둔다', () => {
+  it('블록 사이 빈 줄은 커서가 있어도 줄이고, 코드 블록 안 빈 줄은 그대로 둔다', () => {
     const doc = '문단\n\n```\na\n\nb\n```\n\n끝'
     const base = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] })
     const state = base.update({ selection: EditorSelection.cursor(base.doc.line(8).from) }).state
@@ -184,7 +184,7 @@ describe('포커스·빈 줄', () => {
         blank.push(state.doc.lineAt(from).number)
       }
     })
-    expect(blank).toEqual([2])
+    expect(blank).toEqual([2, 8])
   })
 })
 
