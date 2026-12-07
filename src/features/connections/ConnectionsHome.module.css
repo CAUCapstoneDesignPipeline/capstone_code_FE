@@ -1,4 +1,4 @@
-/* "찾은 연결" (design.md 찾은 연결, docs #63 제안): "발견"과 같은 상단 막대와 가운데 폭. 항목은 묶지 않고 최근 순 한 줄 */
+/* "찾은 연결" (design.md 찾은 연결, docs #63 제안 · FE #179): "발견"과 같은 상단 막대와 가운데 폭, 같은 주제 쌍 묶음. 묶음 머리·구역은 discover/TopicGroup.module.css */
 .view {
   display: flex;
   flex-direction: column;
@@ -82,15 +82,6 @@
   font: var(--text-ui-body-sm);
 }
 
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-block: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .row {
   display: flex;
   align-items: center;
@@ -99,7 +90,7 @@
   border-radius: var(--radius-card);
 }
 
-.row:has(> .item:hover) {
+.row:hover {
   background: var(--color-surface-emphasis);
 }
 
@@ -109,7 +100,8 @@
   align-items: center;
   gap: var(--space-12);
   min-width: 0;
-  padding: var(--space-8);
+  /* Figma Item: 묶음 머리의 알약 시작 위치(28)에 맞춰 들여 쓴다 */
+  padding: var(--space-8) 0 var(--space-8) 28px;
   border: 0;
   border-radius: var(--radius-card);
   background: none;
@@ -175,24 +167,15 @@
   flex: none;
 }
 
-/* "N개 더 보기" */
-.more {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px var(--space-8);
-  border: 0;
-  background: none;
-  color: var(--color-ink);
-  font: var(--text-ui-caption);
-  cursor: pointer;
+/* "결론 복사"는 줄에 올리거나 줄 안에 초점이 있을 때 보인다. 마우스가 없는 기기에서는 늘 보인다 */
+@media (hover: hover) {
+  .row:not(:hover, :focus-within) .copy {
+    opacity: 0;
+  }
 }
 
-.more:hover {
-  text-decoration: underline;
-}
-
-.more:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
+@media (prefers-reduced-motion: no-preference) {
+  .copy {
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
 }
