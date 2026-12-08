@@ -54,11 +54,10 @@ export type RecommendationAnswer = 'understood' | 'known' | 'confused'
 export const ANSWER_BUTTONS: readonly {
   id: RecommendationAnswer
   label: string
-  variant: 'primary' | 'secondary'
 }[] = [
-  { id: 'understood', label: '이해함', variant: 'primary' },
-  { id: 'known', label: '알고 있던 내용', variant: 'secondary' },
-  { id: 'confused', label: '이해가 안 됨', variant: 'secondary' },
+  { id: 'understood', label: '이해함' },
+  { id: 'known', label: '알고 있던 내용' },
+  { id: 'confused', label: '이해가 안 됨' },
 ]
 
 /**

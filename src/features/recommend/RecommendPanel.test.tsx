@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OpenRecommendation, RecommendationJob } from '../../api'
 import { keys, type RecommendationDeck } from '../../data/queries'
 import { cardsForNote, panelCardLimit } from '../../lib/openRecommendations'
-import { conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
+import { DRAG_HINT, conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
 import { ANALOGY_KIND_LABEL, CONCLUSION_KIND_LABEL } from './AnalogyCard'
 import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from '../../test/analogyFixture'
 import { InsertBridge, InsertBridgeContext, type InsertTarget } from './insertBridge'
@@ -179,12 +179,15 @@ describe('추천 패널: 비슷한 개념 카드가 있을 때', () => {
     expect(text(html)).toContain('3 / 3')
   })
 
-  it('비슷한 개념 카드도 끌기 손잡이와 같은 답 버튼(같은 답 경로)을 쓴다', () => {
+  it('비슷한 개념 카드도 같은 답 버튼(같은 답 경로)을 쓴다. 넣을 노트가 없으면 끌기 안내 없이 이해함 버튼을 둔다', () => {
     const analogyHtml = render(mixed, 'an-1')
     const conclusionHtml = render(mixed)
     expect(footerOf(analogyHtml)).toBe(footerOf(conclusionHtml))
     expect(text(footerOf(analogyHtml))).toContain('이해함알고 있던 내용이해가 안 됨')
-    expect(analogyHtml).toContain('카드를 노트로 끌어 놓으면 이해함으로 기록')
+    expect(analogyHtml).not.toContain(DRAG_HINT)
+    expect(conclusionHtml).not.toContain(DRAG_HINT)
+    // 어느 답도 권하지 않으므로 이해함도 secondary다
+    expect(footerOf(analogyHtml)).not.toContain('_primary_')
   })
 
   it('비슷한 개념 카드만 있으면 그 카드를 대응형으로 보인다', () => {

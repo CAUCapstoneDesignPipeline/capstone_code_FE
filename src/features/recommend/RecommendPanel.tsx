@@ -855,7 +855,8 @@ function RecommendView({
             }
           />
         )}
-        {!stuck && (
+        {/* 넣을 수 없는 카드(다른 노트·읽기 전용·노트 없음)는 끌기 안내 대신 아래 '이해함' 버튼으로 답한다 */}
+        {!stuck && insert.droppable && (
           <>
             {/* W3-22a Recommend/DragHint. 키보드로는 여기서 집어 넣는다 */}
             <button
