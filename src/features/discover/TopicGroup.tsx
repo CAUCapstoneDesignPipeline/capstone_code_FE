@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type ReactNode } from 'react'
+import { Fragment, useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { CandidateCountBadge } from '../../components/Badge'
 import { Button } from '../../components/Button'
 import { Icon } from '../../components/Icon'
@@ -67,11 +67,15 @@ export function TopicGroupSections({
  * 묶음 하나 (Figma TC-08 GroupHeader): 꺾쇠 + 주제 알약(과목 사이는 두 알약을 "확인 전" 점선으로) + 까만 수 배지.
  * 머리 줄 전체가 접고 펴는 버튼이다. 수 배지는 펼쳤을 때 둘 이상일 때만, 접혔을 때는 늘 보인다.
  * 펼치면 entries를 처음 DISCOVER_GROUP_LIMIT개까지 보이고 나머지는 "N개 더 보기"로 편다(이것은 기억하지 않는다).
- * renderEntry는 항목 하나의 <li>를 돌려준다
+ * renderEntry는 항목 하나의 <li>를 돌려준다.
+ * 묶음 전체를 주제색 옅은 면으로 감싼다 (tintTopicId의 색, groupTintTopics). hideTopicId를 주면(주제 화면) 그 주제의
+ * 알약과 점선을 빼고 이어지는 과목만 적는다
  */
 export function TopicGroupView<T>({
   group,
   colors,
+  tintTopicId,
+  hideTopicId,
   open,
   onToggle,
   entries,
@@ -80,6 +84,10 @@ export function TopicGroupView<T>({
 }: {
   group: DiscoveryGroup
   colors: ReadonlyMap<string, TopicColorKey>
+  /** 묶음 면에 색을 줄 주제. 없으면 앞 주제 */
+  tintTopicId?: string
+  /** 묶음 머리에 적지 않을 주제 (과목 사이의 묶음에서만) */
+  hideTopicId?: string
   open: boolean
   onToggle: () => void
   entries: readonly T[]
@@ -90,11 +98,22 @@ export function TopicGroupView<T>({
   const [showAll, setShowAll] = useState(false)
   const shown = showAll ? entries : entries.slice(0, DISCOVER_GROUP_LIMIT)
   const hidden = entries.length - shown.length
-  const [a, b] = group.topics
+  const shownTopics =
+    group.topics.length > 1 && hideTopicId !== undefined
+      ? group.topics.filter((t) => t.id !== hideTopicId)
+      : group.topics
+  const [a, b] = shownTopics.length > 0 ? shownTopics : group.topics
   const colorOf = (id: string): TopicColorKey =>
     id === 'none' ? 'topic-none' : (colors.get(id) ?? 'topic-other')
   return (
-    <div className={styles.group}>
+    <div
+      className={styles.group}
+      style={
+        {
+          '--group-tint': `var(--color-${colorOf(tintTopicId ?? group.topics[0].id)})`,
+        } as CSSProperties
+      }
+    >
       <h3 className={styles.groupHeading}>
         <button
           type="button"
