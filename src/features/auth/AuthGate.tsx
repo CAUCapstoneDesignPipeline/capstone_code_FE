@@ -127,6 +127,8 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
     try {
       await logoutRequest().catch(() => {})
       qc.clear()
+      // 보던 화면의 주소를 지운다. 다음 로그인(다른 계정일 수 있다)이 그 주소로 돌아가지 않게 한다
+      window.history.replaceState(null, '', '/')
       setState({ kind: 'signedOut', error: null })
     } finally {
       loggingOut.current = false
@@ -138,6 +140,7 @@ export function AuthGate({ children, returnTo }: { children: ReactNode; returnTo
     loggingOut.current = true
     try {
       afterAccountDeleted(qc)
+      window.history.replaceState(null, '', '/')
       setState({ kind: 'signedOut', error: null })
       // 토스트는 로그인 전 화면 위에도 남는다 (ToastProvider가 AuthGate 바깥에 있다)
       toast('info', ACCOUNT_DELETED_MESSAGE)

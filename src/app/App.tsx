@@ -69,6 +69,7 @@ import {
   type Side,
 } from './panelLayout'
 import { ResizeHandle } from './ResizeHandle'
+import { historyIndex, parseRoute, routePath, type Route } from './route'
 import { usePanelSide, useViewportWidth } from './usePanelSide'
 
 // 전체 그래프 화면(d3·three)은 열 때 따로 불러온다.
@@ -96,26 +97,54 @@ type Target =
   | { kind: 'topic'; topicId: string }
   /** "찾은 연결" (connections_home이 켜진 계정의 첫 화면, docs #63) */
   | { kind: 'connections' }
+  /** 첫 화면 ('/'). 뒤로 가기나 주소로만 온다 */
+  | { kind: 'home' }
+
+/** 앱을 연 주소의 화면. 서버 렌더링(시험)에는 주소가 없어 첫 화면이다 */
+function readRoute(): Route {
+  return typeof window === 'undefined'
+    ? { kind: 'home' }
+    : parseRoute(window.location.pathname, window.location.search)
+}
+
+const LEAVE_TO: Record<Target['kind'], string> = {
+  note: '다른 노트로',
+  graph: '그래프로',
+  discover: '발견으로',
+  topic: '주제 화면으로',
+  connections: '찾은 연결로',
+  home: '첫 화면으로',
+}
 
 export function App() {
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  // 처음 연 주소의 화면에서 시작한다 (FE #187). 그 뒤로는 화면이 바뀔 때 주소를 맞춘다
+  const [initial] = useState(readRoute)
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(
+    initial.kind === 'note' ? initial.noteId : null,
+  )
   /**
    * 사이드바 검색 결과에서 누른 노트와 검색어 (노트 안에서 찾기, FE #171). 그 노트의 본문이 로드되면 노트 화면이
    * 찾기 창을 그 검색어로 열고 한 번 쓴 뒤 버린다. 플래그가 꺼져 있으면 만들지 않는다
    */
   const [findRequest, setFindRequest] = useState<FindRequest | null>(null)
-  const [graphOpen, setGraphOpen] = useState(false)
+  const [graphOpen, setGraphOpen] = useState(initial.kind === 'graph')
   /** 가운데에 "발견"(답 대기 추천 모아 보기)을 보이는지 (#107) */
-  const [discoverOpen, setDiscoverOpen] = useState(false)
+  const [discoverOpen, setDiscoverOpen] = useState(initial.kind === 'discover')
   /** 가운데에 연 주제 화면 (주제색·라벨 설계서 9장). 노트·그래프·발견을 열면 닫힌다 */
-  const [openTopicId, setOpenTopicId] = useState<string | null>(null)
+  const [openTopicId, setOpenTopicId] = useState<string | null>(
+    initial.kind === 'topic' ? initial.topicId : null,
+  )
   /** 주제 화면의 "그래프에서 보기"로 전체 그래프를 열 때 처음 고를 주제 */
-  const [graphTopicId, setGraphTopicId] = useState<string | null>(null)
+  const [graphTopicId, setGraphTopicId] = useState<string | null>(
+    initial.kind === 'graph' ? (initial.topicId ?? null) : null,
+  )
   /**
    * "찾은 연결"을 보는지 (docs #63). 'auto'는 아직 어디로도 옮기지 않은 처음 상태로, connections_home이 켜진 계정이면
    * 찾은 연결을 보인다(꺼진 계정은 지금처럼 빈 편집기). 한 번 다른 화면으로 옮기면 true·false로 정해진다
    */
-  const [connectionsChoice, setConnectionsChoice] = useState<'auto' | boolean>('auto')
+  const [connectionsChoice, setConnectionsChoice] = useState<'auto' | boolean>(
+    initial.kind === 'home' ? 'auto' : initial.kind === 'connections',
+  )
   /** "발견"에서 고른 추천. 패널이 그 카드를 맨 앞에 두고 보인다 */
   const [panelFocus, setPanelFocus] = useState<PanelFocus | null>(null)
   // 양옆 칸 (#116): 경계선을 끌어 너비를 바꾸고, 좁은 창에서는 접어 두었다가 펴면 가운데 위에 겹쳐 띄운다
@@ -202,6 +231,12 @@ export function App() {
   const createNote = useCreateUntitledNote()
   // AI 기능 여부를 처음에 받아 둔다. 노트를 열 때 패널이 이것을 기다리지 않게 한다.
   useCapabilities()
+  /** 다음에 주소가 바뀔 때 history에 새 항목을 넣을지(push), 지금 항목을 바꿀지(replace). 처음 연 주소는 바꾼다 */
+  const historyMode = useRef<'push' | 'replace'>('replace')
+  /** 지금 history 항목의 순번 */
+  const historyIdx = useRef(0)
+  /** 앱이 스스로 history를 움직였을 때 다음 popstate를 어떻게 받을지. ignore는 주소 되돌리기, apply는 확인을 마친 이동 */
+  const historyPass = useRef<'ignore' | 'apply' | null>(null)
   const toast = useToast()
   const features = useFeatures()
   /** 전체 그래프를 보는 중에 기능 플래그가 꺼졌다: 노트 편집기로 돌려보내고 알린다 (설계서 4.1) */
@@ -214,12 +249,14 @@ export function App() {
   const leaveGraph = useCallback(() => {
     if (!graphOpenRef.current) return
     graphOpenRef.current = false
+    historyMode.current = 'replace'
     setGraphOpen(false)
     toast('info', GRAPH_OFF_MESSAGE)
     // 연결 조회가 먼저 404를 받으면 플래그는 아직 켜진 값일 수 있다. 다시 받아 사이드바 항목도 숨긴다
     void queryClient.invalidateQueries({ queryKey: keys.features })
   }, [toast, queryClient])
-  const featuresLost = graphLost(graphOpen, features.data)
+  // 주소로 바로 연 그래프는 기능 플래그를 받기 전에 그려진다. 받은 뒤에 판정한다
+  const featuresLost = !features.isPending && graphLost(graphOpen, features.data)
   const connectionsHome = isConnectionsHomeEnabled(features.data)
   // 플래그가 꺼지면(꺼진 계정·받는 중·실패) 찾은 연결을 보이지 않는다. 처음 상태면 지금의 빈 편집기다
   const connectionsOpen =
@@ -304,15 +341,24 @@ export function App() {
     [],
   )
   const clearSelection = useCallback(() => {
+    // 없어진 노트의 주소는 history에 남기지 않는다
+    historyMode.current = 'replace'
     setSelectedNoteId(null)
     setFindRequest(null)
   }, [])
   /** 저장 안 된 내용이 있어 확인을 기다리는 이동 */
-  const [leaving, setLeaving] = useState<{ to: Target; reason: string } | null>(null)
+  const [leaving, setLeaving] = useState<{
+    to: Target
+    reason: string
+    /** 뒤로·앞으로 가기로 온 이동이면 그 칸 수. 확인하면 history를 그만큼 다시 움직인다 */
+    delta?: number
+  } | null>(null)
   /** 추천 카드에서 누른 근거 (W3-12). 그 노트가 열리면 편집기가 문장을 강조한다. seq는 같은 근거를 다시 눌렀을 때 구분한다 */
   const [evidenceRequest, setEvidenceRequest] = useState<EvidenceRequest | null>(null)
   /** 오른쪽 패널이 추천을 보이는 노트. 보통은 연 노트지만, 근거로 이동하면 바꾸지 않는다 (카드가 패널에 그대로 남는다) */
-  const [panelNoteId, setPanelNoteId] = useState<string | null>(null)
+  const [panelNoteId, setPanelNoteId] = useState<string | null>(
+    initial.kind === 'note' ? initial.noteId : null,
+  )
 
   // W3-14b: 패널이 접힌 동안 새 추천이 오면 펴기 버튼에 새 카드 수 배지. 펴면 본 것으로 하고 배지를 지운다.
   // 패널이 저절로 열리지는 않는다. 패널이 펴져 있는 동안 보인 카드를 기억해 두고, 그 뒤에 새로 보이는 카드만 센다.
@@ -332,6 +378,7 @@ export function App() {
     panelCollapsed && !graphOpen ? visibleIds.filter((id) => !sameNote || !seen.has(id)).length : 0
 
   function show(target: Target) {
+    historyMode.current = 'push'
     // 검색 결과로 연 노트가 아닌 곳으로 가면 아직 쓰지 못한 찾기 요청은 잊는다
     setFindRequest((prev) => requestAfterShow(prev, target))
     // 좁은 창에서 겹쳐 띄운 사이드바로 다른 화면을 골랐으면 닫아 가운데를 보인다
@@ -346,6 +393,12 @@ export function App() {
       setDiscoverOpen(true)
       setGraphOpen(false)
     } else if (target.kind === 'topic' || target.kind === 'connections') {
+      setGraphOpen(false)
+      setDiscoverOpen(false)
+    } else if (target.kind === 'home') {
+      setSelectedNoteId(null)
+      setPanelNoteId(null)
+      setConnectionsChoice('auto')
       setGraphOpen(false)
       setDiscoverOpen(false)
     } else {
@@ -365,7 +418,9 @@ export function App() {
           ? `topic:${target.topicId}`
           : target.kind === 'connections'
             ? 'connections'
-            : target.noteId
+            : target.kind === 'home'
+              ? null
+              : target.noteId
 
   /** 다른 노트나 그래프로 간다. 열린 노트에 저장 안 된 내용이 있으면 먼저 묻는다. */
   function go(target: Target) {
@@ -383,6 +438,69 @@ export function App() {
     if (reason) setLeaving({ to: target, reason })
     else show(target)
   }
+
+  // 주소 (FE #187): 지금 화면의 주소를 history에 넣고, 뒤로·앞으로 가기에는 주소의 화면을 보인다
+  const route: Route = graphOpen
+    ? { kind: 'graph', topicId: graphTopicId ?? undefined }
+    : connectionsChoice === true
+      ? { kind: 'connections' }
+      : discoverOpen
+        ? { kind: 'discover' }
+        : openTopicId
+          ? { kind: 'topic', topicId: openTopicId }
+          : selectedNoteId
+            ? { kind: 'note', noteId: selectedNoteId }
+            : { kind: 'home' }
+  const path = routePath(route)
+  useEffect(() => {
+    const mode = historyMode.current
+    historyMode.current = 'push'
+    const stored = historyIndex(window.history.state)
+    if (window.location.pathname + window.location.search === path) {
+      // 뒤로·앞으로 가기로 왔거나 처음 연 주소다. 순번만 맞춘다
+      if (stored === null) window.history.replaceState({ idx: historyIdx.current }, '', path)
+      else historyIdx.current = stored
+    } else if (mode === 'replace') {
+      historyIdx.current = stored ?? historyIdx.current
+      window.history.replaceState({ idx: historyIdx.current }, '', path)
+    } else {
+      historyIdx.current = (stored ?? historyIdx.current) + 1
+      window.history.pushState({ idx: historyIdx.current }, '', path)
+    }
+  }, [path])
+  function onPopState(e: PopStateEvent) {
+    const pass = historyPass.current
+    historyPass.current = null
+    if (pass === 'ignore') return
+    const target = parseRoute(window.location.pathname, window.location.search)
+    if (routePath(target) === path) return
+    const reason = pass === 'apply' ? null : (leaveGuard.current?.() ?? null)
+    if (!reason) {
+      setLeaving(null)
+      show(target)
+      return
+    }
+    // 저장 안 된 내용이 있다: 주소를 지금 화면으로 되돌리고 묻는다
+    const idx = historyIndex(e.state)
+    if (idx !== null && idx !== historyIdx.current) {
+      const delta = idx - historyIdx.current
+      historyPass.current = 'ignore'
+      window.history.go(-delta)
+      setLeaving({ to: target, reason, delta })
+    } else {
+      window.history.pushState({ idx: historyIdx.current }, '', path)
+      setLeaving({ to: target, reason })
+    }
+  }
+  const onPopStateRef = useRef(onPopState)
+  useEffect(() => {
+    onPopStateRef.current = onPopState
+  })
+  useEffect(() => {
+    const listener = (e: PopStateEvent) => onPopStateRef.current(e)
+    window.addEventListener('popstate', listener)
+    return () => window.removeEventListener('popstate', listener)
+  }, [])
 
   const selectNote = (noteId: string) => go({ kind: 'note', noteId })
   /**
@@ -627,7 +745,7 @@ export function App() {
         {leaving && (
           <ConfirmDialog
             title="저장되지 않은 내용이 있습니다"
-            description={`${leaving.reason} ${leaving.to.kind === 'graph' ? '그래프로' : leaving.to.kind === 'discover' ? '발견으로' : leaving.to.kind === 'connections' ? '찾은 연결로' : '다른 노트로'} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
+            description={`${leaving.reason} ${LEAVE_TO[leaving.to.kind]} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
             confirmLabel="버리고 이동"
             cancelLabel="계속 편집"
             onCancel={() => {
@@ -637,7 +755,11 @@ export function App() {
               setLeaving(null)
             }}
             onConfirm={() => {
-              show(leaving.to)
+              if (leaving.delta) {
+                // 뒤로·앞으로 가기를 다시 해서 history 순서를 그대로 둔다
+                historyPass.current = 'apply'
+                window.history.go(leaving.delta)
+              } else show(leaving.to)
               setLeaving(null)
             }}
           />
