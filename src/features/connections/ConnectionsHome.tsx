@@ -38,7 +38,7 @@ import {
   TRY_EXAMPLES_TEXT,
 } from '../../lib/connectionsHome'
 import { josaWa } from '../../lib/korean'
-import { connectionGroups } from '../../lib/openRecommendations'
+import { connectionGroups, groupTintTopics } from '../../lib/openRecommendations'
 import { recommendationKind } from '../../lib/recommendations'
 import { useAuth } from '../auth/authContext'
 import { CompactToggle, TopicGroupSections, TopicGroupView } from '../discover/TopicGroup'
@@ -73,6 +73,7 @@ export function ConnectionsHome({
     () => (open.data ? groups.map((g) => g.id) : undefined),
     [open.data, groups],
   )
+  const tints = useMemo(() => groupTintTopics(groups), [groups])
   const total = groups.reduce((n, g) => n + g.items.length, 0)
   const fold = useTopicGroupFold(user.id, 'connections', groupIds)
   const colors = useTopicGroupColors()
@@ -199,6 +200,7 @@ export function ConnectionsHome({
                 key={g.id}
                 group={g}
                 colors={colors}
+                tintTopicId={tints.get(g.id)}
                 open={fold.isOpen(g.id)}
                 onToggle={() => fold.toggle(g.id)}
                 entries={g.items}

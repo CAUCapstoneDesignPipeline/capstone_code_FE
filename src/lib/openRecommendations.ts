@@ -352,3 +352,34 @@ export function waitingCountsByTopic(
   }
   return counts
 }
+
+/**
+ * 묶음 면에 색을 줄 주제 (묶음 id → 주제 id). 화면에 보이는 순서(과목을 넘는 연결, 과목 안의 연결)로 정한다.
+ * - focusTopicId가 있으면(주제 화면) 그 주제가 아닌 쪽, 곧 이어지는 과목이다. 과목 안의 연결은 그 주제 그대로다
+ * - 없으면("발견"·"찾은 연결") 앞 주제다. 위나 아래 묶음과 앞 주제가 같으면 뒤 주제로 구별한다
+ * - 그렇게 고른 색이 바로 위 묶음과 같아지면 반대쪽 주제를 쓴다 (같은 색 면이 붙지 않게)
+ */
+export function groupTintTopics(
+  groups: readonly DiscoveryGroup[],
+  focusTopicId?: string,
+): Map<string, string> {
+  const { cross, internal } = discoverySections(groups)
+  const ordered = [...cross, ...internal]
+  const tints = new Map<string, string>()
+  let previous: string | undefined
+  ordered.forEach((group, i) => {
+    const [a, b] = group.topics
+    let pick = a.id
+    if (b && focusTopicId !== undefined) {
+      pick = a.id === focusTopicId ? b.id : a.id
+    } else if (b) {
+      const sharesFirst =
+        ordered[i - 1]?.topics[0].id === a.id || ordered[i + 1]?.topics[0].id === a.id
+      pick = sharesFirst ? b.id : a.id
+      if (pick === previous) pick = pick === a.id ? b.id : a.id
+    }
+    tints.set(group.id, pick)
+    previous = pick
+  })
+  return tints
+}

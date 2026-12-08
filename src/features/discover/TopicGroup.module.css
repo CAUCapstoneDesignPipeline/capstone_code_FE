@@ -18,12 +18,15 @@
   font-weight: 400;
 }
 
-/* 묶음: 머리와 항목 사이 2, 아래 8 */
+/* 묶음 (Figma FC-02 시안 D): 주제색 옅은 면으로 감싼다. 안쪽 8, 머리와 항목 사이 6, 묶음 사이 12 */
 .group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding-bottom: var(--space-8);
+  gap: 6px;
+  margin-bottom: var(--space-12);
+  padding: var(--space-8);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--group-tint, var(--color-topic-other)) 16%, transparent);
 }
 
 .groupHeading {
@@ -47,8 +50,9 @@
   cursor: pointer;
 }
 
+/* 주제색 면 위라서 정해진 음영 색 대신 글자색을 옅게 얹는다 */
 .groupHeader:hover {
-  background: var(--color-surface-emphasis);
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
 }
 
 .groupHeader:focus-visible {
@@ -72,20 +76,22 @@
   flex: 1;
 }
 
+/* 항목 카드 사이 8 */
 .list {
   display: flex;
   flex-direction: column;
+  gap: var(--space-8);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* "N개 더 보기": 항목과 같은 들여쓰기(28) */
+/* "N개 더 보기": 카드 안 글자와 같은 들여쓰기(16) */
 .more {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 0 6px 28px;
+  padding: var(--space-2) 0 var(--space-2) var(--space-16);
   border: 0;
   background: none;
   color: var(--color-ink);
