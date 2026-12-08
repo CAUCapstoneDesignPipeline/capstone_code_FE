@@ -253,9 +253,8 @@ function Workspace({
         <Sidebar
           selectedNoteId={selectedNoteId}
           onSelectNote={(noteId) => showNote(noteId)}
-          graphMode={graphOpen ? 'v1' : null}
+          graphOpen={graphOpen}
           onOpenGraph={openGraph}
-          onOpenGraphV2={openGraph}
           discoverOpen={false}
           onOpenDiscover={noop}
           addingTopic={addingTopic}

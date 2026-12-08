@@ -54,10 +54,11 @@ const panelOf = (html: string) => html.slice(html.indexOf('<aside'), html.indexO
 describe('전체 그래프 v2 화면: 예시 데이터', () => {
   it('상단 요약, 범례, 확대 막대, 캔버스를 그린다', () => {
     const html = render(ready(), { seenAt: '2026-11-01T00:00:00Z' })
-    expect(html).toContain('전체 그래프 v2')
+    expect(html).toContain('>전체 그래프<')
+    expect(html).not.toContain('전체 그래프 v2')
     // 상단에는 과목을 넘는 연결 수 하나만, 상태별 수는 범례에 (설계서 7장 A안)
     const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
-    expect(text(header)).toBe('전체 그래프 v2과목을 넘는 연결 11')
+    expect(text(header)).toBe('전체 그래프과목을 넘는 연결 11')
     const legend = html.slice(html.indexOf('aria-label="범례"'), html.indexOf('</section>'))
     expect(legend).toContain('이해함 11개')
     expect(legend).toContain('이해 안 됨 2개')
