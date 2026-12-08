@@ -1,7 +1,12 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, sendRecommendationFeedback } from '../api'
-import { afterNoteSaved, keys, submitRecommendationAnswer } from './queries'
+import {
+  afterNoteSaved,
+  keys,
+  onRecommendationJobPolled,
+  submitRecommendationAnswer,
+} from './queries'
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
@@ -70,5 +75,13 @@ describe('전체 그래프 v2의 연결을 다시 받는 때', () => {
       unsubscribe()
       qc.clear()
     }
+  })
+
+  it('추천 작업을 더 못 찾으면(null) 끝난 것으로 보지 않는다', () => {
+    const job = { id: 'j', noteId: 'n1', status: 'pending', outcome: null, recommendations: [] }
+    qc.setQueryData(keys.openRecommendations, { recommendations: [] })
+    onRecommendationJobPolled(qc, job as never, null)
+    expect(qc.getQueryState(keys.openRecommendations)?.isInvalidated).toBe(false)
+    expect(stale()).toBe(false)
   })
 })

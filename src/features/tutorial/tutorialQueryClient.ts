@@ -30,7 +30,6 @@ const LOCAL_KEYS: ReadonlySet<unknown> = new Set([
   'recommendationDeck',
   'recommendationAnswers',
   'recommendationSending',
-  'galaxyPath',
 ])
 
 const notFound = () => new ApiError('NOT_FOUND', '예시 작업 공간에 없는 내용입니다.', 404)

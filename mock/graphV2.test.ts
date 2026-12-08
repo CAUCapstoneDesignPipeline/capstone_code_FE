@@ -88,10 +88,7 @@ let server: ReturnType<typeof createMockServer> | undefined
 let base = ''
 let token = ''
 
-async function start(
-  graphV2?: GraphV2Variant,
-  analysis: { off?: boolean; galaxyDemo?: boolean } = {},
-) {
+async function start(graphV2?: GraphV2Variant, analysis: { off?: boolean } = {}) {
   server = createMockServer({ graphV2, analysis: { debounceMs: 10_000, runMs: 20, ...analysis } })
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -448,19 +445,5 @@ describe('연결 데이터 (--graph-v2-demo)', () => {
     expect(
       model.nodes.filter((n) => n.kind === 'note' && n.topicId === os.id).length,
     ).toBeGreaterThan(10)
-  })
-
-  it('--galaxy-demo와 함께 켜도 시작하고, 같은 이름의 주제를 두 번 만들지 않는다', async () => {
-    await start('default', { galaxyDemo: true })
-    await enable()
-    const roots = await sidebar()
-    expect(new Set(roots.map((t) => t.name)).size).toBe(roots.length)
-    const graph = await bridges()
-    expect(graph.topics.map((t) => t.id)).toEqual(roots.map((t) => t.id))
-    // 예시 연결 + 알고 있던 내용 + 근거 소실. Galaxy 데모가 "이해가 안 됨"으로 등록한 추천도 연결이 된다
-    const { example } = await app()
-    expect(graph.bridges.length).toBeGreaterThanOrEqual(
-      example.bridges.length + example.summary.known + example.summary.evidenceLost,
-    )
   })
 })

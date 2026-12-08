@@ -32,7 +32,7 @@ describe('튜토리얼 QueryClient', () => {
     })
     expect(await fetch(keys.bridges)).toMatchObject({ bridges: [] })
     expect(await fetch(keys.recommendationJob(TUTORIAL_NOTE_IDS.array2d))).toBeNull()
-    await expect(fetch(keys.galaxy)).rejects.toSatisfy((e) => isApiError(e, 'NOT_FOUND'))
+    await expect(fetch(['graph'])).rejects.toSatisfy((e) => isApiError(e, 'NOT_FOUND'))
     expect(original).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })

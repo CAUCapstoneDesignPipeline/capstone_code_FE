@@ -126,7 +126,6 @@ describe('추천 작업 조회: 비슷한 개념 추천 대기 (analogyStatus)',
   const seed = () => {
     qc.setQueryData(keys.openRecommendations, { recommendations: [] })
     qc.setQueryData(keys.bridges, { topics: [], bridges: [] })
-    qc.setQueryData(keys.topicGraph(null), { topics: [], keywords: [], edges: [] })
   }
   const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated
 
@@ -192,8 +191,6 @@ describe('추천 작업 조회: 비슷한 개념 추천 대기 (analogyStatus)',
       expect(polled()).toBe(2)
       expect(stale(keys.openRecommendations)).toBe(true)
       expect(stale(keys.bridges)).toBe(true)
-      // Galaxy는 작업이 completed가 될 때 이미 받았다
-      expect(stale(keys.topicGraph(null))).toBe(false)
       await tick(RECOMMEND_POLL_MS * 5)
       expect(polled()).toBe(2)
     },
@@ -214,7 +211,6 @@ describe('추천 작업 조회: 비슷한 개념 추천 대기 (analogyStatus)',
     // 캐시에 작업이 있으면 처음에는 받지 않고 간격마다 받는다
     await tick()
     expect(polled()).toBe(1)
-    expect(stale(keys.topicGraph(null))).toBe(true)
     expect(stale(keys.openRecommendations)).toBe(true)
     // 완료 때의 다시 받기를 받은 것으로 치고, 추천이 끝날 때 또 표시되는지 본다
     qc.setQueryData(keys.openRecommendations, { recommendations: [] })
