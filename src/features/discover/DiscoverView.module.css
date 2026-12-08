@@ -67,29 +67,34 @@
   list-style: none;
 }
 
+/* 항목 카드 (Figma FC-02 시안 D): 옅은 면 + 테두리. 같은 두 노트의 비슷한 연결도 이 카드 안에 펼친다 */
+.entry {
+  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
+}
+
 /* 항목 줄: 누르는 항목과 오른쪽 끝의 "비슷한 연결" 손잡이. 항목에 올리면 줄 전체에 음영 */
 .row {
   display: flex;
   align-items: center;
   gap: var(--space-12);
-  padding-right: var(--space-8);
-  border-radius: var(--radius-card);
+  padding-right: var(--space-12);
 }
 
 .row:has(> .item:hover) {
   background: var(--color-surface-emphasis);
 }
 
-/* Figma Item: 묶음 머리의 알약 시작 위치(28)에 맞춰 들여 쓴다 */
 .item {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--space-12);
   min-width: 0;
-  padding: var(--space-8) 0 var(--space-8) 28px;
+  padding: var(--space-12) 0 var(--space-12) var(--space-16);
   border: 0;
-  border-radius: var(--radius-card);
   background: none;
   color: var(--color-ink);
   text-align: left;
@@ -195,9 +200,9 @@
   outline-offset: 2px;
 }
 
-/* 펼친 비슷한 연결은 한 칸 더 들여 쓴다 */
+/* 펼친 비슷한 연결은 카드 안에서 한 칸 더 들여 쓴다 */
 .similarList {
-  margin-left: 28px;
+  margin: 0 0 var(--space-8) var(--space-16);
   border-left: 1px solid var(--color-border-subtle);
 }
 

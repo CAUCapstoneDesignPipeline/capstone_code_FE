@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api'
 import {
   BRIDGE_UNASSIGNED_ID,
   type Bridge,
@@ -10,6 +11,7 @@ import type { TopicColorKey } from '../../lib/topicColors'
 import { BRIDGE_GRAPH_EXAMPLE } from './bridgeFixture'
 import {
   bridgeLinkId,
+  graphErrorMessage,
   bridgeOverview,
   buildBridgeModel,
   confusedOnlyModel,
@@ -724,5 +726,19 @@ describe('pendingView (그래프의 선, 주제색·라벨 설계서 11장)', ()
     expect(
       withPending.links.filter((l) => l.count > 0).every((l) => l.count === l.confusedCount),
     ).toBe(true)
+  })
+})
+
+describe('그래프를 못 불러왔을 때의 안내', () => {
+  it('error.code로 문구를 나눈다', () => {
+    expect(graphErrorMessage(new ApiError('VALIDATION_FAILED', 'x', 400))).toContain(
+      '범위가 올바르지 않습니다',
+    )
+    expect(graphErrorMessage(new ApiError('NOT_FOUND', 'x', 404))).toContain(
+      '주제를 찾을 수 없습니다',
+    )
+    expect(graphErrorMessage(new ApiError('INTERNAL', '서버 오류', 500))).toBe(
+      '그래프를 불러오지 못했습니다. 서버 오류',
+    )
   })
 })

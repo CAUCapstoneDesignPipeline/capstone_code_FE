@@ -256,7 +256,7 @@ export function analogyEvidences(card) {
 
 /**
  * 가짜 노트와 비슷한 개념 카드를 저장소에 만들고 추천 흉내에 등록한다. 같은 이름의 최상위 주제나 같은 주제 안의 같은 제목 노트가
- * 이미 있으면(--galaxy-demo·--graph-v2-demo를 함께 켠 경우) 그것을 쓰고, 근거 문장이 없으면 본문 끝에 문단을 덧붙인다.
+ * 이미 있으면(--graph-v2-demo를 함께 켠 경우) 그것을 쓰고, 근거 문장이 없으면 본문 끝에 문단을 덧붙인다.
  * @param {AnalogyStore} store
  */
 export function seedAnalogyDemo(store) {

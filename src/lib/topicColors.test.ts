@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { GraphNode, Topic } from '../api'
-import { assignTopicSlots, nodeColorKey, slotsToUpload, topicColorKeys } from './topicColors'
+import type { Topic } from '../api'
+import { assignTopicSlots, slotsToUpload, topicColorKeys } from './topicColors'
 
 const topic = (id: string, createdAt: string, sortOrder = 0): Topic => ({
   id,
@@ -11,8 +11,6 @@ const topic = (id: string, createdAt: string, sortOrder = 0): Topic => ({
   noteCount: 0,
   colorSlot: null,
 })
-
-const node = (topicId: string | null): GraphNode => ({ id: 'n', title: '노트', topicId })
 
 const keysOf = (topics: Topic[]) => topicColorKeys(topics, assignTopicSlots(topics, {}))
 
@@ -57,13 +55,6 @@ describe('주제 색', () => {
     const b = topic('b', '2026-10-02T00:00:00Z')
     expect(assignTopicSlots([a, b], { a: 99, b: 1 })).toEqual({ b: 1, a: 2 })
     expect(assignTopicSlots([a, b], { a: 1, b: 1 })).toEqual({ a: 1, b: 2 })
-  })
-
-  it('페이지 노드 색: 주제 색, 미분류, 모르는 주제', () => {
-    const keys = keysOf([topic('a', '2026-10-01T00:00:00Z')])
-    expect(nodeColorKey(node('a'), keys)).toBe('topic-1')
-    expect(nodeColorKey(node(null), keys)).toBe('topic-none')
-    expect(nodeColorKey(node('zzz'), keys)).toBe('topic-other')
   })
 
   it('서버 칸이 있으면 그대로 쓰고, 다른 주제와 겹쳐도 바꾸지 않는다 (BE #204)', () => {

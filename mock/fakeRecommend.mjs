@@ -375,7 +375,6 @@ export function createRecommendationQueue(deps, options = {}) {
      * 추천 카드의 답. 없는 추천이면 'missing'.
      * 근거 문장이 지금 본문에 없으면 어떤 답이든 'stale'(409 RECOMMENDATION_STALE).
      * 같은 답 재전송·confused 뒤 최종 답은 'ok'(204). 최종 답(understood·known) 뒤 다른 답은 'conflict'(409 REVIEW_CONFLICT).
-     * Galaxy 데모는 이 최신 답을 읽어 이해 안 됨 표시를 계산한다 (#49).
      * @param {string} recommendationId @param {string} action
      * @returns {'ok' | 'missing' | 'stale' | 'conflict'}
      */
@@ -391,27 +390,7 @@ export function createRecommendationQueue(deps, options = {}) {
     },
 
     /**
-     * 유효한 confused 추천이 하나라도 남아 있는지. 답이 없으면 undefined로 고정 데모 예시를 유지한다.
-     * @param {string} label
-     * @returns {boolean | undefined}
-     */
-    isKeywordConfused(label) {
-      const key = keyOf(label)
-      let answered = false
-      for (const [id, card] of cards) {
-        if (!card.relatedKeywords.some((/** @type {string} */ word) => keyOf(word) === key))
-          continue
-        const action = feedback.get(id)
-        if (!action) continue
-        answered = true
-        if (action !== 'confused' || !intact(card)) continue
-        return true
-      }
-      return answered ? false : undefined
-    },
-
-    /**
-     * 작업 없이 만든 추천 카드를 등록한다 (Galaxy·그래프 v2 데모의 추천).
+     * 작업 없이 만든 추천 카드를 등록한다 (그래프 v2 데모의 추천).
      * 등록하면 답(feedback)·챗봇·목록이 다른 카드와 같이 동작한다. 이미 받은 답은 action으로 둔다
      * @param {any} card @param {string | null} [action]
      */
@@ -422,24 +401,6 @@ export function createRecommendationQueue(deps, options = {}) {
         feedback.set(card.id, action)
         answeredAt.set(card.id, deps.now())
       }
-    },
-
-    /**
-     * "이해가 안 됨"·"이해함"으로 답한 추천 (그래프의 지식 노드, 계약 반영 전 가정 BE #170).
-     * "알고 있던 내용"·답 없음·근거 소실은 뺀다 (노드가 없어진다)
-     * @returns {{ card: any, understanding: 'confused' | 'understood' }[]}
-     */
-    answeredKnowledge() {
-      /** @type {{ card: any, understanding: 'confused' | 'understood' }[]} */
-      const out = []
-      for (const [id, card] of cards) {
-        const action = feedback.get(id)
-        if (action !== 'confused' && action !== 'understood') continue
-        // 비슷한 개념 추천은 경로 키워드가 없어 주제 그래프의 지식 노드에 넣지 않는다
-        if (card.kind === 'analogy' || !intact(card)) continue
-        out.push({ card, understanding: action })
-      }
-      return out
     },
 
     /** GET /recommendations의 목록 */
