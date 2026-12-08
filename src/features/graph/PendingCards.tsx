@@ -97,8 +97,9 @@ export function PendingCards({
           <p className={styles.conclusionText}>{conclusion}</p>
         </section>
         <div className={styles.pendingActions} role="group" aria-label="이 추천에 대한 답">
+          {/* 어느 답도 권하지 않으므로 모두 secondary다 (노트 패널과 같다) */}
           {ANSWER_BUTTONS.map((b) => (
-            <Button key={b.id} variant={b.variant} onClick={() => answer(b.id)}>
+            <Button key={b.id} variant="secondary" onClick={() => answer(b.id)}>
               {b.label}
             </Button>
           ))}
