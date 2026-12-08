@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { OpenRecommendation } from '../api'
 import {
+  groupTintTopics,
+  type DiscoveryGroup,
   cardsForNote,
   discoveryGroupLabel,
   discoveryGroups,
@@ -248,6 +250,58 @@ describe('같은 두 노트 묶음 (#110)', () => {
     expect(group.pairs.map((p) => [p.items.map((r) => r.id), p.answered])).toEqual([
       [['r1', 'r3'], 2],
       [['r2'], 0],
+    ])
+  })
+})
+
+describe('묶음 면의 색 (groupTintTopics)', () => {
+  const group = (a: string, b?: string): DiscoveryGroup => ({
+    id: b ? `${a}~${b}` : `${a}~${a}`,
+    title: '',
+    internal: !b,
+    topics: (b ? [a, b] : [a]).map((id) => ({ id, name: id })),
+    items: [],
+    pairs: [],
+  })
+  const picks = (groups: DiscoveryGroup[], focus?: string) => [
+    ...groupTintTopics(groups, focus).values(),
+  ]
+
+  it('앞 주제의 색을 쓴다', () => {
+    expect(picks([group('os', 'db'), group('net', 'ai')])).toEqual(['os', 'net'])
+  })
+
+  it('위나 아래 묶음과 앞 주제가 같으면 뒤 주제로 구별한다', () => {
+    expect(picks([group('auto', 'asm'), group('auto', 'arch'), group('net', 'ai')])).toEqual([
+      'asm',
+      'arch',
+      'net',
+    ])
+  })
+
+  it('고른 색이 바로 위 묶음과 같아지면 반대쪽 주제를 쓴다', () => {
+    expect(
+      picks([
+        group('auto', 'asm'),
+        group('auto', 'arch'),
+        group('auto', 'ds'),
+        group('arch', 'ds'),
+        group('arch', 'asm'),
+      ]),
+    ).toEqual(['asm', 'arch', 'ds', 'arch', 'asm'])
+  })
+
+  it('과목 안의 연결은 그 주제의 색이고, 과목을 넘는 연결 뒤에 온다', () => {
+    const tints = groupTintTopics([group('os'), group('os', 'db')])
+    expect([...tints.keys()]).toEqual(['os~db', 'os~os'])
+    expect(tints.get('os~os')).toBe('os')
+  })
+
+  it('주제 화면에서는 이어지는 과목의 색을 쓴다', () => {
+    expect(picks([group('pl', 'db'), group('db', 'comp'), group('db')], 'db')).toEqual([
+      'pl',
+      'comp',
+      'db',
     ])
   })
 })
