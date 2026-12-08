@@ -1,10 +1,13 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { EditorState } from '@codemirror/state'
-import { describe, expect, it } from 'vitest'
+import type { EditorView } from '@codemirror/view'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildDecorations } from './livePreview'
 import { mathSyntax } from './mathPreview'
 import {
   locateReminders,
   opensReminder,
+  reminderClickHandlers,
   reminderMarking,
   reminderMarks,
   removeReminderMark,
@@ -233,5 +236,145 @@ describe('표시를 눌러 작은 창을 여는 클릭', () => {
 
   it.each([1, 2])('왼쪽이 아닌 버튼(%i)은 열지 않는다', (button) => {
     expect(opensReminder(click({}, button), true)).toBe(false)
+  })
+})
+
+describe('표시를 누르면 커서가 옮겨져 줄이 원문으로 다시 그려져도 작은 창을 연다', () => {
+  const doc = '# 운영체제\n\n그 코어의 **캐시 메모리**가 비어 있다.\n\n끝.'
+  const word = doc.indexOf('캐시 메모리')
+  const key = '캐시 메모리'
+
+  /** 표시 안의 DOM (closest('.cm-reminder')가 표시를 돌려준다). 다시 그려지면 떨어져 나가 쓸 수 없다 */
+  const inMark = { closest: () => ({ getAttribute: () => key }) }
+  /** 다시 그려진 뒤 손을 뗀 곳: 누른 DOM이 바뀌어 표시 안이 아니다 */
+  const elsewhere = { closest: () => null }
+  const mouse = (target: object, extra: Partial<MouseEvent> = {}) => ({
+    button: 0,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    target: target as EventTarget,
+    ...extra,
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // 테스트는 node에서 돈다. target이 Element인지 보는 검사만 통과시킨다
+    vi.stubGlobal('Element', Object)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /** 표시를 그리고 커서는 첫 줄에 둔 편집기 흉내. coordsAtPos는 받은 위치를 기록한다 */
+  function setup() {
+    const base = EditorState.create({
+      doc,
+      extensions: [markdown({ base: markdownLanguage }), reminderMarking(() => {})],
+    })
+    const state = base.update({
+      effects: setReminderMarks.of(locateReminders(base, [item(key, word)], 3, 3)),
+    }).state
+    const coordsAt: number[] = []
+    const view = {
+      state,
+      coordsAtPos: (pos: number) => {
+        coordsAt.push(pos)
+        return { left: pos, right: pos + 1, top: 10, bottom: 30 }
+      },
+    }
+    const opened: { key: string; left: number }[] = []
+    const handlers = reminderClickHandlers((m, anchor) =>
+      opened.push({ key: m.keywordKey, left: anchor.left }),
+    )
+    return { view, opened, coordsAt, handlers }
+  }
+
+  /** 줄의 `**`를 숨기는지 (Live Preview) */
+  const hidesStars = (state: EditorState) => {
+    let hidden = false
+    buildDecorations(state).between(word - 2, word, (from, to, deco) => {
+      if (from === word - 2 && to === word && !deco.spec.class) hidden = true
+    })
+    return hidden
+  }
+
+  it('mousedown에서 커서가 표시로 옮겨지고 줄이 원문으로 바뀐 뒤 손을 떼도 연다', () => {
+    const { view, opened, coordsAt, handlers } = setup()
+    expect(hidesStars(view.state)).toBe(true)
+
+    handlers.mousedown(mouse(inMark))
+    // 편집기가 mousedown에서 커서를 누른 곳으로 옮긴다. 그 줄은 `**캐시 메모리**` 원문으로 다시 그려진다
+    view.state = view.state.update({ selection: { anchor: word + 2 } }).state
+    expect(hidesStars(view.state)).toBe(false)
+    // 표시는 원문 줄에서도 그대로 있다
+    expect(texts(view.state)).toEqual([key])
+
+    handlers.mouseup(mouse(elsewhere), view as unknown as EditorView)
+    vi.runAllTimers()
+    expect(opened).toEqual([{ key, left: word }])
+    // 창의 위치는 다시 그린 뒤의 표시 첫 글자에서 잰다
+    expect(coordsAt).toEqual([word])
+    expect(view.state.doc.toString()).toBe(doc)
+  })
+
+  it('표시 밖을 누르면 열지 않는다', () => {
+    const { view, opened, handlers } = setup()
+    handlers.mousedown(mouse(elsewhere))
+    view.state = view.state.update({ selection: { anchor: word + 2 } }).state
+    handlers.mouseup(mouse(elsewhere), view as unknown as EditorView)
+    vi.runAllTimers()
+    expect(opened).toEqual([])
+  })
+
+  it('표시에서 끌어 글을 고르면 열지 않는다', () => {
+    const { view, opened, handlers } = setup()
+    handlers.mousedown(mouse(inMark))
+    view.state = view.state.update({ selection: { anchor: word, head: word + 4 } }).state
+    handlers.mouseup(mouse(elsewhere), view as unknown as EditorView)
+    vi.runAllTimers()
+    expect(opened).toEqual([])
+  })
+
+  it('고른 글 안의 표시를 누르면 편집기가 손을 뗄 때 선택을 풀고 나서 연다', () => {
+    const { view, opened, handlers } = setup()
+    view.state = view.state.update({ selection: { anchor: word, head: word + 4 } }).state
+    handlers.mousedown(mouse(inMark))
+    handlers.mouseup(mouse(inMark), view as unknown as EditorView)
+    // 편집기의 mouseup(문서에 단 처리)이 그다음에 선택을 커서로 바꾼다
+    view.state = view.state.update({ selection: { anchor: word + 2 } }).state
+    vi.runAllTimers()
+    expect(opened.map((o) => o.key)).toEqual([key])
+  })
+
+  it.each(['metaKey', 'ctrlKey', 'shiftKey', 'altKey'] as const)(
+    '%s를 함께 누르면 열지 않는다',
+    (mod) => {
+      const { view, opened, handlers } = setup()
+      handlers.mousedown(mouse(inMark, { [mod]: true }))
+      handlers.mouseup(mouse(inMark, { [mod]: true }), view as unknown as EditorView)
+      vi.runAllTimers()
+      expect(opened).toEqual([])
+    },
+  )
+
+  it('손을 뗄 때 표시가 사라졌으면(그만 보기 등) 열지 않는다', () => {
+    const { view, opened, handlers } = setup()
+    handlers.mousedown(mouse(inMark))
+    view.state = view.state.update({ effects: removeReminderMark.of(key) }).state
+    handlers.mouseup(mouse(elsewhere), view as unknown as EditorView)
+    vi.runAllTimers()
+    expect(opened).toEqual([])
+  })
+
+  it('mousedown이 없던 mouseup은 열지 않는다 (한 번 연 뒤에도)', () => {
+    const { view, opened, handlers } = setup()
+    handlers.mousedown(mouse(inMark))
+    handlers.mouseup(mouse(inMark), view as unknown as EditorView)
+    handlers.mouseup(mouse(inMark), view as unknown as EditorView)
+    vi.runAllTimers()
+    expect(opened.length).toBe(1)
   })
 })

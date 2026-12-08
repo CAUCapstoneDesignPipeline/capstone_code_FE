@@ -184,27 +184,48 @@ export function opensReminder(
   return selectionEmpty
 }
 
+type ClickEvent = Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> & {
+  target: EventTarget | null
+}
+
 /**
  * 표시를 그냥 클릭하면(opensReminder) onOpen을 부른다. 커서는 평소처럼 옮겨진다
  * (기본 동작을 막지 않는다). 창을 여는 것뿐이라 포커스는 편집기에 그대로 둔다.
+ *
+ * 누른 표시는 mousedown 때 정한다. mousedown에서 커서가 그 줄로 옮겨지면 Live Preview가 줄을 원문(`**굵게**`)으로
+ * 다시 그려 누른 DOM이 바뀌므로, 손을 뗄 때의 target으로는 표시를 찾을 수 없고 click이 아예 오지 않기도 한다.
+ * 그래서 mouseup에서 열고, 편집기가 mouseup으로 선택을 마무리한 뒤(고른 글 안을 누른 경우) 선택을 본다.
+ * 창의 위치는 다시 그린 뒤의 표시 위치로 잰다.
  */
-function openOnClick(onOpen: (mark: ReminderMark, anchor: ReminderAnchor) => void) {
-  return EditorView.domEventHandlers({
-    click(event, view) {
-      if (!opensReminder(event, view.state.selection.main.empty)) return false
+export function reminderClickHandlers(
+  onOpen: (mark: ReminderMark, anchor: ReminderAnchor) => void,
+) {
+  let pressed: string | null = null
+  return {
+    mousedown(event: ClickEvent) {
       const target = event.target instanceof Element ? event.target : null
-      const key = target?.closest('.cm-reminder')?.getAttribute('data-reminder-key')
-      if (!key) return false
-      const mark = reminderMarks(view.state).find((m) => m.keywordKey === key)
-      const coords = mark && view.coordsAtPos(mark.from, 1)
-      if (!mark || !coords) return false
-      onOpen(mark, { left: coords.left, top: coords.top, bottom: coords.bottom })
+      pressed = opensReminder(event, true)
+        ? (target?.closest('.cm-reminder')?.getAttribute('data-reminder-key') ?? null)
+        : null
       return false
     },
-  })
+    mouseup(event: ClickEvent, view: Pick<EditorView, 'state' | 'coordsAtPos'>) {
+      const key = pressed
+      pressed = null
+      if (!key) return false
+      setTimeout(() => {
+        if (!opensReminder(event, view.state.selection.main.empty)) return
+        const mark = reminderMarks(view.state).find((m) => m.keywordKey === key)
+        const coords = mark && view.coordsAtPos(mark.from, 1)
+        if (!mark || !coords) return
+        onOpen(mark, { left: coords.left, top: coords.top, bottom: coords.bottom })
+      })
+      return false
+    },
+  }
 }
 
 /** 편집기에 넣는 확장. 표시가 없으면 DOM에 아무것도 더하지 않는다 */
 export function reminderMarking(onOpen: (mark: ReminderMark, anchor: ReminderAnchor) => void) {
-  return [reminderField, openOnClick(onOpen)]
+  return [reminderField, EditorView.domEventHandlers(reminderClickHandlers(onOpen))]
 }
