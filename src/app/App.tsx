@@ -404,11 +404,10 @@ export function App() {
   }
 
   /**
-   * 그래프의 근거로 이동 (Galaxy 손님 키워드 팝업 → W3-12와 같다). 추천 카드에서 가는 것과 달리
-   * 패널도 그 노트를 따라간다 (그래프에서는 지켜 둘 추천이 없다). 본문의 전에 배운 내용 창의 "노트 열기"도
-   * 같은 이유로 이 길로 예전 노트를 열고 그 문장을 강조한다 (Reminder.source는 근거와 같은 모양이다)
+   * 본문의 전에 배운 내용 창의 "노트 열기": 예전 노트를 열고 그 문장을 강조한다 (Reminder.source는 근거와 같은 모양이다).
+   * 추천 카드에서 근거로 가는 것과 달리 패널도 그 노트를 따라간다 (지켜 둘 추천이 없다)
    */
-  function openGraphEvidence(evidence: RecommendationEvidence) {
+  function openReminderSource(evidence: RecommendationEvidence) {
     setEvidenceRequest((prev) => ({ evidence, seq: (prev?.seq ?? 0) + 1 }))
     go({ kind: 'note', noteId: evidence.noteId })
   }
@@ -566,7 +565,7 @@ export function App() {
               onCreateTopic={() => setAddingTopic(true)}
               onNoteGone={clearSelection}
               onOpenNote={selectNote}
-              onOpenReminderSource={openGraphEvidence}
+              onOpenReminderSource={openReminderSource}
               emptyContent={
                 showStartPaths ? (
                   <StartPaths

@@ -107,7 +107,7 @@ export function demoSet(variant) {
 
 /**
  * 데모 주제·노트를 저장소에 만들고, 연결 조회와 기능 플래그를 답하는 객체를 돌려준다.
- * 같은 이름의 최상위 주제나 같은 주제 안의 같은 제목 노트가 이미 있으면(--galaxy-demo와 함께 켠 경우) 그것을 쓴다.
+ * 같은 이름의 최상위 주제나 같은 주제 안의 같은 제목 노트가 이미 있으면 그것을 쓴다.
  * analogy는 --analogy일 때만 있다. 켜져 있으면 모든 연결에 kind를, 비슷한 개념 연결에는 analogy도 준다 (없으면 응답이 이전과 같다)
  * @param {BridgeStore} store @param {GraphV2Variant} [variant] @param {() => string} [now] @param {{ on: () => boolean } | null} [analogy]
  */
@@ -144,7 +144,7 @@ export function seedBridgesDemo(
       .listNotes(params)
       .notes.find((n) => n.title === title && n.topicId === topicId)
     if (!existing) return store.createNote({ title, topicId, body }).id
-    // 이미 있는 노트(--galaxy-demo)에는 근거 문장이 본문에 있도록 덧붙인다
+    // 이미 있는 노트에는 근거 문장이 본문에 있도록 덧붙인다
     const note = store.getNote(existing.id)
     const missing = body.split('\n\n').filter((line) => !note.body.includes(line))
     if (missing.length)

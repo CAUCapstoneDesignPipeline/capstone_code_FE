@@ -1,4 +1,4 @@
-/* 전체 그래프 v2 (설계서 4.2). 상단 막대·빈 상태·범례·확대 막대는 v1(GraphView.module.css)의 모양을 따른다 */
+/* 전체 그래프 v2 (설계서 4.2) */
 .view {
   display: flex;
   flex-direction: column;

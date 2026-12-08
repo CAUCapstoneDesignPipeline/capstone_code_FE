@@ -1,4 +1,4 @@
-import type { GraphNode, Topic } from '../api'
+import type { Topic } from '../api'
 
 /** 주제 색 칸 수. index.css의 --color-topic-1 … --color-topic-24 */
 export const TOPIC_SLOTS = 24
@@ -76,15 +76,6 @@ export function topicColorKeys(
   return new Map(
     topics.map((t) => [t.id, slots[t.id] ? (`topic-${slots[t.id]}` as const) : 'topic-other']),
   )
-}
-
-/** 페이지 노드의 색 (W3-13: 점 색 = 주제 색). 미분류는 topic-none, 목록에 아직 없는 주제(방금 만든 주제 등)는 기타 */
-export function nodeColorKey(
-  node: Pick<GraphNode, 'topicId'>,
-  keys: ReadonlyMap<string, TopicColorKey>,
-): TopicColorKey {
-  if (node.topicId === null) return 'topic-none'
-  return keys.get(node.topicId) ?? 'topic-other'
 }
 
 /** 색 종류의 칸 번호. 기타·미분류는 null */

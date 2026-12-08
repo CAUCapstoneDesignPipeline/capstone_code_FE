@@ -38,15 +38,12 @@ import {
   installExampleNotes,
   isConversionEnabled,
   isReminderEnabled,
-  getGraph,
   getNoteAnalysis,
   requestNoteAnalysis,
   getRecommendationJob,
   listRecommendations,
-  getTopicGraph,
   isApiError,
   listDeveloperFeatures,
-  searchGraph,
   listNoteLinks,
   listNoteReminders,
   listNotes,
@@ -122,25 +119,6 @@ export const keys = {
   notes: ['note'] as const,
   note: (noteId: string) => ['note', noteId] as const,
   noteAnalysis: (noteId: string) => ['noteAnalysis', noteId] as const,
-  graph: ['graph'] as const,
-  /**
-   * Galaxy 그래프 (주제 단계). 페이지 그래프(['graph'])와 따로 두어 노트를 저장할 때는 다시 받지 않는다.
-   * 다시 받는 때는 GALAXY_REFRESH_REASONS (refreshGalaxy)
-   */
-  galaxy: ['galaxy'] as const,
-  /** Galaxy의 한 단계. 최상위는 topicId null (문자열로 바꾸지 않아 'root'라는 id의 주제와 겹치지 않는다) */
-  topicGraph: (topicId: string | null) => ['galaxy', 'level', { topicId }] as const,
-  /**
-   * Galaxy에서 보던 단계 (사용자별). 노트를 열었다 돌아와도 이어 보게 캐시에 둔다. 로그아웃하면 캐시가 지워져 사라지고,
-   * 다른 사용자로 로그인하면 키가 달라 이전 사용자의 경로를 보지 않는다. ['galaxy'] 밖에 두어 다시 받을 때 지워지지 않는다
-   */
-  galaxyPath: (userId: string) => ['galaxyPath', userId] as const,
-  /**
-   * Galaxy 검색 (GET /graph/search, BE #144). ['galaxy'] 밖에 두어 refreshGalaxy로 다시 받지 않는다:
-   * 일반 그래프 갱신으로 고른 자리가 밀리지 않게 한다. 피드백 성공 뒤에는 상태 표시를 갱신한다
-   */
-  graphSearchAll: ['graphSearch'] as const,
-  graphSearch: (q: string) => ['graphSearch', q] as const,
   /** 노트의 가장 최근 추천 작업 (이 화면에서 요청한 것). 없으면 null */
   recommendationJob: (noteId: string) => ['recommendationJob', noteId] as const,
   /** 답할 수 있는 추천 전체 (GET /recommendations). 사이드바 개수·"발견"·노트 패널이 함께 쓴다 */
@@ -218,22 +196,6 @@ export function useSearchNotes(q: string) {
     queryFn: ({ signal }) => listNotes({ q }, signal),
     enabled: q !== '',
     placeholderData: keepPreviousData,
-  })
-}
-
-/**
- * Galaxy 검색 (주제·키워드). 검색어가 바뀌는 동안에는 이전 결과를 그대로 보여준다.
- * 목록을 보는 동안 다시 받지 않는다 (창 포커스·refreshGalaxy로 목록이 바뀌지 않게, keys.graphSearch).
- * 받은 결과는 목록을 닫을 때 지운다 (GalaxySearch)
- */
-export function useGraphSearch(q: string, enabled: boolean) {
-  return useQuery({
-    queryKey: keys.graphSearch(q),
-    queryFn: ({ signal }) => searchGraph(q, signal),
-    enabled: enabled && q !== '',
-    placeholderData: keepPreviousData,
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
   })
 }
 
@@ -316,53 +278,10 @@ export function useRequestNoteAnalysis(noteId: string) {
   return useMutation(noteAnalysisRequestOptions(qc, noteId))
 }
 
-/** 전체 그래프 (F-VIZ-01). 화면을 열 때와 창에 돌아올 때 다시 받는다. */
-export function useGraph(enabled: boolean) {
-  return useQuery({
-    queryKey: keys.graph,
-    queryFn: ({ signal }) => getGraph({ scope: 'all' }, signal),
-    enabled,
-  })
-}
-
 /**
- * Galaxy 그래프를 다시 받는 때. 무효화는 이 목록과 refreshGalaxy 한 곳에서만 한다.
- * 노트 본문 저장은 여기에 없다 (편집할 때마다 그래프가 다시 배치되지 않게).
- * 다시 받아도 같은 단계면 단계는 그대로, 같은 노드면 자리도 그대로다 (GalaxyCanvas).
- */
-export const GALAXY_REFRESH_REASONS = {
-  /** 추천 작업이 끝남 (pending → completed). onRecommendationJobPolled */
-  recommendationCompleted: '추천 작업 완료',
-  /** '이해함' 기록 성공 (추천 지식 ◆가 그래프에 들어간다). submitRecommendationAnswer */
-  understood: "'이해함' 기록",
-  /** 이해 안 됨 표시를 더하거나 해제한다 (#49). submitRecommendationAnswer */
-  confused: "'이해가 안 됨' 기록",
-  known: "'알고 있던 내용' 기록",
-  /** 주제 만들기. afterTopicCreated */
-  topicCreated: '주제 생성',
-  /** 주제 이름 바꾸기. afterTopicRenamed */
-  topicRenamed: '주제 이름 변경',
-  /** 주제 지우기 (그 하위 주제·노트는 한 단계 위로). afterTopicDeleted */
-  topicDeleted: '주제 삭제',
-  /** 주제를 다른 주제 아래로 옮기기 (PUT /topics/{topicId}/parent, BE #141). afterTopicMoved */
-  topicMoved: '주제 이동',
-  /** 노트 지우기. afterNoteDeleted */
-  noteDeleted: '노트 삭제',
-  /** 노트를 다른 주제로 옮기기. afterNoteMoved */
-  noteMoved: '노트의 주제 이동',
-} as const
-
-export type GalaxyRefreshReason = keyof typeof GALAXY_REFRESH_REASONS
-
-/** Galaxy 그래프를 다시 받게 한다. 부르는 곳은 GALAXY_REFRESH_REASONS의 경우뿐이다 */
-export function refreshGalaxy(qc: QueryClient, _reason: GalaxyRefreshReason) {
-  return qc.invalidateQueries({ queryKey: keys.galaxy })
-}
-
-/**
- * 추천 작업 polling 결과: 진행 중이던 작업이 끝났으면(completed) Galaxy를 다시 받는다.
+ * 추천 작업 polling 결과: 진행 중이던 작업이 끝났으면(completed) 추천 목록과 그래프 연결을 다시 받는다.
  * 비슷한 개념 추천이 따로 도는 작업(analogyStatus pending)은 그 추천이 끝났을 때(completed가 되거나 필드가 없어짐)
- * 한 번 더 추천 목록과 그래프 연결을 받는다. Galaxy는 작업이 completed가 될 때 이미 받았다 (docs #69)
+ * 한 번 더 받는다 (docs #69)
  */
 export function onRecommendationJobPolled(
   qc: QueryClient,
@@ -370,7 +289,6 @@ export function onRecommendationJobPolled(
   after: RecommendationJob | null,
 ) {
   if (before?.status === 'pending' && after?.status === 'completed') {
-    void refreshGalaxy(qc, 'recommendationCompleted')
     refreshRecommendationCards(qc)
   } else if (
     isAnalogyPending(before) &&
@@ -403,26 +321,6 @@ export function useOpenRecommendations(enabled: boolean) {
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     refetchInterval: enabled ? OPEN_RECOMMENDATIONS_REFRESH_MS : false,
-  })
-}
-
-/** Galaxy 단계 데이터를 받아 둔다 (검색으로 가는 중). 캐시에 있으면 그대로 쓴다. 실패는 ApiError로 던진다 */
-export function prefetchTopicGraph(qc: QueryClient, topicId: string) {
-  return qc.ensureQueryData({
-    queryKey: keys.topicGraph(topicId),
-    queryFn: ({ signal }) => getTopicGraph(topicId, signal),
-  })
-}
-
-/**
- * Galaxy 그래프의 한 단계 (GET /graph/topics[/{topicId}], BE #143 — src/api/topicGraph.ts).
- * 이전 단계로 돌아갈 때는 캐시를 쓴다. 다시 받는 때는 GALAXY_REFRESH_REASONS.
- */
-export function useTopicGraph(topicId: string | null, enabled: boolean) {
-  return useQuery({
-    queryKey: keys.topicGraph(topicId),
-    queryFn: ({ signal }) => getTopicGraph(topicId, signal),
-    enabled,
   })
 }
 
@@ -825,18 +723,13 @@ export async function submitRecommendationAnswer(
   try {
     await sendFeedbackWithRetry(recommendationId, action, options.retryDelaysMs ?? [])
     setSending(-1)
-    // 어떤 답이든 이해 안 됨 표시가 바뀔 수 있다. 성공한 서버 상태를 그래프와 검색에 반영한다 (#49)
-    // 전체 그래프 v2의 연결도 답으로 생기거나 바뀐다 (확인 전 점선이 줄고 답한 종류의 선이 생긴다).
+    // 전체 그래프의 연결은 답으로 생기거나 바뀐다 (확인 전 점선이 줄고 답한 종류의 선이 생긴다).
     // 답할 수 있는 추천 목록에서도 빠진다 (confused는 남는다).
     // 답 전송 전에 시작된 첫 조회(캐시 없음)까지 취소해야 오래된 응답을 재사용하지 않는다.
     await Promise.all([
-      qc.cancelQueries({ queryKey: keys.galaxy }),
-      qc.cancelQueries({ queryKey: keys.graphSearchAll }),
       qc.cancelQueries({ queryKey: keys.bridges }),
       qc.cancelQueries({ queryKey: keys.openRecommendations }),
     ])
-    void refreshGalaxy(qc, action)
-    void qc.invalidateQueries({ queryKey: keys.graphSearchAll })
     void qc.invalidateQueries({ queryKey: keys.bridges })
     void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   } catch (e) {
@@ -909,7 +802,7 @@ export function useApplySavedNote() {
   return useCallback((note: Note) => afterNoteSaved(qc, note), [qc])
 }
 
-/** 노트 본문·제목 저장이 성공한 뒤 (useApplySavedNote). Galaxy는 다시 받지 않는다 */
+/** 노트 본문·제목 저장이 성공한 뒤 (useApplySavedNote) */
 export function afterNoteSaved(qc: QueryClient, note: Note) {
   qc.setQueryData(keys.note(note.id), note)
   qc.setQueriesData<NoteSummary[]>({ queryKey: keys.noteLists }, (list) =>
@@ -919,8 +812,6 @@ export function afterNoteSaved(qc: QueryClient, note: Note) {
         : n,
     ),
   )
-  // 그래프의 근거 노트 제목. 그래프 화면이 닫혀 있으면 표시만 해 두고 열 때 받는다.
-  void qc.invalidateQueries({ queryKey: keys.graph })
   // 근거 문장을 지우면 그 추천은 거둬지고, 되돌리면 다시 나온다 (지금 본문과 대조). 사이드바 수와 패널이 따라온다.
   // 그래프 v2의 연결(근거 소실 표시)은 저장마다 받지 않는다. 그래프 화면을 열 때 다시 받는다
   void qc.invalidateQueries({ queryKey: keys.openRecommendations })
@@ -940,7 +831,6 @@ export function useCreateTopic() {
 
 /** 주제를 만든 뒤 */
 export function afterTopicCreated(qc: QueryClient) {
-  void refreshGalaxy(qc, 'topicCreated')
   return qc.invalidateQueries({ queryKey: keys.topics })
 }
 
@@ -1128,9 +1018,8 @@ export function useUploadTopicSlots() {
   )
 }
 
-/** 주제 이름을 바꾼 뒤 (Galaxy의 노드 이름·경로) */
+/** 주제 이름을 바꾼 뒤 */
 export function afterTopicRenamed(qc: QueryClient) {
-  void refreshGalaxy(qc, 'topicRenamed')
   return qc.invalidateQueries({ queryKey: keys.topics })
 }
 
@@ -1203,11 +1092,8 @@ export function afterTopicDeleted(qc: QueryClient, topic: Pick<Topic, 'id' | 'pa
   void qc.invalidateQueries({ queryKey: keys.notesIn(topic.parentId) })
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.topics })
-  // 근거 노트의 주제가 바뀐다
-  void qc.invalidateQueries({ queryKey: keys.graph })
   // 최상위로 올라온 하위 주제는 학기가 없어 그 노트의 알림 선후가 바뀐다 (api/rules.md "시점 규칙")
   void qc.invalidateQueries({ queryKey: keys.reminders })
-  void refreshGalaxy(qc, 'topicDeleted')
 }
 
 export interface MoveTopicInput {
@@ -1229,9 +1115,8 @@ export function useMoveTopic() {
   })
 }
 
-/** 주제를 옮긴 뒤 (사이드바 트리, Galaxy의 단계·색, 알림). 옮긴 주제의 노트는 새 최상위 주제의 학기를 따른다 */
+/** 주제를 옮긴 뒤 (사이드바 트리, 알림). 옮긴 주제의 노트는 새 최상위 주제의 학기를 따른다 */
 export function afterTopicMoved(qc: QueryClient) {
-  void refreshGalaxy(qc, 'topicMoved')
   void qc.invalidateQueries({ queryKey: keys.reminders })
   return qc.invalidateQueries({ queryKey: keys.topics })
 }
@@ -1261,7 +1146,6 @@ export function afterNoteMoved(qc: QueryClient, moved: Note) {
   )
   // version은 그대로지만 근거의 주제가 바뀌어 BE가 다시 분석한다.
   void qc.invalidateQueries({ queryKey: keys.noteAnalysis(moved.id) })
-  void qc.invalidateQueries({ queryKey: keys.graph })
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.topics })
   // 추천의 근거 노트 주제가 바뀐다 ("발견"의 묶음, 그래프의 주제 쌍)
@@ -1269,7 +1153,6 @@ export function afterNoteMoved(qc: QueryClient, moved: Note) {
   void qc.invalidateQueries({ queryKey: keys.bridges })
   // 옮긴 노트는 새 최상위 주제의 수강 학기를 따른다 (알림의 문구와 표시가 달라진다)
   void qc.invalidateQueries({ queryKey: keys.reminders })
-  void refreshGalaxy(qc, 'noteMoved')
 }
 
 export function useDeleteNote() {
@@ -1292,12 +1175,10 @@ export function afterNoteDeleted(qc: QueryClient, noteId: string) {
   // 노트별 추천 카드는 세션 내내 메모리에 두므로, 지운 노트의 것은 함께 버린다
   qc.removeQueries({ queryKey: keys.recommendationJob(noteId) })
   qc.removeQueries({ queryKey: keys.recommendationDeck(noteId) })
-  void qc.invalidateQueries({ queryKey: keys.graph })
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.topics })
   void qc.invalidateQueries({ queryKey: keys.openRecommendations })
   void qc.invalidateQueries({ queryKey: keys.bridges })
-  void refreshGalaxy(qc, 'noteDeleted')
 }
 
 // --- 연결한 노트 (docs #63, 팀 확인 전 제안) ---
@@ -1369,9 +1250,7 @@ function refreshAfterNotesChanged(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: keys.noteLists })
   void qc.invalidateQueries({ queryKey: keys.analysisProgress })
   void qc.invalidateQueries({ queryKey: keys.openRecommendations })
-  void qc.invalidateQueries({ queryKey: keys.graph })
   void qc.invalidateQueries({ queryKey: keys.bridges })
-  void refreshGalaxy(qc, 'noteDeleted')
 }
 
 /** 예시 노트를 넣은 뒤. 넣기는 분석 작업을 만들지 않으므로 화면이 이어서 일괄 접수를 보낸다 */

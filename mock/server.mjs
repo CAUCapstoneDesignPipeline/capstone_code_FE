@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --galaxy-demo --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --in-note-find --note-card-limit 1 --conversion --convert-handwriting --conversion-page-limit 200 --conversion-used-pages 37 --conversion-no-provider]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --in-note-find --note-card-limit 1 --conversion --convert-handwriting --conversion-page-limit 200 --conversion-used-pages 37 --conversion-no-provider]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -20,9 +20,6 @@
 //   --fail-account-delete: 탈퇴(POST /account/delete)가 모두 500 INTERNAL. 확인 문구를 맞게 넣어도 계정은 그대로 남는다.
 //   --chat-off: 추천 챗봇이 503 AI_UNAVAILABLE. 챗봇에 '끊김'이 든 질문을 보내면 답 중간에 CHAT_INTERRUPTED로 끊긴다.
 //   챗봇 413(CHAT_INPUT_TOO_LARGE)은 카드와 대화가 60,000자를 넘을 때다.
-//   --galaxy-demo: Galaxy 그래프(GET /graph/topics, 계약 TopicGraph · BE #143)를 준다. 시작할 때 데모 주제·노트를 만든다.
-//   주제 계층은 저장소(사이드바)를 따르고, 키워드·연결은 fakeGalaxy.mjs의 고정 데이터다. 없으면 이 경로는 404다
-//   (경로가 없는 서버. 앱은 페이지 그래프로 돌아간다). Galaxy 검색(GET /graph/search?q=, 계약 GraphSearch · BE #144)도 이 옵션일 때만 있다.
 //   --graph-v2-demo [default|empty|pending|one|single|many|notes]: 전체 그래프 v2(GET /graph/bridges, 계약 BridgeGraph)와 기능 플래그
 //   (GET /features, GET /developer/features, PUT /developer/features/graph_v2)를 준다. 시작할 때 데모 주제·노트를 만든다.
 //   플래그 graph_v2는 메모리에 두고 처음에는 꺼져 있어 /graph/bridges가 404 NOT_FOUND다. PUT으로 켜면 200이다.
@@ -77,7 +74,6 @@ import {
 import { createConversions, parseMultipartFile } from './fakeConversion.mjs'
 import { createDeveloperDemo } from './fakeDeveloper.mjs'
 import { GRAPH_V2_VARIANTS, seedBridgesDemo } from './fakeBridges.mjs'
-import { seedGalaxyDemo } from './fakeGalaxy.mjs'
 import { createRecommendationQueue } from './fakeRecommend.mjs'
 import { HttpError, invalid, notFound } from './httpError.mjs'
 
@@ -353,10 +349,6 @@ export function createStore(
     get connections() {
       return conn
     },
-    /** Galaxy 데모의 피드백 표시. @param {string} label */
-    isKeywordConfused: (label) => recommendations.isKeywordConfused(label),
-    /** Galaxy 데모의 지식 노드 (fakeRecommend answeredKnowledge·register) */
-    answeredKnowledge: () => recommendations.answeredKnowledge(),
     /** @param {any} card @param {string | null} [action] */
     registerRecommendation: (card, action) => recommendations.register(card, action),
     /** 그래프 v2 데모의 연결: 답한 추천 (fakeRecommend answered) */
@@ -702,52 +694,6 @@ export function createStore(
       return analysis.request(note)
     },
 
-    /**
-     * 페이지 그래프 (v0.4.0-draft, Figma W3-13). 노드 = 페이지, 두 페이지가 같은 개념(키워드)을 쓰면 선 1개.
-     * 공유 키워드는 마지막으로 성공한 분석의 개념 이름이다. 분석 전 페이지도 노드로 준다 (고립 노드).
-     * @param {URLSearchParams} params
-     */
-    getGraph(params) {
-      const scope = params.get('scope') ?? 'all'
-      if (!['all', 'topic'].includes(scope))
-        throw invalid('scope', 'invalid', 'scope가 올바르지 않습니다.')
-      /** @type {(note: Note) => boolean} */
-      let inScope = () => true
-      if (scope === 'topic') {
-        const topicId = params.get('topicId')
-        if (!topicId) throw invalid('topicId', 'invalid', 'topicId가 필요합니다.')
-        if (topicId !== 'none') topicOr404(topicId)
-        inScope = (n) => n.topicId === (topicId === 'none' ? null : topicId)
-      }
-      const pages = [...notes.values()].filter(inScope)
-      /** @type {Map<string, Map<string, string>>} 페이지 → 개념 id → 이름 */
-      const conceptsOf = new Map(
-        pages.map((n) => [
-          n.id,
-          new Map(analysis.result(n.id).concepts.map((c) => [c.id, c.label])),
-        ]),
-      )
-      const edges = []
-      for (let i = 0; i < pages.length; i++) {
-        for (let j = i + 1; j < pages.length; j++) {
-          const a = /** @type {Map<string, string>} */ (conceptsOf.get(pages[i].id))
-          const b = /** @type {Map<string, string>} */ (conceptsOf.get(pages[j].id))
-          const shared = [...a.keys()].filter((id) => b.has(id)).map((id) => a.get(id))
-          if (shared.length === 0) continue
-          edges.push({
-            sourceId: pages[i].id,
-            targetId: pages[j].id,
-            sharedKeywords: /** @type {string[]} */ (shared).sort(),
-          })
-        }
-      }
-      return {
-        scope,
-        nodes: pages.map((n) => ({ id: n.id, title: n.title, topicId: n.topicId })),
-        edges,
-      }
-    },
-
     /** 추천 작업 요청 (v0.4.0-draft) @param {string} id */
     requestRecommendationJob(id) {
       return recommendations.request(noteOr404(id))
@@ -975,7 +921,6 @@ function consentRoute(auth, req, parts, body) {
 /**
  * @param {Store} store @param {Auth} auth @param {import('node:http').IncomingMessage} req
  * @param {string[]} parts @param {URLSearchParams} params @param {unknown} body @param {boolean} aiOff
- * @param {ReturnType<typeof seedGalaxyDemo> | null} [galaxy] --galaxy-demo일 때만 있다
  * @param {ReturnType<typeof createDeveloperDemo> | null} [developer] 개발자 조회 합성 데이터
  * @param {ReturnType<typeof seedBridgesDemo> | null} [bridges] --graph-v2-demo일 때만 있다
  * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy] --analogy일 때만 있다
@@ -994,7 +939,6 @@ function route(
   params,
   body,
   aiOff,
-  galaxy = null,
   developer = null,
   bridges = null,
   analogy = null,
@@ -1247,41 +1191,15 @@ function route(
     if (!id && method === 'POST') return { status: 201, body: store.createTopic(body) }
     if (id && method === 'PATCH') return { status: 200, body: store.updateTopic(id, body) }
     if (id && method === 'DELETE') {
-      // Galaxy 데모의 키워드도 지운 주제의 부모로 올린다 (지우기 전에 부모를 읽는다)
-      const parentId = store.listTopics().topics.find((t) => t.id === id)?.parentId ?? null
       store.deleteTopic(id)
-      galaxy?.topicDeleted(id, parentId)
       return { status: 204 }
     }
-  }
-  if (resource === 'graph' && !id && method === 'GET')
-    return { status: 200, body: store.getGraph(params) }
-  // Galaxy 그래프 (계약 GET /graph/topics, BE #143). --galaxy-demo가 아니면 경로가 없다(404)
-  if (resource === 'graph' && id === 'topics' && method === 'GET') {
-    if (!galaxy) throw notFound()
-    // UUID도 none도 아니면 400 (계약)
-    if (sub && sub !== 'none' && !UUID_RE.test(sub))
-      throw invalid('topicId', 'invalid', '주제 id가 올바르지 않습니다.')
-    const level = galaxy.get(sub ?? null)
-    if (!level) throw new HttpError(404, 'NOT_FOUND', '삭제된 주제입니다.')
-    return { status: 200, body: level }
   }
   // 전체 그래프 v2 (계약 GET /graph/bridges). --graph-v2-demo가 아니거나 플래그 graph_v2가 꺼져 있으면 404
   if (resource === 'graph' && id === 'bridges' && !sub && method === 'GET') {
     const graph = bridges?.bridges()
     if (!graph) throw notFound()
     return { status: 200, body: graph }
-  }
-  // Galaxy 검색 (계약 GET /graph/search, BE #144). --galaxy-demo가 아니면 404
-  if (resource === 'graph' && id === 'search' && !sub && method === 'GET') {
-    if (!galaxy) throw notFound()
-    const q = params.get('q') ?? ''
-    if (!q.trim()) throw invalid('q', 'empty', '검색어를 입력하세요.')
-    const limit = Number(params.get('limit') ?? 20)
-    // limit은 1~50 정수 (계약)
-    if (!Number.isInteger(limit) || limit < 1 || limit > 50)
-      throw invalid('limit', 'invalid', 'limit은 1~50입니다.')
-    return { status: 200, body: galaxy.search(q, limit) }
   }
   if (resource === 'recommendation-jobs' && id && !sub && method === 'GET')
     return { status: 200, body: store.getRecommendationJob(id) }
@@ -1414,9 +1332,7 @@ export function createMockServer({
   const developer = developerMode
     ? createDeveloperDemo(developerMode === 'empty', analogy !== null)
     : null
-  // Galaxy 데모: 주제·노트를 저장소에 넣고, 주제 계층은 저장소에서, 키워드는 고정 데이터로 답한다 (fakeGalaxy.mjs)
-  const galaxy = analysis?.galaxyDemo ? seedGalaxyDemo(store) : null
-  // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고(Galaxy 데모와 이름이 같으면 그것을 쓴다), 연결은 요청마다 저장소에서 만든다
+  // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고, 연결은 요청마다 저장소에서 만든다
   const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now, analogy) : null
   // 비슷한 개념 추천 데모: 가짜 노트와 카드 3장 (위의 데모와 같은 이름의 주제·노트가 있으면 그것을 쓴다)
   if (analogy) seedAnalogyDemo(store)
@@ -1467,7 +1383,6 @@ export function createMockServer({
         url.searchParams,
         body,
         analysis?.off === true,
-        galaxy,
         developer,
         bridges,
         analogy,
@@ -1560,7 +1475,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     off: argv.includes('--ai-off'),
     externalKnowledge: argv.includes('--external-knowledge'),
     chatOff: argv.includes('--chat-off'),
-    galaxyDemo: argv.includes('--galaxy-demo'),
     failFeedback: argv.includes('--fail-feedback'),
     failNoteSave: argv.includes('--fail-note-save'),
     failExport: argv.includes('--fail-export'),

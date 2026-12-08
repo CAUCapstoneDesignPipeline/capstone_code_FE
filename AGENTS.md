@@ -55,7 +55,6 @@
   - `--fail-analysis`: 분석이 모두 실패 (추천 작업도 `RECOMMENDATION_FAILED`)
   - `--external-knowledge`: 추천에 예시 외부 지식 (기본 `null`)
   - `--chat-off`: 추천 챗봇 503. 챗봇 질문에 `끊김`을 넣으면 답 중간에 `CHAT_INTERRUPTED`
-  - `--galaxy-demo`: Galaxy 그래프(`GET /graph/topics`, 계약 `TopicGraph` · BE #143)·검색(`GET /graph/search`, 계약 `GraphSearch` · BE #144)과 데모 주제·노트("이해 안 됨" 키워드 포함). 없으면 이 경로는 404라 그래프 화면이 페이지 그래프로 돌아간다
   - `--analogy`: 비슷한 개념 추천(docs #55 제안). `analogyEnabled: true`, 추천에 `kind=analogy` 카드 3장(가짜 노트 5개 자동 생성), 그래프 v2 연결의 `kind`·`analogy`, 플래그 `analogy`(`audience`), `--developer-demo`의 실행 기록. 플래그를 끄면 옵션이 없을 때와 같다 (`mock/fakeAnalogy.mjs`)
   - `--reminder`: 전에 배운 내용 알림(docs #59 제안). `reminderEnabled: true`, 가짜 노트 6개(알림이 있는 노트 둘), `GET /notes/{id}/reminders`·`POST /reminders/dismissals`·`POST /reminders/events`(열람 기록은 메모리에 쌓임), 플래그 `reminder`(`audience`), 데모 주제의 수강 학기(docs #61)로 가리는 `timing`. 플래그를 끄면 조회는 빈 목록, 나머지 둘은 404이고 옵션이 없으면 새 경로 셋은 404다 (`mock/fakeReminder.mjs`)
   - `--connections-home` · `--folder-link` · `--note-card-limit <1~5>` · `--conversion`: 연결한 노트(docs #63 제안). 플래그 `connections_home`(예시 노트, 분석 진행 현황·일괄 접수, 추천의 `noteCardLimit`·`checkRank`)와 `folder_link`(폴더 연결·동기화)를 따로 켜고(`audience`), `--conversion`은 `conversionEnabled`(가져오기 창의 PDF 올리기 입구)와 가져오기 변환(PDF 텍스트)을 준다. 파일 이름에 "스캔"·"실패"·"시간초과"가 있으면 각각 `NO_TEXT`·`CONVERSION_FAILED`·`TIMEOUT`으로 끝난다. 연결 목록·끊기, 예시 노트 지우기, 내보내기, 탈퇴는 플래그와 무관하게 늘 있고 연결된 노트의 고치기·옮기기는 409 `NOTE_READ_ONLY`다. 옵션이 없으면 만드는 경로는 404다 (`mock/fakeConnections.mjs`, `mock/fakeConversion.mjs`)
@@ -69,8 +68,7 @@
   - `--batch-max-waiting <n>`: 계정의 일괄 분석 대기 상한(기본 1000). 줄이면 일괄 접수가 일부만 받는다
   - `--delay <ms>`: 모든 응답을 늦춤 (저장 중·요청 겹침 확인)
 - 끝내기 전에 반드시: `npm run typecheck && npm test && npm run lint`
-- 실제 BE(`be` main)에는 그래프·추천·변환 API가 없다(분석도 항상 503, Galaxy는 아래 예외). 그래서 "실제 BE에서 동작 확인"이라고 보고하지 않는다. mock에서 확인한 시나리오를 적는다.
-- 예외: Galaxy 그래프·검색(`GET /graph/topics`, `GET /graph/search`)은 be main에 있다(BE #143·#144·#156). 로그인한 상태로 직접 확인하지 않았으면 "실제 BE 연결은 확인하지 못함"이라고 적는다.
+- 실제 BE(`be` main)에는 그래프·추천·변환 API가 없다(분석도 항상 503). 그래서 "실제 BE에서 동작 확인"이라고 보고하지 않는다. mock에서 확인한 시나리오를 적는다.
 
 ## 브랜치·PR·커밋
 

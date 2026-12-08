@@ -8,7 +8,7 @@ import {
   type BridgeGraph,
   type BridgeTopicRef,
 } from '../../api/bridges'
-import type { Recommendation } from '../../api'
+import { isApiError, type Recommendation } from '../../api'
 import { analogyOf } from '../../lib/recommendations'
 import type { TopicColorKey } from '../../lib/topicColors'
 
@@ -622,4 +622,15 @@ export function writeBridgeSeenAt(userId: string, seenAt: string): void {
   } catch {
     // 사생활 보호 창 등. 다음에 열 때 새 연결이 모두 반짝일 뿐이다
   }
+}
+
+/**
+ * 그래프를 못 불러왔을 때의 안내 (error.code로 나눈다).
+ * VALIDATION_FAILED: 잘못된 요청 (400), NOT_FOUND: 없는 주제 (404). 그 밖은 서버 메시지.
+ */
+export function graphErrorMessage(e: unknown): string {
+  if (isApiError(e, 'VALIDATION_FAILED'))
+    return '그래프를 불러오지 못했습니다. 요청한 범위가 올바르지 않습니다.'
+  if (isApiError(e, 'NOT_FOUND')) return '그래프를 불러오지 못했습니다. 주제를 찾을 수 없습니다.'
+  return `그래프를 불러오지 못했습니다. ${e instanceof Error ? e.message : ''}`.trim()
 }

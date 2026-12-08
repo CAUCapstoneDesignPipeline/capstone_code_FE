@@ -30,14 +30,6 @@ export type Capabilities = { [K in keyof Schemas['Capabilities']]: boolean }
 export type AnalysisJob = Schemas['AnalysisJob']
 export type AnalysisStatus = AnalysisJob['status']
 
-/**
- * 페이지 그래프 (GET /graph, docs PR #17 v0.4.0-draft · Figma W3-13).
- * 노드 = 페이지(노트), 선 = 같은 키워드를 공유하는 두 페이지. 계약이 확정되면 그대로 쓴다.
- */
-export type Graph = Schemas['Graph']
-export type GraphNode = Schemas['GraphNode']
-export type GraphEdge = Schemas['GraphEdge']
-
 // 사용자가 모르는 지식 추천 (v0.4.0-draft · docs PR #22 · Figma W3-02·W3-07~09·W3-12)
 /**
  * 추천 카드. id는 후보 지문으로 정해져 다시 분석해도 유지되고, 결론·근거가 바뀌면 revision이 오른다.

@@ -50,6 +50,7 @@ import {
   conclusionOf,
   confusedOnlyModel,
   crossBridgeCount,
+  graphErrorMessage,
   linkMatches,
   linkSummaryText,
   pendingView,
@@ -62,7 +63,6 @@ import {
 } from './bridges'
 import { nextExpansion, type Expansion, type ExpansionAction } from './bridgeExpansion'
 import styles from './BridgeView.module.css'
-import { graphErrorMessage } from './pageGraph'
 import { PendingCards } from './PendingCards'
 import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { createScaleStore } from './zoomScale'
@@ -87,7 +87,7 @@ export const BRIDGE_SHOW_PENDING_TEXT = '확인할 연결 보기'
 export const BRIDGE_EMPTY_TEXT = '아직 이어진 연결이 없습니다. 추천에 답하면 여기에 선이 생깁니다.'
 /** 답한 연결은 없지만 확인할 연결(점선)이 있을 때 */
 export const BRIDGE_PENDING_HINT = '점선을 눌러 연결을 확인해 보세요.'
-/** AI 기능이 꺼졌을 때. v1(페이지 그래프)의 꺼짐 안내와 같다 */
+/** AI 기능이 꺼졌을 때 */
 export const BRIDGE_OFF_TEXT =
   '그래프는 아직 사용할 수 없습니다. AI 분석이 켜지면 같은 키워드를 공유하는 페이지가 선으로 이어집니다.'
 /** "이해 안 됨" 표시. 색과 점선만으로 구분하지 않는다 (설계서 4.5) */
