@@ -13,7 +13,7 @@ vi.mock('./ThemeToggle', () => ({ ThemeToggle: () => null }))
 
 const user = { id: 'user-1', email: 'fixture@example.test' } as Me
 
-function render(features: Features | 'pending' | 'error', graphMode: null | 'v1' | 'v2' = null) {
+function render(features: Features | 'pending' | 'error', graphOpen = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(keys.topics, { topics: [] })
   if (features === 'error') {
@@ -33,9 +33,8 @@ function render(features: Features | 'pending' | 'error', graphMode: null | 'v1'
         <Sidebar
           selectedNoteId={null}
           onSelectNote={() => {}}
-          graphMode={graphMode}
+          graphOpen={graphOpen}
           onOpenGraph={() => {}}
-          onOpenGraphV2={() => {}}
           addingTopic={false}
           onAddingTopicChange={() => {}}
           onCreateNote={() => {}}
@@ -49,55 +48,31 @@ function render(features: Features | 'pending' | 'error', graphMode: null | 'v1'
   )
 }
 
-describe('사이드바의 전체 그래프 v2 항목', () => {
-  it('기능 플래그가 켜진 때만 "전체 그래프" 아래에 보인다', () => {
-    const html = render({
-      graphV2Enabled: true,
-      graphV2StarfieldEnabled: false,
-      graphV2SandEnabled: false,
-    })
-    expect(html).toContain('전체 그래프 v2')
-    expect(html.indexOf('>전체 그래프<')).toBeLessThan(html.indexOf('>전체 그래프 v2<'))
-    expect(html).toContain('--depth:1')
+describe('사이드바의 전체 그래프 항목', () => {
+  const ON: Features = {
+    graphV2Enabled: true,
+    graphV2StarfieldEnabled: false,
+    graphV2SandEnabled: false,
+  }
+
+  it('기능 플래그가 켜진 때만 들여쓰기 없이 하나 보인다', () => {
+    const html = render(ON)
+    expect(html.match(/>전체 그래프</g)).toHaveLength(1)
+    expect(html).not.toContain('전체 그래프 v2')
+    expect(html).not.toContain('--depth:1')
   })
 
   it('꺼져 있거나, 받는 중이거나, 받지 못했으면 항목이 없다', () => {
-    for (const state of [
-      { graphV2Enabled: false, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
-      'pending',
-      'error',
-    ] as const) {
-      const html = render(state)
-      expect(html).toContain('>전체 그래프<')
-      expect(html).not.toContain('전체 그래프 v2')
+    for (const state of [{ ...ON, graphV2Enabled: false }, 'pending', 'error'] as const) {
+      expect(render(state)).not.toContain('전체 그래프')
     }
   })
 
-  it('보고 있는 그래프 항목만 현재 위치로 표시한다', () => {
+  it('그래프를 보고 있을 때만 현재 위치로 표시한다', () => {
     const current = (html: string) =>
       html.match(/aria-current="true"[^>]*>.*?<span[^>]*>([^<]+)</)?.[1]
-    expect(
-      current(
-        render(
-          { graphV2Enabled: true, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
-          'v1',
-        ),
-      ),
-    ).toBe('전체 그래프')
-    expect(
-      current(
-        render(
-          { graphV2Enabled: true, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
-          'v2',
-        ),
-      ),
-    ).toBe('전체 그래프 v2')
-    expect(
-      render(
-        { graphV2Enabled: true, graphV2StarfieldEnabled: false, graphV2SandEnabled: false },
-        null,
-      ),
-    ).not.toContain('aria-current="true"')
+    expect(current(render(ON, true))).toBe('전체 그래프')
+    expect(render(ON, false)).not.toContain('aria-current="true"')
   })
 })
 
@@ -134,9 +109,8 @@ describe('사이드바의 찾은 연결 항목 (connections_home, docs #63)', ()
           <Sidebar
             selectedNoteId={null}
             onSelectNote={() => {}}
-            graphMode={null}
+            graphOpen={false}
             onOpenGraph={() => {}}
-            onOpenGraphV2={() => {}}
             addingTopic={false}
             onAddingTopicChange={() => {}}
             onCreateNote={() => {}}

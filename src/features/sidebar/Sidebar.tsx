@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
+import { useMemo, useRef, useState, type Ref } from 'react'
 import { useIconOnly } from './useIconOnly'
 import { isConnectionsHomeEnabled, isFolderLinkEnabled, type Topic } from '../../api'
 import { Button, PanelToggleButton } from '../../components/Button'
@@ -55,11 +55,10 @@ interface Props {
    * 없으면 검색 결과도 onSelectNote로 노트만 연다
    */
   onOpenFound?: (noteId: string, query: string) => void
-  /** 보고 있는 전체 그래프 (v1, v2). 그래프가 아니면 null */
-  graphMode: null | 'v1' | 'v2'
+  /** 전체 그래프를 보고 있는지 */
+  graphOpen: boolean
+  /** 전체 그래프를 연다 (기능 플래그 graph_v2가 켜진 때만 항목이 보인다) */
   onOpenGraph: () => void
-  /** 전체 그래프 v2를 연다 (기능 플래그 graph_v2가 켜진 때만 항목이 보인다) */
-  onOpenGraphV2: () => void
   /** "발견"(답 대기 추천 모아 보기)을 보고 있는지 */
   discoverOpen: boolean
   /** "발견"을 연다 */
@@ -106,12 +105,10 @@ export function Sidebar(props: Props) {
     onSelectNote,
     addingTopic,
     onAddingTopicChange,
-    graphMode,
+    graphOpen,
     onOpenGraph,
-    onOpenGraphV2,
     collapseRef,
   } = props
-  const graphOpen = graphMode !== null
   // 받는 중이거나 받지 못했으면 꺼진 것으로 본다 (전체 그래프 v2 설계서 5.1)
   const features = useFeatures().data
   const graphV2Enabled = features?.graphV2Enabled === true
@@ -406,35 +403,22 @@ export function Sidebar(props: Props) {
                 </li>
               </ul>
             )}
-            {/* W3-13: "전체 그래프" */}
-            <ul className={styles.list} aria-label="그래프">
-              <li>
-                <button
-                  type="button"
-                  className={styles.item}
-                  aria-current={graphMode === 'v1'}
-                  onClick={onOpenGraph}
-                >
-                  <Icon name="graph" />
-                  <span className={styles.label}>전체 그래프</span>
-                </button>
-              </li>
-              {graphV2Enabled && (
+            {/* W3-13: "전체 그래프" (v2 화면). 기능 플래그 graph_v2가 꺼져 있으면 항목이 없다 */}
+            {graphV2Enabled && (
+              <ul className={styles.list} aria-label="그래프">
                 <li>
-                  {/* 전체 그래프 v2 설계서 4.1: "전체 그래프" 아래에 한 단계 들여 쓴다 */}
                   <button
                     type="button"
                     className={styles.item}
-                    style={{ '--depth': 1 } as CSSProperties}
-                    aria-current={graphMode === 'v2'}
-                    onClick={onOpenGraphV2}
+                    aria-current={graphOpen}
+                    onClick={onOpenGraph}
                   >
                     <Icon name="graph" />
-                    <span className={styles.label}>전체 그래프 v2</span>
+                    <span className={styles.label}>전체 그래프</span>
                   </button>
                 </li>
-              )}
-            </ul>
+              </ul>
+            )}
             <h2 className={styles.sectionLabel}>주제</h2>
             {topics.isPending && <p className={styles.hint}>불러오는 중…</p>}
             {topics.isError && (

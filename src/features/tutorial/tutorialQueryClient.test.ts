@@ -20,7 +20,7 @@ describe('튜토리얼 QueryClient', () => {
     const fetch = (queryKey: readonly unknown[]) =>
       qc.fetchQuery({ queryKey, queryFn: original, staleTime: 0 })
     expect(await fetch(keys.capabilities)).toMatchObject({ discoveriesEnabled: true })
-    expect(await fetch(keys.features)).toMatchObject({ graphV2Enabled: false })
+    expect(await fetch(keys.features)).toMatchObject({ graphV2Enabled: true })
     expect(await fetch(keys.topics)).toMatchObject({ unassignedNoteCount: 0 })
     expect(await fetch(keys.note(TUTORIAL_START_NOTE_ID))).toMatchObject({ title: '버퍼 풀' })
     expect(await fetch(keys.search('행 우선'))).toHaveLength(1)

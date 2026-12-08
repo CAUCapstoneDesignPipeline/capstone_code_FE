@@ -104,7 +104,7 @@ const STATUS_TEXT: Record<Bridge['status'], string> = {
   known: BRIDGE_KNOWN_TEXT,
 }
 
-const TITLE = '전체 그래프 v2'
+const TITLE = '전체 그래프'
 
 /** 전체 그래프 v2 화면 (설계서 4장): 상단 요약, 캔버스, 오른쪽 패널, 빈 상태. App이 lazy로 불러온다 */
 export function BridgeView({

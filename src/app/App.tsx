@@ -58,7 +58,7 @@ import { CONNECTIONS_OPEN_ALL_TEXT } from '../lib/connectionsHome'
 import { cardsForNote, panelCardLimit } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
-import { GRAPH_V2_OFF_MESSAGE, graphV2Lost, type GraphMode } from './graphMode'
+import { GRAPH_OFF_MESSAGE, graphLost } from './graphMode'
 import {
   dragMax,
   fitWidths,
@@ -71,11 +71,7 @@ import {
 import { ResizeHandle } from './ResizeHandle'
 import { usePanelSide, useViewportWidth } from './usePanelSide'
 
-// 그래프 화면은 Cytoscape가 커서(약 400KB) 열 때 따로 불러온다.
-const GraphView = lazy(() =>
-  import('../features/graph/GraphView').then((m) => ({ default: m.GraphView })),
-)
-// 전체 그래프 v2는 v1과 다른 묶음이다. v2만 여는 사용자가 Cytoscape를, v1만 여는 사용자가 d3를 받지 않게 한다.
+// 전체 그래프 화면(d3·three)은 열 때 따로 불러온다.
 const BridgeView = lazy(() =>
   import('../features/graph/BridgeView').then((m) => ({ default: m.BridgeView })),
 )
@@ -91,11 +87,11 @@ function retryLoginTutorial() {
   LoginTutorial = lazyLoginTutorial()
 }
 
-/** 가운데 화면: 노트 편집기 또는 전체 그래프 (v1, v2) */
+/** 가운데 화면: 노트 편집기, 전체 그래프, 발견, 주제, 찾은 연결 */
 /** viaEvidence: 추천 카드의 근거를 눌러 가는 이동 (패널은 원래 추천을 그대로 보인다, W3-12) */
 type Target =
   | { kind: 'note'; noteId: string; viaEvidence?: boolean }
-  | { kind: 'graph'; mode: Exclude<GraphMode, null>; topicId?: string }
+  | { kind: 'graph'; topicId?: string }
   | { kind: 'discover' }
   | { kind: 'topic'; topicId: string }
   /** "찾은 연결" (connections_home이 켜진 계정의 첫 화면, docs #63) */
@@ -108,13 +104,12 @@ export function App() {
    * 찾기 창을 그 검색어로 열고 한 번 쓴 뒤 버린다. 플래그가 꺼져 있으면 만들지 않는다
    */
   const [findRequest, setFindRequest] = useState<FindRequest | null>(null)
-  const [graphMode, setGraphMode] = useState<GraphMode>(null)
-  const graphOpen = graphMode !== null
+  const [graphOpen, setGraphOpen] = useState(false)
   /** 가운데에 "발견"(답 대기 추천 모아 보기)을 보이는지 (#107) */
   const [discoverOpen, setDiscoverOpen] = useState(false)
   /** 가운데에 연 주제 화면 (주제색·라벨 설계서 9장). 노트·그래프·발견을 열면 닫힌다 */
   const [openTopicId, setOpenTopicId] = useState<string | null>(null)
-  /** 주제 화면의 "그래프에서 보기"로 전체 그래프 v2를 열 때 처음 고를 주제 */
+  /** 주제 화면의 "그래프에서 보기"로 전체 그래프를 열 때 처음 고를 주제 */
   const [graphTopicId, setGraphTopicId] = useState<string | null>(null)
   /**
    * "찾은 연결"을 보는지 (docs #63). 'auto'는 아직 어디로도 옮기지 않은 처음 상태로, connections_home이 켜진 계정이면
@@ -209,22 +204,22 @@ export function App() {
   useCapabilities()
   const toast = useToast()
   const features = useFeatures()
-  /** 전체 그래프 v2를 보는 중에 기능 플래그가 꺼졌다: v1 그래프로 돌려보내고 알린다 (설계서 4.1) */
+  /** 전체 그래프를 보는 중에 기능 플래그가 꺼졌다: 노트 편집기로 돌려보내고 알린다 (설계서 4.1) */
   // 플래그 변화와 BridgeView의 404가 함께 와도 한 번만 알린다
-  const graphModeRef = useRef(graphMode)
+  const graphOpenRef = useRef(graphOpen)
   useEffect(() => {
-    graphModeRef.current = graphMode
-  }, [graphMode])
+    graphOpenRef.current = graphOpen
+  }, [graphOpen])
   const queryClient = useQueryClient()
-  const leaveGraphV2 = useCallback(() => {
-    if (graphModeRef.current !== 'v2') return
-    graphModeRef.current = 'v1'
-    setGraphMode('v1')
-    toast('info', GRAPH_V2_OFF_MESSAGE)
+  const leaveGraph = useCallback(() => {
+    if (!graphOpenRef.current) return
+    graphOpenRef.current = false
+    setGraphOpen(false)
+    toast('info', GRAPH_OFF_MESSAGE)
     // 연결 조회가 먼저 404를 받으면 플래그는 아직 켜진 값일 수 있다. 다시 받아 사이드바 항목도 숨긴다
     void queryClient.invalidateQueries({ queryKey: keys.features })
   }, [toast, queryClient])
-  const featuresLost = graphV2Lost(graphMode, features.data)
+  const featuresLost = graphLost(graphOpen, features.data)
   const connectionsHome = isConnectionsHomeEnabled(features.data)
   // 플래그가 꺼지면(꺼진 계정·받는 중·실패) 찾은 연결을 보이지 않는다. 처음 상태면 지금의 빈 편집기다
   const connectionsOpen =
@@ -236,8 +231,8 @@ export function App() {
         !discoverOpen &&
         openTopicId === null))
   useEffect(() => {
-    if (featuresLost) leaveGraphV2()
-  }, [featuresLost, leaveGraphV2])
+    if (featuresLost) leaveGraph()
+  }, [featuresLost, leaveGraph])
 
   // 로그인 튜토리얼 (제안서 4.4): 첫 화면은 위에서 고른 그대로 두고 그 위를 덮는다. 닫으면 그때의 첫 화면이 보인다
   const { user, loginAction, consumeLoginAction } = useAuth()
@@ -345,25 +340,25 @@ export function App() {
     setConnectionsChoice(target.kind === 'connections')
     if (target.kind === 'graph') {
       setGraphTopicId(target.topicId ?? null)
-      setGraphMode(target.mode)
+      setGraphOpen(true)
       setDiscoverOpen(false)
     } else if (target.kind === 'discover') {
       setDiscoverOpen(true)
-      setGraphMode(null)
+      setGraphOpen(false)
     } else if (target.kind === 'topic' || target.kind === 'connections') {
-      setGraphMode(null)
+      setGraphOpen(false)
       setDiscoverOpen(false)
     } else {
       setSelectedNoteId(target.noteId)
       if (!target.viaEvidence) setPanelNoteId(target.noteId)
-      setGraphMode(null)
+      setGraphOpen(false)
       setDiscoverOpen(false)
     }
   }
 
   const targetKey = (target: Target) =>
     target.kind === 'graph'
-      ? `graph:${target.mode}`
+      ? 'graph'
       : target.kind === 'discover'
         ? 'discover'
         : target.kind === 'topic'
@@ -374,8 +369,8 @@ export function App() {
 
   /** 다른 노트나 그래프로 간다. 열린 노트에 저장 안 된 내용이 있으면 먼저 묻는다. */
   function go(target: Target) {
-    const here = graphMode
-      ? `graph:${graphMode}`
+    const here = graphOpen
+      ? 'graph'
       : connectionsOpen
         ? 'connections'
         : discoverOpen
@@ -472,9 +467,8 @@ export function App() {
           <TutorialReplayContext.Provider value={tutorialEnabled ? replayTutorial : null}>
             <Sidebar
               selectedNoteId={selectedNoteId}
-              graphMode={graphMode}
-              onOpenGraph={() => go({ kind: 'graph', mode: 'v1' })}
-              onOpenGraphV2={() => go({ kind: 'graph', mode: 'v2' })}
+              graphOpen={graphOpen}
+              onOpenGraph={() => go({ kind: 'graph' })}
               discoverOpen={discoverOpen}
               onOpenDiscover={() => go({ kind: 'discover' })}
               connectionsOpen={connectionsOpen}
@@ -534,16 +528,12 @@ export function App() {
               }
             >
               <Suspense fallback={<p className={styles.notice}>불러오는 중…</p>}>
-                {graphMode === 'v2' ? (
-                  <BridgeView
-                    initialTopicId={graphTopicId ?? undefined}
-                    onOpenEvidence={openEvidence}
-                    onOpenNote={selectNote}
-                    onUnavailable={leaveGraphV2}
-                  />
-                ) : (
-                  <GraphView onOpenNote={selectNote} onOpenEvidence={openGraphEvidence} />
-                )}
+                <BridgeView
+                  initialTopicId={graphTopicId ?? undefined}
+                  onOpenEvidence={openEvidence}
+                  onOpenNote={selectNote}
+                  onUnavailable={leaveGraph}
+                />
               </Suspense>
             </ErrorBoundary>
           ) : connectionsOpen ? (
@@ -557,7 +547,7 @@ export function App() {
               onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
               onOpenDiscover={openDiscover}
               openDiscoverLabel={connectionsHome ? CONNECTIONS_OPEN_ALL_TEXT : undefined}
-              onOpenGraph={(topicId) => go({ kind: 'graph', mode: 'v2', topicId })}
+              onOpenGraph={(topicId) => go({ kind: 'graph', topicId })}
               onOpenDiscovery={openDiscovery}
               onOpenEvidence={openEvidence}
               onCreateNote={createNoteIn}

@@ -280,9 +280,9 @@ export const TUTORIAL_CAPABILITIES: Capabilities = {
   discoveriesEnabled: true,
 }
 
-/** 비슷한 개념 추천·전에 배운 내용 알림·연결한 노트는 모두 끈다. 그래프 버튼은 "전체 그래프" 하나만 보인다 */
+/** 비슷한 개념 추천·전에 배운 내용 알림·연결한 노트는 모두 끈다. 사이드바의 "전체 그래프"는 graph_v2가 켜져야 보인다 */
 export const TUTORIAL_FEATURES: Features = {
-  graphV2Enabled: false,
+  graphV2Enabled: true,
   graphV2StarfieldEnabled: false,
   graphV2SandEnabled: false,
 }
