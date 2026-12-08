@@ -10,6 +10,7 @@ import {
 } from '../../data/queries'
 import {
   discoveryGroups,
+  groupTintTopics,
   type DiscoveryGroup,
   type NotePairGroup,
 } from '../../lib/openRecommendations'
@@ -46,6 +47,7 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
     () => (open.data ? groups.map((g) => g.id) : undefined),
     [open.data, groups],
   )
+  const tints = useMemo(() => groupTintTopics(groups), [groups])
   const total = groups.reduce((n, g) => n + g.items.length, 0)
   const fold = useTopicGroupFold(user.id, 'discover', groupIds)
 
@@ -85,6 +87,7 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
                 key={g.id}
                 group={g}
                 colors={colors}
+                tintTopicId={tints.get(g.id)}
                 open={fold.isOpen(g.id)}
                 onToggle={() => fold.toggle(g.id)}
                 onOpen={onOpen}
@@ -104,12 +107,16 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
 export function DiscoveryGroupView({
   group,
   colors,
+  tintTopicId,
+  hideTopicId,
   open,
   onToggle,
   onOpen,
 }: {
   group: DiscoveryGroup
   colors: ReadonlyMap<string, TopicColorKey>
+  tintTopicId?: string
+  hideTopicId?: string
   open: boolean
   onToggle: () => void
   onOpen: (recommendation: OpenRecommendation) => void
@@ -118,6 +125,8 @@ export function DiscoveryGroupView({
     <TopicGroupView
       group={group}
       colors={colors}
+      tintTopicId={tintTopicId}
+      hideTopicId={hideTopicId}
       open={open}
       onToggle={onToggle}
       entries={group.pairs}
@@ -193,7 +202,7 @@ function PairItem({
   const listId = useId()
   const [first, ...rest] = pair.items
   return (
-    <li>
+    <li className={styles.entry}>
       <div className={styles.row}>
         <ItemButton recommendation={first} answered={pair.answered} onOpen={onOpen} />
         {rest.length > 0 && (

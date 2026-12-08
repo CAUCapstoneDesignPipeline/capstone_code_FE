@@ -18,6 +18,7 @@ import {
 import {
   discoveryGroups,
   discoverySections,
+  groupTintTopics,
   waitingCountsByNote,
 } from '../../lib/openRecommendations'
 import { josaWa } from '../../lib/korean'
@@ -152,6 +153,8 @@ function TopicContent({
     id === 'none' ? 'topic-none' : (colors.get(id) ?? 'topic-other')
   const hasTodo = waiting.length > 0 || revisit.length > 0
   const groups = [...sections.cross, ...sections.internal]
+  // 이 주제의 화면이라 묶음 머리에는 이어지는 과목만 적고, 면도 그 과목의 색이다 (묶음은 최상위 주제 쌍이다)
+  const tints = groupTintTopics(groups, rootId)
 
   return (
     <div className={styles.view}>
@@ -185,7 +188,14 @@ function TopicContent({
                 </div>
                 {groups.length > 0 ? (
                   groups.map((g) => (
-                    <WaitingGroup key={g.id} group={g} colors={colors} onOpen={onOpenDiscovery} />
+                    <WaitingGroup
+                      key={g.id}
+                      group={g}
+                      colors={colors}
+                      tintTopicId={tints.get(g.id)}
+                      hideTopicId={rootId}
+                      onOpen={onOpenDiscovery}
+                    />
                   ))
                 ) : (
                   <p className={styles.zoneHint}>{TOPIC_NO_WAITING_TEXT}</p>
@@ -334,10 +344,14 @@ function SideSection({
 function WaitingGroup({
   group,
   colors,
+  tintTopicId,
+  hideTopicId,
   onOpen,
 }: {
   group: Parameters<typeof DiscoveryGroupView>[0]['group']
   colors: ReadonlyMap<string, TopicColorKey>
+  tintTopicId?: string
+  hideTopicId: string
   onOpen: (recommendation: OpenRecommendation) => void
 }) {
   const [open, setOpen] = useState(true)
@@ -345,6 +359,8 @@ function WaitingGroup({
     <DiscoveryGroupView
       group={group}
       colors={colors}
+      tintTopicId={tintTopicId}
+      hideTopicId={hideTopicId}
       open={open}
       onToggle={() => setOpen((v) => !v)}
       onOpen={onOpen}
