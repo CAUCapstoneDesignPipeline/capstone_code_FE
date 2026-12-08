@@ -76,6 +76,7 @@ import { LinkTip } from './LinkTip'
 import { FrameLoop } from './frameLoop'
 import { MAX_TOPICS } from './starfieldModel'
 import { starfieldSupported } from './starfieldSupport'
+import { pinchScale, wheelPan, wheelZooms } from './bridgeWheel'
 import { ZOOM_MAX, ZOOM_MIN } from './zoomScale'
 
 // three.js가 들어 있어 다크 모드에서 별 무리를 켤 때만 따로 불러온다 (라이트 모드·v1·랜딩 묶음에 넣지 않는다)
@@ -116,7 +117,10 @@ export interface BridgeCanvasProps {
    * 처음 보는 것이면 null (반짝이지 않는다)
    */
   seenAt: string | null
-  /** false면 휠로 확대하지 않고 페이지 스크롤에 넘긴다 (랜딩처럼 페이지 안에 놓인 작은 그래프). 기본 true */
+  /**
+   * 휠·트랙패드 입력을 그래프가 받는지. 받으면 휠과 두 손가락 쓸기는 화면 이동, 핀치와 Ctrl·Cmd+휠은 확대다.
+   * false면 모두 페이지에 넘긴다 (랜딩처럼 페이지 안에 놓인 작은 그래프). 기본 true
+   */
   wheelZoom?: boolean
   /**
    * 다크 모드의 배경을 3D 별 무리로 그린다 (기능 플래그 graph_v2_starfield). 라이트 모드, 움직임 줄이기,
@@ -300,6 +304,8 @@ class BridgeEngine {
   /** 펼침·접힘으로 노드가 옮겨 가는 중이면 그 시작 시각 */
   private morph: { at: number } | null = null
   private view: View = { x: 0, y: 0, k: 1 }
+  /** Safari 트랙패드 핀치(GestureEvent) 중이면 시작할 때의 보기 */
+  private pinch: View | null = null
   private viewTween: { from: View; to: View; at: number; ms: number } | null = null
 
   private nodes: EngineNode[] = []
@@ -404,6 +410,12 @@ class BridgeEngine {
     this.listen(canvas, 'pointerdown', this.onPointerDown)
     this.listen(canvas, 'pointermove', this.onPointerMove)
     this.listen(canvas, 'pointerleave', this.onPointerLeave)
+    // 확대가 아닌 휠은 d3-zoom이 거르고 여기서 화면 이동으로 받는다. 막아야 페이지가 스크롤되지 않는다
+    this.listen(canvas, 'wheel', this.onWheel, { passive: false })
+    // Safari는 트랙패드 핀치를 ctrlKey 휠이 아니라 GestureEvent로 보낸다. 막지 않으면 페이지 전체가 확대된다
+    this.listen(canvas, 'gesturestart', this.onGestureStart)
+    this.listen(canvas, 'gesturechange', this.onGestureChange)
+    this.listen(canvas, 'gestureend', this.onGestureEnd)
     this.listen(window, 'pointerup', this.onPointerUp)
     this.listen(window, 'pointercancel', this.onPointerCancel)
     this.listen(document, 'visibilitychange', this.onVisibility)
@@ -440,10 +452,15 @@ class BridgeEngine {
     this.cleanups.push(() => query.removeEventListener('change', onChange))
   }
 
-  private listen<T extends Event>(target: EventTarget, type: string, handler: (event: T) => void) {
+  private listen<T extends Event>(
+    target: EventTarget,
+    type: string,
+    handler: (event: T) => void,
+    options?: AddEventListenerOptions,
+  ) {
     const bound = handler as EventListener
-    target.addEventListener(type, bound)
-    this.cleanups.push(() => target.removeEventListener(type, bound))
+    target.addEventListener(type, bound, options)
+    this.cleanups.push(() => target.removeEventListener(type, bound, options))
   }
 
   destroy() {
@@ -1427,12 +1444,15 @@ class BridgeEngine {
     return hitTest(this.world(p), nodes, links, (touch ? 14 : 5) / this.view.k)
   }
 
-  /** d3-zoom이 이 입력으로 확대·이동을 시작해도 되는지. 노드 위에서 누르면 노드 끌기라 막는다 */
-  /** 휠 확대를 받는지 (BridgeCanvasProps.wheelZoom) */
+  /** 휠·트랙패드 입력을 받는지 (BridgeCanvasProps.wheelZoom) */
   wheelZoom = true
 
+  /** d3-zoom이 이 입력으로 확대·이동을 시작해도 되는지. 노드 위에서 누르면 노드 끌기라 막는다 */
   private allowZoom(event: Event): boolean {
-    if (event.type === 'wheel') return this.wheelZoom
+    // d3-zoom은 확대 휠만 받는다. Safari 핀치 중에는 GestureEvent가 확대하므로 겹쳐 받지 않는다
+    if (event.type === 'wheel') {
+      return this.wheelZoom && !this.pinch && wheelZooms(event as WheelEvent)
+    }
     if (event.type === 'dblclick') return false
     if (this.press?.node) return false
     if (event instanceof MouseEvent) return event.button === 0
@@ -1457,6 +1477,61 @@ class BridgeEngine {
   private rehover() {
     if (!this.pointer || this.press || this.panning) return
     this.setHover(this.hitAt(this.pointer, false))
+  }
+
+  /** 확대가 아닌 휠(트랙패드 두 손가락 쓸기, 마우스 휠)은 화면 이동이다 */
+  private readonly onWheel = (event: WheelEvent) => {
+    if (!this.wheelZoom) return
+    if (wheelZooms(event)) {
+      // 확대는 d3-zoom이 받는다. Safari 핀치 중에 온 확대 휠은 페이지 확대만 막는다
+      if (this.pinch) event.preventDefault()
+      return
+    }
+    event.preventDefault()
+    if (this.press?.dragging) return
+    const { dx, dy } = wheelPan(event, { width: this.width, height: this.height })
+    if (dx === 0 && dy === 0) return
+    // 사용자가 직접 옮긴 보기다. 진행 중인 이동을 멈추고, 접을 때 자동으로 되돌리지 않는다.
+    // sourceEvent 없이 옮겨 확대로 펼치기를 재지 않는다 (배율이 그대로인 이동이다)
+    this.viewTween = null
+    this.tweenCheck = false
+    this.autoFitFrom = null
+    const { k } = this.view
+    this.zoomer.translateBy(this.target, dx / k, dy / k)
+  }
+
+  private readonly onGestureStart = (event: Event) => {
+    // iPad의 손가락 핀치는 d3-zoom이 터치로 받는다
+    if (!this.wheelZoom || this.press?.touch) return
+    event.preventDefault()
+    this.pinch = { ...this.view }
+  }
+
+  private readonly onGestureChange = (event: Event) => {
+    const from = this.pinch
+    if (!from) return
+    event.preventDefault()
+    const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number }
+    const k = pinchScale(from.k, gesture.scale ?? 1, ZOOM_EXTENT[0], ZOOM_EXTENT[1])
+    const rect = this.canvas.getBoundingClientRect()
+    const point: [number, number] =
+      gesture.clientX === undefined || gesture.clientY === undefined
+        ? [this.width / 2, this.height / 2]
+        : [gesture.clientX - rect.left, gesture.clientY - rect.top]
+    this.viewTween = null
+    this.tweenCheck = false
+    this.autoFitFrom = null
+    this.zoomer.scaleTo(this.target, k, point)
+  }
+
+  private readonly onGestureEnd = (event: Event) => {
+    const from = this.pinch
+    if (!from) return
+    event.preventDefault()
+    this.pinch = null
+    // 핀치는 사용자의 확대다. 끝나면 d3-zoom의 휠 확대처럼 확대로 펼치기를 잰다
+    const moved = from.x !== this.view.x || from.y !== this.view.y || from.k !== this.view.k
+    this.checkZoomExpand(moved)
   }
 
   private readonly onPointerDown = (event: PointerEvent) => {
