@@ -170,15 +170,22 @@ const JOB_CARD_LIMIT = 5
 /** 비슷한 개념 추천은 따로 최대 3개 (계약: 새 결론 추천의 5개와 별개) */
 const ANALOGY_CARD_LIMIT = 3
 
+/** 연결형 카드도 따로 최대 3개 (docs #92 "기존 필드와 새 필드") */
+const LINK_CARD_LIMIT = 3
+
+/** 새 결론 추천인지 (kind가 없거나 conclusion) @param {{ kind?: string }} r */
+const isConclusion = (r) => r.kind !== 'analogy' && r.kind !== 'link'
+
 /**
  * 추천 작업. 같은 노트에 끝나지 않은 작업이 있으면 그 작업을 돌려준다. runMs 뒤에 끝난다.
  * 끝난 작업의 recommendations는 조회할 때 그 노트가 근거인 답할 수 있는 추천이다 (docs api/rules.md "추천 노출과 답").
  * outcome은 추천 있음 RECOMMENDED · 없음 NO_RECOMMENDATIONS. fail이면 RECOMMENDATION_FAILED + 빈 배열로 끝난다 (--fail-analysis).
  * @param {{ getNote: (id: string) => NoteLike | undefined, allNotes: () => NoteLike[], now: () => string,
- *   topicOf?: (noteId: string) => { id: string, name: string }, analogy?: { on: () => boolean } | null, connections?: { cardLimit: () => number | null } | null }} deps
+ *   topicOf?: (noteId: string) => { id: string, name: string }, analogy?: { on: () => boolean } | null, link?: { on: () => boolean } | null, connections?: { cardLimit: () => number | null } | null }} deps
  *   topicOf는 노트의 지금 최상위 주제 (미분류는 none). connections는 connections_home(docs #63)이 켜진 때 카드 장수를 주는 함수다: 켜져 있으면
  *   새 결론 카드에 checkRank를 주고 추천 작업 조회는 그 순서로 앞에서 장수만큼만 준다. 없거나 null이면 지금처럼 최신순 5장이다. analogy는 --analogy일 때만 있다: 켜져 있으면 모든 카드에 kind를 주고
- *   비슷한 개념 카드(kind=analogy)를 보인다. 없거나 꺼져 있으면 비슷한 개념 카드는 없는 추천과 같고 kind·analogy도 어디에도 없다
+ *   비슷한 개념 카드(kind=analogy)를 보인다. 없거나 꺼져 있으면 비슷한 개념 카드는 없는 추천과 같고 kind·analogy도 어디에도 없다.
+ *   link는 --link-cards일 때만 있다(docs #92): 같은 방식으로 연결형 카드(kind=link)와 link·linkStatus를 보이고, 둘 가운데 하나라도 켜져 있으면 모든 카드에 kind를 준다
  * @param {{ runMs?: number, fail?: boolean, external?: boolean }} [options]
  */
 export function createRecommendationQueue(deps, options = {}) {
@@ -203,8 +210,13 @@ export function createRecommendationQueue(deps, options = {}) {
 
   /** 비슷한 개념 추천이 이 사용자에게 켜져 있다 */
   const analogyOn = () => deps.analogy?.on() === true
-  /** 꺼져 있을 때의 비슷한 개념 카드: 없는 추천과 같다 (조회·답·챗봇 모두 404) @param {any} card */
-  const hidden = (card) => card.kind === 'analogy' && !analogyOn()
+  /** 연결형 카드가 이 사용자에게 켜져 있다 */
+  const linkOn = () => deps.link?.on() === true
+  /** kind는 비슷한 개념 추천이나 연결형 카드가 켜진 사용자에게만 모든 카드에 온다 */
+  const kindOn = () => analogyOn() || linkOn()
+  /** 꺼져 있을 때의 비슷한 개념 카드·연결형 카드: 없는 추천과 같다 (조회·답·챗봇 모두 404) @param {any} card */
+  const hidden = (card) =>
+    (card.kind === 'analogy' && !analogyOn()) || (card.kind === 'link' && !linkOn())
 
   /** 근거 문장이 모두 지금 본문에 그대로 있는지 (노트가 지워졌으면 false). 비슷한 개념 카드는 대응 항목의 근거도 모두 본다 @param {any} card */
   function intact(card) {
@@ -242,13 +254,7 @@ export function createRecommendationQueue(deps, options = {}) {
 
   /** 두 근거 노트 (순서 없이). 종류가 다르면 다른 추천이라 answeredSameNotes도 같은 종류끼리만 센다 @param {any} card */
   const pairOf = (card) =>
-    [
-      card.kind === 'analogy' ? 'analogy' : 'conclusion',
-      card.evidenceA.noteId,
-      card.evidenceB.noteId,
-    ]
-      .sort()
-      .join('|')
+    [card.kind ?? 'conclusion', card.evidenceA.noteId, card.evidenceB.noteId].sort().join('|')
 
   /** 답할 수 있는 추천: 최종 답이 없고 근거가 살아 있다. 새로 나온 순 */
   function open() {
@@ -270,7 +276,7 @@ export function createRecommendationQueue(deps, options = {}) {
         freshness: 'current',
         evidenceA,
         evidenceB,
-        ...(analogyOn() && { kind: card.kind ?? 'conclusion' }),
+        ...(kindOn() && { kind: card.kind ?? 'conclusion' }),
         ...(card.analogy && { analogy: freshAnalogy(card) }),
         status: action === 'confused' ? 'confused' : 'pending',
         topicA: deps.topicOf?.(evidenceA.noteId) ?? unassigned,
@@ -284,7 +290,7 @@ export function createRecommendationQueue(deps, options = {}) {
     // 가짜 서버에는 검사 판정이 없어 카드 id에서 정한 값으로 순서를 만든다 (같은 카드는 늘 같은 자리, 자리는 겹치지 않는다)
     if (deps.connections?.cardLimit() == null) return out
     const ranked = out
-      .filter((r) => r.kind !== 'analogy')
+      .filter(isConclusion)
       .sort((x, y) => checkKey(x.id).localeCompare(checkKey(y.id)))
     return out.map((r) => {
       const at = ranked.indexOf(r)
@@ -448,16 +454,17 @@ export function createRecommendationQueue(deps, options = {}) {
       const mine = cardsFor(job.noteId)
       // 켜져 있으면 새 결론 추천 최대 5개 뒤에 비슷한 개념 추천 최대 3개 (옵션이 없으면 비슷한 개념 카드가 없어 앞의 5개만 남는다).
       // connections_home이 켜진 계정은 검사 결과 순으로 앞에서 설정한 장수만큼이다 (여기서는 카드 수로 센다)
+      // 연결형 카드는 그 뒤에 최대 3개다 (docs #92). 켜져 있으면 실행 상태 linkStatus가 온다 (가짜 서버는 늘 끝나 있다)
       const recommendations = [
-        ...mine
-          .filter((r) => r.kind !== 'analogy')
-          .slice(0, deps.connections?.cardLimit() ?? JOB_CARD_LIMIT),
+        ...mine.filter(isConclusion).slice(0, deps.connections?.cardLimit() ?? JOB_CARD_LIMIT),
         ...mine.filter((r) => r.kind === 'analogy').slice(0, ANALOGY_CARD_LIMIT),
+        ...mine.filter((r) => r.kind === 'link').slice(0, LINK_CARD_LIMIT),
       ]
       return {
         ...job,
         outcome: recommendations.length > 0 ? 'RECOMMENDED' : 'NO_RECOMMENDATIONS',
         recommendations,
+        ...(linkOn() && { linkStatus: 'completed' }),
       }
     },
   }

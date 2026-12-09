@@ -24,6 +24,10 @@ export interface ExternalEvidenceProps extends Common {
   /** 노트 밖에서 가져온 지식 */
   kind: 'external'
   url: string
+  /**
+   * 출처 줄의 주소 앞에 붙일 말 (연결형 카드의 "웹 출처"). 노트 밖에서 온 문장임을 글로 알린다. 없으면 주소만 보인다
+   */
+  sourceLabel?: string
 }
 
 export interface GapEvidenceProps extends Common {
@@ -77,25 +81,35 @@ export function EvidenceQuote(props: EvidenceQuoteProps) {
   }
 
   if (kind === 'external') {
+    const { sourceLabel } = props
     const link = toExternalLink(props.url)
+    const url = link ? (
+      <a
+        className={`${styles.source} ${styles.url}`}
+        href={link.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={link.href}
+        aria-label={`${sourceLabel ?? '외부 지식 출처'} ${link.label} (새 탭에서 열림)`}
+      >
+        {link.label}
+      </a>
+    ) : (
+      <span className={`${styles.source} ${styles.url}`}>{props.url}</span>
+    )
     return (
       <div className={rootClass}>
         {labelEl}
         <div className={styles.body}>
           <p className={styles.quote}>{quote}</p>
-          {link ? (
-            <a
-              className={`${styles.source} ${styles.url}`}
-              href={link.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={link.href}
-              aria-label={`외부 지식 출처 ${link.label} (새 탭에서 열림)`}
-            >
-              {link.label}
-            </a>
+          {sourceLabel ? (
+            // 말과 주소를 한 줄로 두되, 긴 주소는 말 뒤에서 줄을 바꾼다
+            <span className={`${styles.source} ${styles.sourceLine}`}>
+              <span>{sourceLabel} · </span>
+              {url}
+            </span>
           ) : (
-            <span className={`${styles.source} ${styles.url}`}>{props.url}</span>
+            url
           )}
         </div>
       </div>

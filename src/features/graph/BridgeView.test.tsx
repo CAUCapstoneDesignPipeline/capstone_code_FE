@@ -4,6 +4,7 @@ import { ApiError } from '../../api'
 import type { Bridge, BridgeGraph } from '../../api/bridges'
 import type { RecommendationAnalogy } from '../../api'
 import type { TopicColorKey } from '../../lib/topicColors'
+import { LINK_SOURCE_LABEL, LINK_WARNING_TEXT, LINK_WEB_NOTICE } from '../recommend/linkCardText'
 import type { BridgeCanvasProps } from './BridgeCanvas'
 import { BRIDGE_GRAPH_EXAMPLE as graph } from './bridgeFixture'
 import { bridgeLinkId, conclusionOf } from './bridges'
@@ -533,5 +534,51 @@ describe('비슷한 개념 연결 (kind=analogy)', () => {
     expect(card).toContain('>공통 발상<')
     expect(card).toContain(analogy.idea)
     for (const label of ['이해함', '알고 있던 내용', '이해가 안 됨']) expect(card).toContain(label)
+  })
+})
+
+describe('연결형 카드의 연결 (kind=link, docs #92)', () => {
+  const base = graph.bridges.find((b) => b.externalKnowledge)!
+  const item = (bridge: Bridge) =>
+    renderToStaticMarkup(
+      <ul>
+        <BridgeItem
+          bridge={bridge}
+          names={new Map()}
+          showTopics={false}
+          open
+          onToggle={() => {}}
+          onOpenEvidence={() => {}}
+        />
+      </ul>,
+    )
+
+  it('외부 지식 줄에 웹 출처를 붙이고 경고와 보증하지 않는다는 안내를 보인다', () => {
+    const html = item({
+      ...base,
+      kind: 'link',
+      link: { reach: 'extended', warnings: ['conclusion_may_be_wrong'] },
+    })
+    expect(html).toContain(`${LINK_SOURCE_LABEL} · `)
+    expect(html).toContain(LINK_WARNING_TEXT.conclusion_may_be_wrong)
+    expect(html).not.toContain(LINK_WARNING_TEXT.note_may_be_wrong)
+    expect(html).toContain(LINK_WEB_NOTICE)
+  })
+
+  it('근거가 사라진 연결형 연결도 근거 소실과 안내를 함께 보인다', () => {
+    const html = item({
+      ...base,
+      kind: 'link',
+      link: { reach: 'derived', warnings: [] },
+      evidenceLost: true,
+    })
+    expect(html).toContain('근거 소실')
+    expect(html).toContain(LINK_WEB_NOTICE)
+  })
+
+  it('새 결론 연결에는 웹 출처 안내가 없다', () => {
+    const html = item({ ...base, kind: 'conclusion' })
+    expect(html).not.toContain(LINK_WEB_NOTICE)
+    expect(html).not.toContain(`${LINK_SOURCE_LABEL} · `)
   })
 })

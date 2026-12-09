@@ -7,6 +7,13 @@ import { cardsForNote, panelCardLimit } from '../../lib/openRecommendations'
 import { DRAG_HINT, conclusionsFirst, mergeRecommendations } from '../../lib/recommendations'
 import { ANALOGY_KIND_LABEL, CONCLUSION_KIND_LABEL } from './AnalogyCard'
 import { ANALOGY, ETHERNET_ID, evidence, openAnalogy } from '../../test/analogyFixture'
+import { LINK_CONCLUSION, openLink } from '../../test/linkCardFixture'
+import {
+  LINK_NO_SOURCE_NOTICE,
+  LINK_SOURCE_LABEL,
+  LINK_WARNING_TEXT,
+  LINK_WEB_NOTICE,
+} from './linkCardText'
 import { InsertBridge, InsertBridgeContext, type InsertTarget } from './insertBridge'
 import { RecommendPanel } from './RecommendPanel'
 
@@ -353,5 +360,72 @@ describe('추천 패널: 답 버튼 (이해함은 끌어 놓기로)', () => {
     const footer = footerOf(render(conclusions))
     expect(footer).not.toMatch(/_primary_/)
     expect(footer.match(/_secondary_/g)).toHaveLength(3)
+  })
+})
+
+describe('추천 패널: 연결형 카드 (kind=link, docs #92)', () => {
+  // 연결형 카드의 근거 A는 지금 노트(이 패널의 노트)다. 테스트의 패널 노트에 맞춰 A의 노트를 바꾼다
+  const mine = (card: OpenRecommendation): OpenRecommendation => ({
+    ...card,
+    evidenceA: { ...card.evidenceA, noteId: NOTE },
+  })
+  const normal = mine(openLink('ln-1'))
+  const warned = mine(
+    openLink('ln-2', { reach: 'hop', warnings: ['note_may_be_wrong', 'conclusion_may_be_wrong'] }),
+  )
+
+  it('머리는 연결형이고, 외부 지식 줄에 웹 출처를 붙이고, 웹 내용과 보증하지 않는다는 안내를 보인다', () => {
+    const html = render([normal])
+    expect(kindOf(html)).toBe(CONCLUSION_KIND_LABEL)
+    expect(text(html)).toContain(`${LINK_SOURCE_LABEL} · rfc-editor.org/rfc/rfc9110`)
+    expect(html).toContain(
+      `aria-label="${LINK_SOURCE_LABEL} rfc-editor.org/rfc/rfc9110 (새 탭에서 열림)"`,
+    )
+    expect(text(html)).toContain(LINK_WEB_NOTICE)
+    expect(html).not.toContain('aria-label="확인 모델의 경고"')
+    // 결론 · 근거 · 답 버튼은 새 결론 카드와 같다
+    expect(text(html)).toContain(LINK_CONCLUSION)
+    expect(footerOf(html)).toBe(footerOf(render(conclusions)))
+  })
+
+  it('경고는 결론 상자 안에 계약의 문구로 보이고 색 대신 아이콘과 글로 알린다', () => {
+    const html = render([warned])
+    const box = html.slice(html.indexOf('id="recommend-conclusion"'))
+    expect(text(box)).toContain(LINK_WARNING_TEXT.note_may_be_wrong)
+    expect(text(box)).toContain(LINK_WARNING_TEXT.conclusion_may_be_wrong)
+    expect(html.match(/결론이 틀렸을 수 있음/g)).toHaveLength(1)
+    // reach는 보이지 않는다
+    expect(text(html)).not.toContain('hop')
+  })
+
+  it('출처가 없으면 외부 지식 줄 없이 보증하지 않는다는 안내만 보인다', () => {
+    const html = render([mine(openLink('ln-3', undefined, null))])
+    expect(text(html)).not.toContain(LINK_SOURCE_LABEL)
+    expect(text(html)).toContain(LINK_NO_SOURCE_NOTICE)
+    expect(text(html)).not.toContain(LINK_WEB_NOTICE)
+  })
+
+  it('깨진 주소는 링크 없이 글로만 보이고, 긴 요약·긴 주소도 그대로 실린다', () => {
+    const longUrl = `https://example.com/${'a'.repeat(300)}?q=${'b'.repeat(100)}`
+    const broken = render([
+      mine(openLink('ln-4', undefined, { summary: '요약', sourceUrl: 'ht!tp:/broken url' })),
+    ])
+    expect(broken).not.toContain('href=')
+    expect(text(broken)).toContain(`${LINK_SOURCE_LABEL} · ht!tp:/broken url`)
+    const long = render([
+      mine(openLink('ln-5', undefined, { summary: '긴 요약 '.repeat(200), sourceUrl: longUrl })),
+    ])
+    expect(long).toContain(`href="${longUrl}"`)
+    expect(text(long)).toContain('긴 요약 '.repeat(200).trim())
+  })
+
+  it('새 결론 카드와 섞이면 새 결론 카드 뒤에 놓이고, 새 결론 카드에는 웹 출처 안내가 없다', () => {
+    const html = render([normal, ...conclusions])
+    expect(text(html)).toContain('r1 결론')
+    expect(text(html)).not.toContain(LINK_WEB_NOTICE)
+    expect(text(html)).toContain('1 / 3')
+    const last = render([normal, ...conclusions], 'ln-1')
+    expect(text(last)).toContain(LINK_WEB_NOTICE)
+    expect(text(last)).toContain('3 / 3')
   })
 })

@@ -108,7 +108,8 @@ export function demoSet(variant) {
 /**
  * 데모 주제·노트를 저장소에 만들고, 연결 조회와 기능 플래그를 답하는 객체를 돌려준다.
  * 같은 이름의 최상위 주제나 같은 주제 안의 같은 제목 노트가 이미 있으면 그것을 쓴다.
- * analogy는 --analogy일 때만 있다. 켜져 있으면 모든 연결에 kind를, 비슷한 개념 연결에는 analogy도 준다 (없으면 응답이 이전과 같다)
+ * analogy는 --analogy나 --link-cards일 때만 있다(둘 가운데 하나라도 켜져 있으면 on). 켜져 있으면 모든 연결에 kind를,
+ * 비슷한 개념 연결에는 analogy, 연결형 카드의 연결에는 link도 준다 (없으면 응답이 이전과 같다)
  * @param {BridgeStore} store @param {GraphV2Variant} [variant] @param {() => string} [now] @param {{ on: () => boolean } | null} [analogy]
  */
 export function seedBridgesDemo(
@@ -370,6 +371,7 @@ export function seedBridgesDemo(
         evidenceLost: !r.intact,
         ...(analogy?.on() && { kind: r.card.kind ?? 'conclusion' }),
         ...(r.card.analogy && { analogy: r.card.analogy }),
+        ...(r.card.link && { link: r.card.link }),
       })
     }
     bridges.sort((x, y) => y.answeredAt.localeCompare(x.answeredAt) || x.id.localeCompare(y.id))

@@ -317,3 +317,64 @@ describe('추천 작업 조회: 비슷한 개념 추천 대기 (analogyStatus)',
     expect(polled()).toBe(5)
   })
 })
+
+/** 연결형 카드가 따로 도는 작업의 조회 (docs #92, linkStatus). analogyStatus와 같은 규칙이다 */
+describe('추천 작업 조회: 연결형 카드 대기 (linkStatus)', () => {
+  let qc: QueryClient
+  let unsubscribe: () => void
+  const polled = () => recommendation.mock.calls.length
+  const tick = (ms = RECOMMEND_POLL_MS) => vi.advanceTimersByTimeAsync(ms)
+  const observe = () => {
+    const observer = new QueryObserver(qc, recommendationJobOptions(qc, 'n1'))
+    unsubscribe = observer.subscribe(() => {})
+  }
+  const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    environmentManager.setIsServer(() => false)
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    analysis.mockReset().mockResolvedValue(analysisJob)
+    recommendation.mockReset()
+    qc.setQueryData(keys.openRecommendations, { recommendations: [] })
+    qc.setQueryData(keys.bridges, { topics: [], bridges: [] })
+  })
+  afterEach(() => {
+    unsubscribe?.()
+    environmentManager.setIsServer(() => typeof window === 'undefined')
+    vi.useRealTimers()
+  })
+
+  it('linkStatus가 pending이면 조회를 이어 가고, 끝나면 멈추고 목록·연결을 다시 받는다', async () => {
+    recommendation
+      .mockResolvedValueOnce({ ...completed, linkStatus: 'pending' })
+      .mockResolvedValue({ ...completed, linkStatus: 'completed' })
+    observe()
+    await tick(0)
+    expect(stale(keys.openRecommendations)).toBe(false)
+    await tick()
+    expect(polled()).toBe(2)
+    expect(stale(keys.openRecommendations)).toBe(true)
+    expect(stale(keys.bridges)).toBe(true)
+    await tick(RECOMMEND_POLL_MS * 5)
+    expect(polled()).toBe(2)
+  })
+
+  it('두 대기가 함께 있으면 모두 끝날 때까지 이어 가고, 하나가 끝날 때마다 다시 받는다', async () => {
+    recommendation
+      .mockResolvedValueOnce({ ...completed, analogyStatus: 'pending', linkStatus: 'pending' })
+      .mockResolvedValueOnce({ ...completed, analogyStatus: 'completed', linkStatus: 'pending' })
+      .mockResolvedValue({ ...completed, analogyStatus: 'completed', linkStatus: 'completed' })
+    observe()
+    await tick(0)
+    await tick()
+    expect(polled()).toBe(2)
+    expect(stale(keys.openRecommendations)).toBe(true)
+    qc.setQueryData(keys.openRecommendations, { recommendations: [] })
+    await tick()
+    expect(polled()).toBe(3)
+    expect(stale(keys.openRecommendations)).toBe(true)
+    await tick(RECOMMEND_POLL_MS * 5)
+    expect(polled()).toBe(3)
+  })
+})

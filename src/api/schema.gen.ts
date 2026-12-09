@@ -615,6 +615,7 @@ export interface paths {
          *     AI-off(graphEnabled=false)에서는 앱이 요청하지 않는다. 서버는 따로 막지 않는다(Galaxy와 같다).
          *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 그 추천도 같은 규칙으로 bridges와 pending·pendingNotes에 들어가고 연결마다 kind가 온다.
          *     꺼져 있으면 비슷한 개념 추천은 연결·개수·summary 어디에도 넣지 않아 응답이 이전과 같다(api/rules.md "비슷한 개념 추천").
+         *     연결형 카드(kind=link, docs #92, 제안)도 같은 방식이다. 기능 플래그 link_cards가 이 사용자에게 켜져 있을 때만 들어가고 연결에 kind와 link가 온다(api/rules.md "연결형 카드").
          */
         get: operations["getBridgeGraph"];
         put?: never;
@@ -640,6 +641,7 @@ export interface paths {
          *     선택 필드 connectionsHomeEnabled·folderLinkEnabled(docs #63, 제안)도 같은 방식이다. 기능 플래그 connections_home·folder_link가 이 계정에 켜져 있을 때만 온다.
          *     선택 필드 loginTutorialEnabled(로그인 튜토리얼, docs #71, 제안)도 같은 방식이다. 기능 플래그 login_tutorial이 이 계정에 켜져 있을 때만 온다.
          *     선택 필드 inNoteFindEnabled(노트 안에서 찾기)와 convertHandwritingEnabled(필기 변환)도 같은 방식이다(docs #73, 제안). 기능 플래그 in_note_find·convert_handwriting이 이 계정에 켜져 있을 때만 온다.
+         *     선택 필드 linkCardsEnabled(연결형 카드, docs #92, 제안)도 같은 방식이다. 기능 플래그 link_cards가 이 계정에 켜져 있을 때만 온다.
          *     선택 필드 conversionEnabled(docs #63, 제안)는 계정이 아니라 서버 설정을 따른다. 파일 변환을 시작할 수 있는 서버에서만 온다.
          */
         get: operations["getFeatures"];
@@ -1115,11 +1117,13 @@ export interface paths {
          *     재분석에서 다시 나오지 않은 추천도 근거 문장이 본문에 있으면 남는다. 다른 페이지가 요청한 작업에서 나온 추천도 evidenceA를 이 페이지로 돌려 준다.
          *     접수 후 15분(분석 작업 마감)까지 끝나지 않으면 completed + RECOMMENDATION_FAILED로 닫는다. 일괄 접수(docs #63, 제안)가 만든 작업은 15분을 실행을 시작할 때부터 센다.
          *     끝난 작업은 페이지가 지워질 때까지 보관한다. 페이지를 지우면 함께 지워져 404다 (BE 결정 11/11, 팀 회의 확인 전).
-         *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 위 5개 뒤에 kind=analogy인 추천이 따로 최대 3개 더 온다(가장 새 것부터). outcome은 두 종류를 합쳐 정한다.
+         *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 위 5개 뒤에 kind=analogy인 추천이 따로 최대 3개 더 온다(가장 새 것부터). 같은 노트 쌍의 답 대기 추천은 대표 한 장만 온다(api/rules.md "노트 쌍 묶기"). outcome은 두 종류를 합쳐 정한다.
          *     비슷한 개념 흐름이 실패하거나 건너뛰어도 outcome은 RECOMMENDATION_FAILED가 되지 않는다. 꺼져 있으면 kind=analogy인 추천은 오지 않고 outcome도 이전처럼 정한다(api/rules.md "비슷한 개념 추천").
          *     completed는 일반 결과의 게시를 뜻하고 비슷한 개념 추천은 그 뒤에 따로 게시된다(docs #69, 제안). 그래서 completed 직후에는 kind=analogy인 추천이 아직 없을 수 있다.
          *     선택 필드 analogyStatus가 pending이면 FE는 비슷한 개념 구역에만 대기 표시를 두고 completed 뒤에도 이 조회를 이어 간다.
          *     pending이 아니게 되면(completed가 되거나 필드가 없어지면) 조회를 멈추고 GET /recommendations와 GET /graph/bridges를 다시 받는다. 필드가 없으면 지금처럼 completed에서 멈춘다.
+         *     연결형 카드(docs #92, 제안)가 이 사용자에게 켜져 있으면 비슷한 개념 추천 뒤에 kind=link인 추천이 따로 최대 3개 더 온다(가장 새 것부터). 연결형 카드도 일반 결과 게시 뒤에 따로 게시되며,
+         *     그 진행은 선택 필드 linkStatus가 analogyStatus와 같은 규칙으로 알린다. FE는 analogyStatus나 linkStatus 가운데 하나라도 pending이면 조회를 이어 간다. 연결형 카드 실행의 실패도 outcome을 RECOMMENDATION_FAILED로 만들지 않는다(api/rules.md "연결형 카드").
          */
         get: operations["getRecommendationJob"];
         put?: never;
@@ -1145,6 +1149,7 @@ export interface paths {
          *     앱은 이 목록에서 사이드바 노트 줄의 답 대기 수(evidenceA·evidenceB의 페이지마다 하나)와 "발견" 목록, 열린 페이지의 추천 패널을 만든다. 응답은 Cache-Control: no-store다.
          *     비슷한 개념 추천(docs #55, 제안)이 이 사용자에게 켜져 있으면 kind=analogy인 추천도 같은 순서에 섞여 오고, 앱이 kind로 구역을 나눈다. 꺼져 있으면 오지 않는다.
          *     answeredSameNotes는 같은 종류의 추천끼리만 센다. 켜져 있어도 새 결론 추천의 값에 비슷한 개념 추천을 넣지 않는다.
+         *     연결형 카드(docs #92, 제안)가 이 사용자에게 켜져 있으면 kind=link인 추천도 같은 순서에 섞여 온다. 꺼져 있으면 오지 않는다(api/rules.md "연결형 카드").
          *     "찾은 연결" 화면(docs #63, 제안)도 이 목록을 그대로 쓴다. 최근 순서, 두 근거 노트, 결론이 이미 들어 있어 화면용 필드를 더하지 않았다. 결론 복사는 앱이 이 응답의 값으로 Markdown을 만들며 서버 API가 없다.
          *     기능 플래그 connections_home이 이 계정에 켜져 있으면 선택 필드 noteCardLimit과 항목의 checkRank가 온다. 목록의 순서와 개수는 그대로다. 꺼져 있으면 두 필드가 없고 응답은 이전과 같다.
          */
@@ -1183,6 +1188,7 @@ export interface paths {
          *     재분석에서 다시 나오지 않았을 뿐(예전의 stale) 문장이 남아 있으면 답할 수 있다.
          *     비슷한 개념 추천(kind=analogy, docs #55 제안)도 같은 세 가지로 답한다. 근거는 대응 항목의 양쪽 근거 문장 전부다. 그 기능이 이 사용자에게 꺼져 있으면 비슷한 개념 추천의 id는 404다.
          *     비슷한 개념 추천의 답은 답 기록에만 남고 검토 이벤트는 만들지 않는다(위 understood·known의 검토 이벤트는 새 결론 추천에만 해당한다). understood·known으로 답한 지문은 답 기록을 보고 다시 추천하지 않는다.
+         *     연결형 카드(kind=link, docs #92 제안)도 같은 세 가지로 답하고 비슷한 개념 추천과 같이 답 기록에만 남는다. 근거는 두 문장이다. 그 기능이 이 사용자에게 꺼져 있으면 연결형 카드의 id는 404다.
          */
         post: operations["sendRecommendationFeedback"];
         delete?: never;
@@ -1213,6 +1219,7 @@ export interface paths {
          *     FE가 연결을 끊으면 AI 호출도 멈춘다. 한 응답은 최대 3분이다. 카드와 대화가 AI 입력 한도(60,000자)를 넘으면 자르지 않고 413이다.
          *     비슷한 개념 추천(kind=analogy, docs #55 제안)도 이 경로를 쓴다. BE가 공통 발상·다른 점·대응 항목의 근거로 카드를 채우고 요청·이벤트 모양은 같다. 그 기능이 이 사용자에게 꺼져 있으면 비슷한 개념 추천의 id는 404다.
          *     근거를 잃은 비슷한 개념 추천(근거 페이지를 지웠거나 근거 문장이 지금 본문에 없음)도 없는 추천과 같게 404이고, 그 카드의 문장을 AI에 보내지 않는다.
+         *     연결형 카드(kind=link, docs #92 제안)도 이 경로를 쓴다. BE가 결론·두 근거 문장·첫 웹 출처로 카드를 채운다. 그 기능이 이 사용자에게 꺼져 있으면 연결형 카드의 id는 404다.
          */
         post: operations["chatAboutRecommendation"];
         delete?: never;
@@ -1547,7 +1554,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting·link_cards) */
                 key: string;
             };
             cookie?: never;
@@ -1565,6 +1572,7 @@ export interface paths {
          *     connections_home과 folder_link(연결한 노트, docs #63 제안)도 analogy·reminder와 같은 규칙으로 audience를 받는다.
          *     login_tutorial(로그인 튜토리얼, docs #71 제안)도 같은 규칙으로 audience를 받는다.
          *     in_note_find(노트 안에서 찾기)와 convert_handwriting(필기 변환)도 같은 규칙으로 audience를 받는다(docs #73 제안).
+         *     link_cards(연결형 카드, docs #92 제안)도 같은 규칙으로 audience를 받는다. 처음 값은 꺼짐이다.
          */
         put: operations["setDeveloperFeature"];
         post?: never;
@@ -2578,6 +2586,12 @@ export interface components {
              * @enum {string}
              */
             analogyStatus?: "pending" | "completed";
+            /**
+             * @description 선택. 연결형 카드 실행의 진행 상태 (docs #92, 팀 확인 전 제안). 값과 필드가 없는 경우는 analogyStatus와 같은 규칙이며, 기능 플래그 link_cards와 그 작업의 연결형 카드 실행으로 정한다.
+             *     pending이면 kind=link인 카드가 더 올 수 있다. 그 기능이 이 사용자에게 꺼져 있으면 오지 않는다.
+             * @enum {string}
+             */
+            linkStatus?: "pending" | "completed";
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2593,6 +2607,9 @@ export interface components {
          *     비슷한 개념 추천(docs #55, 팀 확인 전 제안): 선택 필드 kind·analogy는 그 기능이 이 사용자에게 켜져 있을 때만 온다. kind=analogy인 카드는 필수 필드를 이렇게 채운다:
          *     conclusion은 공통 발상 한 문장(analogy.idea와 같다), evidenceA·evidenceB는 첫 대응 항목의 양쪽 근거, externalKnowledge는 null, relatedKeywords는 빈 배열.
          *     id는 사용자 + 종류 + 두 근거 페이지 + 두 문단 위치로 정해져 공통 발상 문장이 바뀌어도 유지된다(api/rules.md "비슷한 개념 추천").
+         *     연결형 카드(docs #92, 팀 확인 전 제안): 기능 플래그 link_cards가 이 사용자에게 켜져 있을 때만 kind=link인 카드와 선택 필드 link가 온다. kind=link인 카드는 필수 필드를 이렇게 채운다:
+         *     conclusion은 생성된 결론, evidenceA·evidenceB는 두 개념 문장의 원문 구간, externalKnowledge는 첫 웹 출처(늘 값이 있다), relatedKeywords는 빈 배열.
+         *     id는 사용자 + 종류 + 두 근거 페이지 + 정규화한 결론 문장으로 정해진다(api/rules.md "연결형 카드").
          * @example {
          *       "id": "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e",
          *       "revision": 1,
@@ -2647,13 +2664,15 @@ export interface components {
             /** @description 관련 키워드 이름. 비어 있을 수 있다 */
             relatedKeywords: string[];
             /**
-             * @description 추천 종류 (docs #55, 팀 확인 전 제안). conclusion은 새 결론 추천(지금의 추천), analogy는 비슷한 개념 추천이다.
-             *     비슷한 개념 추천이 이 사용자에게 켜져 있을 때만 모든 카드에 온다. 필드가 없으면 conclusion으로 본다.
+             * @description 추천 종류 (docs #55·#92, 팀 확인 전 제안). conclusion은 새 결론 추천(지금의 추천), analogy는 비슷한 개념 추천, link는 연결형 카드다.
+             *     비슷한 개념 추천이나 연결형 카드가 이 사용자에게 켜져 있을 때만 모든 카드에 온다. 필드가 없으면 conclusion으로 본다.
              * @enum {string}
              */
-            kind?: "conclusion" | "analogy";
+            kind?: "conclusion" | "analogy" | "link";
             /** @description kind=analogy인 카드에만 온다 */
             analogy?: components["schemas"]["RecommendationAnalogy"];
+            /** @description kind=link인 카드에만 온다 */
+            link?: components["schemas"]["RecommendationLink"];
         };
         /**
          * @description 근거 문장 하나와 출처 페이지. quote는 페이지 원문 그대로다(LLM이 다시 쓴 문장이 아니다).
@@ -2753,6 +2772,29 @@ export interface components {
             headingPathA: string[];
             /** @description B쪽 문단의 제목 경로 */
             headingPathB: string[];
+        };
+        /**
+         * @description 연결형 카드의 확인 결과 (docs #92, 팀 확인 전 제안). 결론을 만든 것과 다른 모델이 본 판단이며 사실 확인이 아니다. 둘 다 카드를 막지 않는다.
+         *     웹 출처는 카드의 externalKnowledge에 있다(첫 출처 하나). 앱은 kind=link 카드에 웹에서 온 내용이 섞였고 결론이 참인지 보증하지 않는다는 안내를 보인다.
+         * @example {
+         *       "reach": "hop",
+         *       "warnings": [
+         *         "note_may_be_wrong"
+         *       ]
+         *     }
+         */
+        RecommendationLink: {
+            /**
+             * @description 결론이 노트 문장에서 얼마나 멀리 갔는가. derived는 두 문장에서 따라 나온 결론, extended는 두 문장이 다루는 바로 그 개념에 바깥 사실을 더한 결론,
+             *     hop은 중심 주제가 두 문장의 개념과 다른 개념·기법인 결론이다. 보일지와 문구는 앱이 정한다
+             * @enum {string}
+             */
+            reach: "derived" | "extended" | "hop";
+            /**
+             * @description 경고. 없으면 빈 배열이다. conclusion_may_be_wrong은 "결론이 틀렸을 수 있음"(확인 모델이 결론에 틀린 주장이 있다고 봤다),
+             *     note_may_be_wrong은 "노트 문장이 틀렸을 수 있음"(노트 문장이 부정확한데 결론이 바로잡아 썼다). 노트에 넣는 블록에는 넣지 않는다
+             */
+            warnings: ("conclusion_may_be_wrong" | "note_may_be_wrong")[];
         };
         /**
          * @description 대응 항목 하나. 두 항목은 각자의 문단에서 같은 역할을 한다. 근거는 그 문단 안의 원문 그대로이고 한 줄을 넘지 않는다(RecommendationEvidence와 같은 위치 기준).
@@ -3077,6 +3119,7 @@ export interface components {
             /**
              * @description queued: 줄에서 차례를 기다린다 (docs #69, 제안).
              *     running: 추천 worker가 돌리고 있다 (docs #69, 제안). worker가 주기적으로 남기는 살아 있다는 표시가 끊기면(서버 재시작 등) queued로 돌아간다.
+             *     시간 초과로 카드 없이 끝난 실행도 한 번 queued로 돌아가 다시 돈다(docs #85). 그때 수는 0으로 돌아간다.
              *     completed: 끝까지 돌았다(카드가 0장이어도).
              *     partial: 시간이 다 되거나 오류가 나 도중에 멈췄거나, 낡은 결과라 카드를 버렸다(SUPERSEDED). 그때까지 검사를 통과한 카드는 저장했다(SUPERSEDED만 저장하지 않는다).
              *     skipped: 시작하지 않았다. AI 사용이 꺼져 닫은 AI_UNAVAILABLE에는 돌다가 살아 있다는 표시가 끊긴 실행도 있다 (docs #74).
@@ -3100,11 +3143,11 @@ export interface components {
             queries: number;
             /** @description 견준 후보 문단 수 (최상위 주제가 다른 노트의 색인된 문단) */
             candidates: number;
-            /** @description 이 작업에서 대응 작성을 부른 횟수. 보관해 둔 결과를 다시 쓴 것은 세지 않는다 */
+            /** @description 이 작업에서 대응 작성을 부른 횟수. 보관해 둔 결과를 다시 쓴 것은 세지 않는다. 시간 초과로 다시 돈 실행은 마지막 회차의 값이다 */
             attempts: number;
             /** @description 검사를 통과해 저장한 카드 수 */
             cards: number;
-            /** @description 흐름이 쓴 시간. 줄에서 기다린 시간은 넣지 않는다. 일반 분석 때문에 임베딩 차례를 기다린 시간은 들어가므로 300000을 넘을 수 있다. skipped·queued·running이면 0 */
+            /** @description 흐름이 쓴 시간. 줄에서 기다린 시간은 넣지 않는다. 일반 분석 때문에 임베딩 차례를 기다린 시간과 임베딩 요청이 걸린 시간은 들어가므로 300000을 넘을 수 있고 1800000까지다. 실행에 앞선 색인 시간은 넣지 않는다. skipped·queued·running이면 0 */
             durationMs: number;
             /** @description AI가 알려 준 LLM 입력 토큰 합. 알 수 없으면 필드가 없다 */
             inputTokens?: number;
@@ -3226,6 +3269,12 @@ export interface components {
              *     POST /conversions가 503 CONVERSION_UNAVAILABLE을 내지 않는 조건과 같다. 기능 플래그가 아니라 서버 설정이며 모든 계정에 같다. 운영 서버는 꺼져 있다
              */
             conversionEnabled?: boolean;
+            /**
+             * @description 연결형 카드(기능 플래그 link_cards, docs #92, 팀 확인 전 제안)가 이 계정에 켜져 있다.
+             *     켜져 있을 때만 true로 오고, 꺼져 있으면 필드가 없다(앱은 없으면 false로 본다). analogyEnabled처럼 계정에 따라 다르다:
+             *     플래그가 개발자 계정만 단계면 개발자 계정에만 온다. 추천·그래프 응답의 kind=link 카드와 link·linkStatus 필드는 이 값이 true인 계정에만 온다
+             */
+            linkCardsEnabled?: boolean;
             /** @description 전체 그래프 v2(기능 플래그 graph_v2). 기본 false */
             graphV2Enabled: boolean;
             /**
@@ -3257,7 +3306,7 @@ export interface components {
             enabled: boolean;
             /**
              * @description 켜졌을 때 적용되는 범위 (docs #55, 팀 확인 전 제안). developers는 개발자 계정만, all은 모든 사용자다.
-             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link, docs #71 제안의 login_tutorial, docs #73 제안의 in_note_find·convert_handwriting)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
+             *     범위를 정할 수 있는 플래그(지금은 analogy와 docs #59 제안의 reminder, docs #63 제안의 connections_home·folder_link, docs #71 제안의 login_tutorial, docs #73 제안의 in_note_find·convert_handwriting, docs #92 제안의 link_cards)에만 온다. 다른 플래그에는 이 필드가 없고 지금처럼 모든 사용자에게 적용된다.
              *     enabled=false면 꺼짐, enabled=true + developers면 개발자 계정만, enabled=true + all이면 전체다. 꺼져 있는 동안의 값은 늘 developers다(끌 때 되돌린다)
              * @enum {string}
              */
@@ -3279,7 +3328,7 @@ export interface components {
         DeveloperFeatureUpdate: {
             enabled: boolean;
             /**
-             * @description 선택. analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting에만 보낼 수 있다(docs #55·#59·#63·#71·#73, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
+             * @description 선택. analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting·link_cards에만 보낼 수 있다(docs #55·#59·#63·#71·#73·#92, 제안). 켤 때 보내지 않으면 저장된 값을 그대로 둔다. enabled=false와 함께 보내면 값과 상관없이 developers로 저장한다
              * @enum {string}
              */
             audience?: "all" | "developers";
@@ -3367,12 +3416,14 @@ export interface components {
             /** @description 근거 문장이 지금 페이지 본문에 하나라도 없으면 true (근거 소실). 문장을 되돌리면 false로 돌아온다 */
             evidenceLost: boolean;
             /**
-             * @description 추천 종류 (docs #55, 팀 확인 전 제안). Recommendation.kind와 같은 규칙으로, 비슷한 개념 추천이 이 사용자에게 켜져 있을 때만 온다. 없으면 conclusion으로 본다
+             * @description 추천 종류 (docs #55·#92, 팀 확인 전 제안). Recommendation.kind와 같은 규칙으로, 비슷한 개념 추천이나 연결형 카드가 이 사용자에게 켜져 있을 때만 온다. 없으면 conclusion으로 본다
              * @enum {string}
              */
-            kind?: "conclusion" | "analogy";
+            kind?: "conclusion" | "analogy" | "link";
             /** @description kind=analogy인 연결에만 온다. A·B는 이 연결의 a·b와 같은 쪽이다. 이때 conclusion은 공통 발상, a·b의 evidence는 첫 대응 항목의 근거, relatedKeywords는 빈 배열, externalKnowledge는 null이다 */
             analogy?: components["schemas"]["RecommendationAnalogy"];
+            /** @description kind=link인 연결에만 온다 (docs */
+            link?: components["schemas"]["RecommendationLink"];
         };
         /** @description 답 대기 추천이 이을 주제 쌍과 그 수. 결론은 주지 않는다 */
         BridgePending: {
@@ -3424,7 +3475,7 @@ export interface components {
             answeredSameNotes: number;
             /**
              * @description 이 목록의 새 결론 추천을 검사 결과 순으로 줄 세운 자리 (docs #63, 팀 확인 전 제안). 0이 가장 앞이고 값이 겹치지 않는다.
-             *     기능 플래그 connections_home이 이 계정에 켜져 있을 때 새 결론 추천에만 온다. 비슷한 개념 추천(kind=analogy)에는 없다.
+             *     기능 플래그 connections_home이 이 계정에 켜져 있을 때 새 결론 추천에만 온다. 비슷한 개념 추천(kind=analogy)과 연결형 카드(kind=link)에는 없다.
              *     앱은 노트 패널에서 그 노트의 카드를 이 값이 작은 것부터 놓는다. 목록 자체의 순서(가장 새 결과 순)는 바꾸지 않으며 "찾은 연결"의 최근 순 목록은 그 순서를 쓴다.
              *     검사 점수와 판정 내용은 주지 않는다. 순서를 정하는 기준은 api/rules.md "노트별 카드 장수와 순서"에 있다
              */
@@ -6712,7 +6763,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting) */
+                /** @description 기능 플래그 이름 (graph_v2, graph_v2_sand, graph_v2_starfield, 제안 단계의 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting·link_cards) */
                 key: string;
             };
             cookie?: never;

@@ -52,14 +52,23 @@ export type RecommendationJob = Schemas['RecommendationJob']
 export type RecommendationOutcome = NonNullable<RecommendationJob['outcome']>
 export type RecommendationEvidence = Schemas['RecommendationEvidence']
 /**
- * 추천 종류 (docs #55, 팀 확인 전 제안). 비슷한 개념 추천이 켜진 계정의 카드에만 오고, 없으면 conclusion으로 본다.
- * 화면은 플래그를 따로 읽지 않고 응답에 온 종류대로 그린다. 꺼진 계정은 서버가 비슷한 개념 추천과 kind·analogy를 빼서 준다.
+ * 추천 종류 (docs #55·#92, 팀 확인 전 제안). 비슷한 개념 추천이나 연결형 카드가 켜진 계정의 카드에만 오고, 없으면 conclusion으로 본다.
+ * 화면은 플래그를 따로 읽지 않고 응답에 온 종류대로 그린다. 꺼진 계정은 서버가 그 종류의 추천과 kind·analogy·link를 빼서 준다.
  */
 export type RecommendationKind = NonNullable<Recommendation['kind']>
 /** 비슷한 개념 카드의 내용 (kind=analogy인 추천·연결에만 온다). 공통 발상, 대응 항목 2~3개, 다른 점, 양쪽 제목 경로 */
 export type RecommendationAnalogy = Schemas['RecommendationAnalogy']
 /** 대응 항목 하나. 양쪽 근거(evidenceA·evidenceB)는 기존 근거와 같은 방식으로 눌러 연다 */
 export type RecommendationAnalogyMapping = Schemas['RecommendationAnalogyMapping']
+/**
+ * 연결형 카드의 확인 결과 (kind=link인 추천·연결에만 온다, docs #92, 팀 확인 전 제안). 결론을 만든 것과 다른 모델의 판단이며 사실 확인이 아니다.
+ * 웹 출처는 카드의 externalKnowledge(첫 출처 하나)에 있다
+ */
+export type RecommendationLink = Schemas['RecommendationLink']
+/** 연결형 카드의 경고. 카드에만 보이고 노트에 넣는 블록에는 넣지 않는다 (docs api/rules.md "노트에 넣는 블록") */
+export type RecommendationLinkWarning = RecommendationLink['warnings'][number]
+/** 결론이 노트 문장에서 얼마나 멀리 갔는가 (derived · extended · hop). 화면에는 보이지 않는다 */
+export type RecommendationLinkReach = RecommendationLink['reach']
 /**
  * 노트의 "전에 배운 내용" 알림 (GET /notes/{noteId}/reminders, docs #59, 팀 확인 전 제안).
  * 플래그가 꺼져 있거나 분석된 적이 없으면 noteVersion은 null이고 items는 빈 배열이다

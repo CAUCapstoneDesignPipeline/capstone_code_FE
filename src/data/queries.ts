@@ -102,7 +102,7 @@ import { resolveCapabilities } from '../lib/capabilities'
 import { analysisCounts, isAnalysisBusy } from '../lib/connectionsHome'
 import { analysisDebugLog } from '../lib/debug'
 import { createRecommendTrigger, type RecommendTrigger } from './recommendTrigger'
-import { isAnalogyPending, type RecommendationAnswer } from '../lib/recommendations'
+import { isAnalogyPending, isLinkPending, type RecommendationAnswer } from '../lib/recommendations'
 import { nextUntitledTitle } from '../lib/names'
 import { withTerm, type TermUpdate } from '../lib/topicTerm'
 import { childrenOf, swappedSiblingIds, topicChildren } from '../lib/topicTree'
@@ -281,7 +281,7 @@ export function useRequestNoteAnalysis(noteId: string) {
 /**
  * 추천 작업 polling 결과: 진행 중이던 작업이 끝났으면(completed) 추천 목록과 그래프 연결을 다시 받는다.
  * 비슷한 개념 추천이 따로 도는 작업(analogyStatus pending)은 그 추천이 끝났을 때(completed가 되거나 필드가 없어짐)
- * 한 번 더 받는다 (docs #69)
+ * 한 번 더 받는다 (docs #69). 연결형 카드(linkStatus, docs #92)도 같다. 두 대기 가운데 하나가 끝날 때마다 받는다
  */
 export function onRecommendationJobPolled(
   qc: QueryClient,
@@ -291,9 +291,9 @@ export function onRecommendationJobPolled(
   if (before?.status === 'pending' && after?.status === 'completed') {
     refreshRecommendationCards(qc)
   } else if (
-    isAnalogyPending(before) &&
     after?.status === 'completed' &&
-    !isAnalogyPending(after)
+    ((isAnalogyPending(before) && !isAnalogyPending(after)) ||
+      (isLinkPending(before) && !isLinkPending(after)))
   ) {
     refreshRecommendationCards(qc)
   }
@@ -546,7 +546,7 @@ export function useRecommendations(noteId: string | null) {
 }
 
 /**
- * 추천 작업 조회의 옵션. 작업이 진행 중(pending)이거나, 완료됐어도 비슷한 개념 추천이 아직 도는 중(analogyStatus pending)이면
+ * 추천 작업 조회의 옵션. 작업이 진행 중(pending)이거나, 완료됐어도 비슷한 개념 추천·연결형 카드가 아직 도는 중(analogyStatus·linkStatus pending)이면
  * 같은 간격으로 이어 간다. 필드가 없으면 completed에서 멈춘다. 숨겨진 탭에서는 멈추고(refetchIntervalInBackground 기본값)
  * 화면이 닫혀 이 조회를 보는 곳이 없어지면 함께 멈춘다.
  */
@@ -557,7 +557,9 @@ export function recommendationJobOptions(qc: QueryClient, noteId: string | null)
     enabled: noteId !== null,
     staleTime: Infinity,
     refetchInterval: (query: { state: { data: RecommendationJob | null | undefined } }) =>
-      query.state.data?.status === 'pending' || isAnalogyPending(query.state.data)
+      query.state.data?.status === 'pending' ||
+      isAnalogyPending(query.state.data) ||
+      isLinkPending(query.state.data)
         ? RECOMMEND_POLL_MS
         : false,
   }
