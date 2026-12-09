@@ -50,6 +50,12 @@ export interface Features {
    * `POST /conversions`의 `handwritten: true`가 열린다. 가져오기 창은 `GET /conversion-usage`에 externalProvider가 있을 때만 "손으로 쓴 내용이 있나요?"를 묻는다
    */
   convertHandwritingEnabled?: boolean
+  /**
+   * 연결형 카드(기능 플래그 link_cards, docs #92, 팀 확인 전 제안)가 이 계정에 켜져 있다.
+   * 켜져 있을 때만 true로 오고 꺼져 있으면 필드가 없다(없으면 false로 본다). 추천·그래프 응답의 kind=link 카드와 link·linkStatus는 이때만 온다.
+   * 화면은 이 값을 따로 읽지 않고 응답에 온 카드 종류대로 그린다
+   */
+  linkCardsEnabled?: boolean
   /** 전체 그래프 v2 (기능 플래그 graph_v2). 꺼져 있으면 사이드바 항목이 없고 `GET /graph/bridges`는 404다 */
   graphV2Enabled: boolean
   /** 전체 그래프 v2의 다크 모드 3D 별 무리 배경 (기능 플래그 graph_v2_starfield). graph_v2와 따로 켜고 끈다 */
@@ -84,6 +90,9 @@ export type InNoteFindFeatureKey = 'in_note_find'
 /** 필기 변환 플래그 (docs #73, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다. 전체로 켜면 쪽 이미지가 외부 모델 회사로 나간다 */
 export type ConvertHandwritingFeatureKey = 'convert_handwriting'
 
+/** 연결형 카드 플래그 (docs #92, 팀 확인 전 제안). analogy와 같은 세 단계이고 따로 켜고 끈다. 처음 값은 꺼짐이다 */
+export type LinkCardsFeatureKey = 'link_cards'
+
 /** 개발자 화면의 세 단계 줄이 다루는 플래그. 나머지 key에 audience를 보내면 400이다 */
 export type AudienceFeatureKey =
   | AnalogyFeatureKey
@@ -92,6 +101,7 @@ export type AudienceFeatureKey =
   | LoginTutorialFeatureKey
   | InNoteFindFeatureKey
   | ConvertHandwritingFeatureKey
+  | LinkCardsFeatureKey
 
 /** PUT /developer/features/{key}에 보낼 수 있는 이름 */
 export type DeveloperFeatureKey = FeatureKey | AudienceFeatureKey
@@ -105,7 +115,7 @@ export type FeatureAudience = 'all' | 'developers'
 export interface DeveloperFeature {
   key: string
   enabled: boolean
-  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
+  /** 켜졌을 때 적용되는 범위. 범위를 정할 수 있는 플래그(analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting·link_cards)의 행에만 온다. 꺼져 있는 동안의 값은 늘 developers다 */
   audience?: FeatureAudience
   /** 마지막으로 바꾼 계정. 아직 아무도 바꾸지 않았거나 그 계정이 지워졌으면 null */
   updatedBy: { id: string; email: string | null } | null
@@ -160,6 +170,11 @@ export function isConvertHandwritingEnabled(features: Features | undefined): boo
   return features?.convertHandwritingEnabled === true
 }
 
+/** 연결형 카드가 이 계정에 켜져 있다. 아직 받지 못했거나 필드가 없으면(꺼짐·옛 서버) false다 */
+export function isLinkCardsEnabled(features: Features | undefined): boolean {
+  return features?.linkCardsEnabled === true
+}
+
 export function getFeatures(signal?: AbortSignal) {
   return request<Features>('GET', '/features', { signal })
 }
@@ -171,7 +186,7 @@ export function listDeveloperFeatures(signal?: AbortSignal) {
 
 /**
  * 기본은 모든 사용자에게 한꺼번에 적용된다. 바뀐 플래그를 돌려준다. 없는 key는 404 NOT_FOUND, 개발자 계정이 아니면 403 FORBIDDEN.
- * audience는 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
+ * audience는 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting·link_cards에만 보낼 수 있다(다른 key에 보내면 400). 켤 때 보내지 않으면 저장된 값을 그대로 두고,
  * 끌 때(enabled=false)는 무엇을 보내도 서버가 developers로 되돌린다. 그래서 전체로 넓힐 때마다 audience: 'all'을 함께 보낸다
  */
 export function setDeveloperFeature(

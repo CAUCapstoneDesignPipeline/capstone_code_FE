@@ -58,6 +58,7 @@ import {
   INSERTED_TOAST,
   insertOnlyIntoMessage,
   INITIAL_ANALOGY_WAIT,
+  linkOf,
   isAnalogyPending,
   READ_ONLY_INSERT_MESSAGE,
   insertPlaceMessage,
@@ -81,6 +82,8 @@ import { StatusPill } from '../editor/StatusPill'
 import { COPY_CONCLUSION_TEXT, useCopyConclusion } from '../connections/copyConclusion'
 import { AnalogyCard, ANALOGY_KIND_LABEL, CONCLUSION_KIND_LABEL } from './AnalogyCard'
 import { ChatView } from './ChatView'
+import { LinkWarnings, LinkWebNotice } from './LinkCardNotice'
+import { LINK_SOURCE_LABEL } from './linkCardText'
 import styles from './RecommendPanel.module.css'
 import { useInsertBridge, useInsertTarget } from './insertBridge'
 import {
@@ -604,10 +607,14 @@ export function RecommendPanel({
   )
 }
 
-/** 카드 머리의 종류 표시: 새 결론 추천은 연결형, 비슷한 개념 추천은 대응형 (한 목록에 섞여 나오므로 글로 알린다) */
+/**
+ * 카드 머리의 종류 표시: 새 결론 추천과 연결형 카드는 연결형, 비슷한 개념 추천은 대응형 (한 목록에 섞여 나오므로 글로 알린다).
+ * 연결형 카드(kind=link)는 두 노트를 이어 결론을 낸다는 점이 새 결론 추천과 같아 같은 이름을 쓰고, 웹 출처 안내로 구분한다
+ */
 const KIND_LABEL: Readonly<Record<RecommendationKind, string>> = {
   conclusion: CONCLUSION_KIND_LABEL,
   analogy: ANALOGY_KIND_LABEL,
+  link: CONCLUSION_KIND_LABEL,
 }
 
 /** W3-07 추천 · 분석 중: 자리 표시만, 버튼 없음 */
@@ -823,6 +830,9 @@ function RecommendView({
   const { evidenceA, evidenceB, externalKnowledge } = recommendation
   // 비슷한 개념 카드는 근거 A·B와 결론 자리에 대응 표를 그린다. 손잡이·답 버튼·넣기 상태는 같다
   const analogy = analogyOf(recommendation)
+  // 연결형 카드는 새 결론 카드와 같은 모양에 웹 출처 표시·경고·안내를 더한다 (docs api/rules.md "연결형 카드")
+  const kind = recommendationKind(recommendation)
+  const isLink = kind === 'link'
   const draggable = insert.available
   const helpId = useId()
   // 노트에 넣었지만 끝나지 않은 카드: 카드 위에 알리고 "다시 시도"만 할 수 있다
@@ -876,7 +886,7 @@ function RecommendView({
             </span>
           </>
         )}
-        <p className={styles.kind}>{KIND_LABEL[analogy ? 'analogy' : 'conclusion']}</p>
+        <p className={styles.kind}>{KIND_LABEL[kind]}</p>
         {/* 비슷한 개념 카드는 근거 A·B 자리에 대응 표를, 화살표·결론 자리에는 아무것도 그리지 않는다 (뒤 요소의 자리는 그대로) */}
         {analogy ? (
           <AnalogyCard
@@ -899,13 +909,14 @@ function RecommendView({
               selected={shownEvidence === `${recommendation.id}:b`}
               onOpen={() => onOpenEvidence('b', evidenceB)}
             />
-            {/* 외부 지식을 쓰지 않은 추천은 null이다. 지금 AI는 만들지 않아 항상 숨는다 (AI #19) */}
+            {/* 외부 지식을 쓰지 않은 추천은 null이다. 연결형 카드는 첫 웹 출처가 여기에 온다 */}
             {externalKnowledge && (
               <EvidenceQuote
                 kind="external"
                 label="↗"
                 quote={externalKnowledge.summary}
                 url={externalKnowledge.sourceUrl}
+                sourceLabel={isLink ? LINK_SOURCE_LABEL : undefined}
               />
             )}
           </section>
@@ -921,6 +932,7 @@ function RecommendView({
               결론
             </h3>
             <p className={styles.conclusionText}>{recommendation.conclusion}</p>
+            {isLink && <LinkWarnings link={linkOf(recommendation)} />}
             {onCopy && (
               <Button variant="ghost" className={styles.copyConclusion} onClick={onCopy}>
                 {COPY_CONCLUSION_TEXT}
@@ -928,6 +940,7 @@ function RecommendView({
             )}
           </section>
         )}
+        {isLink && <LinkWebNotice external={externalKnowledge} />}
         <SimilarLinksView key={recommendation.id} {...similar} />
       </div>
 

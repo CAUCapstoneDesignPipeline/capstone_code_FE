@@ -1,0 +1,39 @@
+/*
+ * 연결형 카드의 경고와 웹 출처 안내. 기존 카드의 글자 크기·선을 그대로 쓰고 새 색을 더하지 않는다.
+ * 경고는 색 글자나 색 점이 아니라 아이콘 + ink 글로, 결론 글과는 위 구분선 하나로 나눈다.
+ */
+.warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-8) 0 0;
+  border-top: 1px solid var(--color-border-ghost);
+  list-style: none;
+}
+
+.warning {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  color: var(--color-ink);
+  font: var(--text-ui-caption);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.warningIcon,
+.noticeIcon {
+  flex: none;
+}
+
+/* 웹 출처 안내: 보조 글 (ink-muted) */
+.notice {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+  overflow-wrap: anywhere;
+}

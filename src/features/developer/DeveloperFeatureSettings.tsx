@@ -87,11 +87,12 @@ export function DeveloperFeaturesCard({ userId }: { userId: string }) {
       loginTutorial={controlsFor('login_tutorial')}
       inNoteFind={controlsFor('in_note_find')}
       convertHandwriting={controlsFor('convert_handwriting')}
+      linkCards={controlsFor('link_cards')}
     />
   )
 }
 
-/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림·찾은 연결 첫 화면·폴더 연결·로그인 튜토리얼·노트 안에서 찾기·필기 PDF 변환)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
+/** 세 단계 줄(비슷한 개념 추천·전에 배운 내용 알림·찾은 연결 첫 화면·폴더 연결·로그인 튜토리얼·노트 안에서 찾기·필기 PDF 변환·연결형 카드)의 흐름. 서버 목록에 그 행이 없으면(옛 서버) 줄을 그리지 않는다 */
 export interface AudienceControls {
   state: AudienceLevelState
   onRequest: (level: AudienceLevel) => void
@@ -122,6 +123,7 @@ export function DeveloperFeaturesView({
   loginTutorial,
   inNoteFind,
   convertHandwriting,
+  linkCards,
 }: {
   features: DeveloperFeature[] | undefined
   loading: boolean
@@ -144,6 +146,8 @@ export function DeveloperFeaturesView({
   inNoteFind?: AudienceControls
   /** 없으면 필기 PDF 변환 줄을 그리지 않는다 */
   convertHandwriting?: AudienceControls
+  /** 없으면 연결형 카드 줄을 그리지 않는다 */
+  linkCards?: AudienceControls
 }) {
   const asking = DEVELOPER_FEATURE_KEYS.find((key) => states[key].confirming !== null)
   const audienceControls: Record<AudienceFeatureKey, AudienceControls | undefined> = {
@@ -154,6 +158,7 @@ export function DeveloperFeaturesView({
     login_tutorial: loginTutorial,
     in_note_find: inNoteFind,
     convert_handwriting: convertHandwriting,
+    link_cards: linkCards,
   }
   return (
     <section className={`${styles.card} ${styles.features}`} aria-labelledby="developer-features">

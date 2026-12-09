@@ -6,6 +6,7 @@ import { DeveloperFeaturesView, type AnalogyControls } from './DeveloperFeatureS
 import {
   ANALOGY_ALL_WARNING,
   CONVERT_HANDWRITING_ALL_WARNING,
+  LINK_CARDS_ALL_WARNING,
   analogyConfirmText,
   analogyLevelOf,
   analogyLevelReducer,
@@ -703,5 +704,73 @@ describe('노트 안에서 찾기·필기 PDF 변환 세 단계 (docs #73)', () 
     expect(audienceConfirmText('convert_handwriting', 'developers')).not.toContain(
       CONVERT_HANDWRITING_ALL_WARNING,
     )
+  })
+})
+
+const linkCardsOff: DeveloperFeature = { ...analogyOff, key: 'link_cards' }
+
+describe('연결형 카드 세 단계 (docs #92)', () => {
+  function linkView(features: DeveloperFeature[], withControls = true) {
+    return renderToStaticMarkup(
+      <DeveloperFeaturesView
+        features={[off, starfieldOff, analogyOff, handwritingOff, ...features]}
+        loading={false}
+        loadError={null}
+        states={initialFeatureSwitches}
+        onRequest={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        analogy={noop}
+        convertHandwriting={noop}
+        {...(withControls && { linkCards: noop })}
+      />,
+    )
+  }
+
+  it('서버가 행을 주면 필기 PDF 변환 줄 아래에 꺼짐 · 개발자 계정만 · 전체 줄을 그린다', () => {
+    const html = linkView([linkCardsOff])
+    expect(html).toContain('id="developer-feature-link-cards"')
+    expect(html.indexOf('필기 PDF 변환')).toBeLessThan(html.indexOf('연결형 카드'))
+    const row = html.slice(html.indexOf('id="developer-feature-link-cards"'))
+    expect(row).toContain('aria-labelledby="developer-feature-link-cards"')
+    expect(row).toContain('꺼짐 · 사용자에게 보이지 않습니다')
+    expect(row).toMatch(/aria-pressed="true"[^>]*>꺼짐</)
+    expect(row).toContain('개발자 계정만')
+    expect(row).toContain('전체')
+  })
+
+  it('개발자 계정만 단계는 그 단계가 눌린 채로 보인다', () => {
+    const html = linkView([{ ...linkCardsOff, enabled: true, audience: 'developers' }])
+    const row = html.slice(html.indexOf('id="developer-feature-link-cards"'))
+    expect(row).toContain('켜짐 · 개발자 계정에만 보입니다')
+    expect(row).toMatch(/aria-pressed="true"[^>]*>개발자 계정만</)
+  })
+
+  it('행이 없거나 컨트롤이 없으면 그리지 않아 화면이 지금과 같다', () => {
+    const before = linkView([], false)
+    expect(linkView([])).toBe(before)
+    expect(linkView([linkCardsOff], false)).toBe(before)
+    expect(before).not.toContain('연결형 카드')
+  })
+
+  it('전체 단계 곁에 노트 문장이 밖으로 나간다는 경고를 늘 보인다', () => {
+    const html = linkView([linkCardsOff])
+    expect(html).toContain(LINK_CARDS_ALL_WARNING)
+    expect(html).toContain('aria-describedby="developer-feature-link-cards-warning"')
+  })
+
+  it('흐름은 다른 줄과 따로 돌고, 확인 문구가 단계마다 다르다', () => {
+    const asked = audienceLevelsReducer(initialAudienceLevelStates, {
+      key: 'link_cards',
+      action: { type: 'request', level: 'developers' },
+    })
+    expect(asked.link_cards.confirming).toBe('developers')
+    expect(asked.analogy).toBe(initialAudienceLevelStates.analogy)
+    expect(audienceConfirmText('link_cards', 'off')).toContain('노트에 넣은 인용 블록은 그대로')
+    expect(audienceConfirmText('link_cards', 'developers')).toContain(
+      '개발자 계정에만 연결형 카드가 보입니다',
+    )
+    expect(audienceConfirmText('link_cards', 'all')).toContain(LINK_CARDS_ALL_WARNING)
+    expect(audienceConfirmText('link_cards', 'developers')).not.toContain(LINK_CARDS_ALL_WARNING)
   })
 })

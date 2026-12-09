@@ -2,7 +2,14 @@ import { useState } from 'react'
 import type { OpenRecommendation, RecommendationEvidence } from '../../api'
 import { Button } from '../../components/Button'
 import { EvidenceQuote } from '../../components/EvidenceQuote'
-import { ANSWER_BUTTONS, type RecommendationAnswer } from '../../lib/recommendations'
+import {
+  ANSWER_BUTTONS,
+  linkOf,
+  recommendationKind,
+  type RecommendationAnswer,
+} from '../../lib/recommendations'
+import { LinkWarnings, LinkWebNotice } from '../recommend/LinkCardNotice'
+import { LINK_SOURCE_LABEL } from '../recommend/linkCardText'
 import styles from './BridgeView.module.css'
 import { BRIDGE_ANALOGY_IDEA_TEXT, BRIDGE_ANALOGY_TEXT, conclusionOf } from './bridges'
 
@@ -28,6 +35,8 @@ export function PendingCards({
   const index = found < 0 ? 0 : found
   const card = cards[index]
   const { analogy, conclusion } = conclusionOf(card)
+  // 연결형 카드: 웹 출처 표시·경고·안내를 노트 패널의 카드와 같게 보인다 (docs #92)
+  const isLink = recommendationKind(card) === 'link'
 
   function answer(action: RecommendationAnswer) {
     setCurrentId((cards[index + 1] ?? cards[index - 1])?.id ?? null)
@@ -89,13 +98,16 @@ export function PendingCards({
               label="↗"
               quote={card.externalKnowledge.summary}
               url={card.externalKnowledge.sourceUrl}
+              sourceLabel={isLink ? LINK_SOURCE_LABEL : undefined}
             />
           )}
         </div>
         <section aria-label={analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}>
           <h4 className={styles.panelLabel}>{analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}</h4>
           <p className={styles.conclusionText}>{conclusion}</p>
+          {isLink && <LinkWarnings link={linkOf(card)} />}
         </section>
+        {isLink && <LinkWebNotice external={card.externalKnowledge} />}
         <div className={styles.pendingActions} role="group" aria-label="이 추천에 대한 답">
           {/* 어느 답도 권하지 않으므로 모두 secondary다 (노트 패널과 같다) */}
           {ANSWER_BUTTONS.map((b) => (

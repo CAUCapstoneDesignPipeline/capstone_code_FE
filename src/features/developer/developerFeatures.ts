@@ -118,6 +118,8 @@ export const LOGIN_TUTORIAL_FEATURE_LABEL = '로그인 튜토리얼'
 /** 노트 안에서 찾기(in_note_find)와 필기 PDF 변환(convert_handwriting) (docs #73, 팀 확인 전 제안). 같은 세 단계를 따로 켜고 끈다 */
 export const IN_NOTE_FIND_FEATURE_LABEL = '노트 안에서 찾기'
 export const CONVERT_HANDWRITING_FEATURE_LABEL = '필기 PDF 변환'
+/** 웹 출처와 함께 만드는 연결형 카드 (docs #92, 팀 확인 전 제안). 같은 세 단계다 */
+export const LINK_CARDS_FEATURE_LABEL = '연결형 카드'
 
 /** 단계를 고르는 버튼의 글. 이 순서로 보인다 */
 export const AUDIENCE_LEVELS: readonly { level: AudienceLevel; label: string }[] = [
@@ -133,6 +135,10 @@ export const ANALOGY_ALL_WARNING =
 /** 필기 PDF 변환을 전체로 켜면 남는 것 (docs #73 "외부 전송 안내"·"비용"). 전체 단계 곁에 늘 보이고 확인 창에도 같은 뜻을 쓴다 */
 export const CONVERT_HANDWRITING_ALL_WARNING =
   '전체로 켜면 사용자가 올린 쪽 이미지가 외부 모델 회사로 전송되고 비용이 듭니다.'
+
+/** 연결형 카드를 전체로 켜면 남는 것 (docs api/rules.md "밖으로 나가는 것"). 전체 단계 곁에 늘 보이고 확인 창에도 같은 뜻을 쓴다 */
+export const LINK_CARDS_ALL_WARNING =
+  '전체로 켜면 사용자의 노트 문장이 모델 회사로 전송되고 웹 검색어에 섞일 수 있습니다.'
 
 /** 서버가 준 행의 단계. 켜져 있는데 audience가 없으면 가장 좁은 개발자 계정만으로 본다 */
 export function audienceLevelOf(
@@ -223,6 +229,7 @@ export const AUDIENCE_FEATURES: Record<AudienceFeatureKey, { label: string; allW
       label: CONVERT_HANDWRITING_FEATURE_LABEL,
       allWarning: CONVERT_HANDWRITING_ALL_WARNING,
     },
+    link_cards: { label: LINK_CARDS_FEATURE_LABEL, allWarning: LINK_CARDS_ALL_WARNING },
   }
 
 /** 세 단계 줄의 순서 (서버 목록의 순서와 같다) */
@@ -309,6 +316,18 @@ export function convertHandwritingConfirmText(level: AudienceLevel): string {
   return `모든 사용자에게 ${label}이 보입니다. ${CONVERT_HANDWRITING_ALL_WARNING} 전체로 켤까요?`
 }
 
+/** 연결형 카드를 바꿀 때. 끄면 답 대기 카드가 목록에서 빠지지만 이미 노트에 넣은 블록은 남는다 */
+export function linkCardsConfirmText(level: AudienceLevel): string {
+  const label = LINK_CARDS_FEATURE_LABEL
+  if (level === 'off') {
+    return `모든 사용자에게서 ${label}와 그 연결이 사라집니다. 이미 노트에 넣은 인용 블록은 그대로 남습니다. 끌까요?`
+  }
+  if (level === 'developers') {
+    return `개발자 계정에만 ${label}가 보입니다. 다른 사용자에게는 보이지 않습니다. 바꿀까요?`
+  }
+  return `모든 사용자에게 ${label}가 보입니다. ${LINK_CARDS_ALL_WARNING} 전체로 켤까요?`
+}
+
 export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLevel): string {
   switch (key) {
     case 'analogy':
@@ -325,6 +344,8 @@ export function audienceConfirmText(key: AudienceFeatureKey, level: AudienceLeve
       return inNoteFindConfirmText(level)
     case 'convert_handwriting':
       return convertHandwritingConfirmText(level)
+    case 'link_cards':
+      return linkCardsConfirmText(level)
   }
 }
 

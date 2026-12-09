@@ -2,7 +2,7 @@
 // 본문은 마크다운 원문이라 인용(>) 블록으로 넣는다. 첫 줄이 라벨이면 Live Preview가 W3-22c 모양으로 그린다.
 // 다른 마크다운 도구에서는 보통 인용으로 보인다.
 import type { Recommendation, RecommendationAnalogy, RecommendationEvidence } from '../api'
-import { analogyOf } from './recommendations'
+import { analogyOf, recommendationKind } from './recommendations'
 
 /** 블록 첫 줄의 라벨 (W3-22c "새로 이해한 지식") */
 export const INSERTED_KNOWLEDGE_LABEL = '새로 이해한 지식'
@@ -39,7 +39,10 @@ function httpUrl(raw: string): string | null {
 /** 노트 링크(`capsnote:note/<id>`)에 넣을 수 있는 노트 id (UUID) */
 const NOTE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** 블록을 만드는 데 쓰는 카드의 부분. kind·analogy는 비슷한 개념 카드에만 온다 */
+/**
+ * 블록을 만드는 데 쓰는 카드의 부분. kind·analogy는 비슷한 개념 카드에만 온다.
+ * 연결형 카드의 link(경고·reach)는 받지 않는다: 경고는 답하는 순간의 안내라 블록에 넣지 않는다 (docs api/rules.md "노트에 넣는 블록")
+ */
 export type InsertedCard = Pick<
   Recommendation,
   'conclusion' | 'evidenceA' | 'evidenceB' | 'externalKnowledge'
@@ -50,7 +53,8 @@ export type InsertedCard = Pick<
  * 카드 하나를 넣을 마크다운 (W3-22c 순서): 라벨 · 결론 · A · B · 외부 지식 · URL.
  * 줄 사이에 빈 인용 줄(`>`)을 두어 다른 마크다운 도구에서도 줄마다 문단으로 나뉜다 (인용 안의 이어진 줄은 한 문단으로 합쳐진다).
  * 글(결론·근거·외부 지식·노트 제목)의 마크다운 특수문자는 이스케이프한다.
- * 외부 지식이 없으면(null, 지금 AI는 항상 null) 외부 지식과 URL 줄을 뺀다. 끝에 줄바꿈은 없다.
+ * 외부 지식이 없으면(null) 외부 지식과 URL 줄을 뺀다. 끝에 줄바꿈은 없다.
+ * 연결형 카드(kind=link)는 같은 순서에 외부 지식 줄의 머리만 "웹 출처"다. 경고는 넣지 않는다.
  * 비슷한 개념 카드는 대응 표가 든 블록이다 (analogyKnowledgeMarkdown).
  */
 export function insertedKnowledgeMarkdown(r: InsertedCard): string {
@@ -64,7 +68,8 @@ export function insertedKnowledgeMarkdown(r: InsertedCard): string {
   ]
   const external = r.externalKnowledge
   if (external) {
-    lines.push(`외부 · ${plain(external.summary)}`)
+    const head = recommendationKind(r) === 'link' ? '웹 출처' : '외부'
+    lines.push(`${head} · ${plain(external.summary)}`)
     const url = httpUrl(external.sourceUrl)
     if (url) lines.push(`<${url}>`)
   }

@@ -3,6 +3,7 @@ import type {
   RecommendationAnalogy,
   RecommendationJob,
   RecommendationKind,
+  RecommendationLink,
 } from '../api'
 
 /**
@@ -13,6 +14,16 @@ export function isAnalogyPending(
   job: Pick<RecommendationJob, 'status' | 'analogyStatus'> | null | undefined,
 ) {
   return job?.status === 'completed' && job.analogyStatus === 'pending'
+}
+
+/**
+ * 일반 결과는 게시됐고 연결형 카드는 아직 도는 중인 작업 (docs #92, RecommendationJob.linkStatus). 규칙은 isAnalogyPending과 같다.
+ * 화면에 따로 대기 표시를 두지 않고, 조회만 이어 가다 끝나면 목록을 다시 받는다
+ */
+export function isLinkPending(
+  job: Pick<RecommendationJob, 'status' | 'linkStatus'> | null | undefined,
+) {
+  return job?.status === 'completed' && job.linkStatus === 'pending'
 }
 
 /** 비슷한 개념 추천 대기 표시를 이어 갈지 정하는 상태 (nextAnalogyWait) */
@@ -85,15 +96,27 @@ export const MAX_VISIBLE_RECOMMENDATIONS = 5
 /** 비슷한 개념 추천은 새 결론 추천과 따로 3묶음까지 보인다 (docs api/rules.md "카드 상한과 기존 필드") */
 export const MAX_VISIBLE_ANALOGIES = 3
 
+/** 연결형 카드도 따로 3묶음까지 보인다 (docs api/rules.md "연결형 카드"의 "한도": 노트당 3장) */
+export const MAX_VISIBLE_LINKS = 3
+
 /** 종류를 가릴 때 읽는 카드의 부분 */
 type KindFields = Pick<Recommendation, 'kind' | 'analogy'>
 
 /**
- * 카드의 종류 (docs api/rules.md "비슷한 개념 추천"). kind가 없으면 새 결론 추천이다.
- * kind가 analogy여도 대응 내용(analogy)이 없으면 그릴 것이 없으므로 새 결론 추천 카드로 그린다
+ * 카드의 종류 (docs api/rules.md "비슷한 개념 추천"·"연결형 카드"). kind가 없으면 새 결론 추천이다.
+ * kind가 analogy여도 대응 내용(analogy)이 없으면 그릴 것이 없으므로 새 결론 추천 카드로 그린다.
+ * 연결형 카드는 새 결론 추천과 같은 필드로 그릴 수 있어 link가 빠져도 연결형 카드로 센다 (경고만 없다)
  */
 export function recommendationKind(r: KindFields): RecommendationKind {
+  if (r.kind === 'link') return 'link'
   return r.kind === 'analogy' && r.analogy ? 'analogy' : 'conclusion'
+}
+
+/** 연결형 카드의 확인 결과. 연결형 카드가 아니거나 link가 빠졌으면 null */
+export function linkOf(
+  r: KindFields & { link?: RecommendationLink | undefined },
+): RecommendationLink | null {
+  return recommendationKind(r) === 'link' ? (r.link ?? null) : null
 }
 
 /** 비슷한 개념 카드의 대응 내용. 새 결론 추천이면 null */
@@ -103,18 +126,19 @@ export function analogyOf(r: KindFields): RecommendationAnalogy | null {
 
 /**
  * 새 결론 추천을 앞에 둔다 (순서는 종류 안에서 그대로). 패널이 처음 여는 구역은 새 결론 추천이다.
- * 비슷한 개념 카드가 없으면 받은 목록 그대로다
+ * 그 뒤는 추천 작업 조회와 같은 순서로 비슷한 개념, 연결형 카드다. 다른 종류가 없으면 받은 목록 그대로다
  */
 export function conclusionsFirst<T extends KindFields>(cards: readonly T[]): T[] {
   return [
     ...cards.filter((r) => recommendationKind(r) === 'conclusion'),
     ...cards.filter((r) => recommendationKind(r) === 'analogy'),
+    ...cards.filter((r) => recommendationKind(r) === 'link'),
   ]
 }
 
 /**
  * 카드의 묶음 key: 두 근거 노트 (순서 없이). 같은 두 노트의 추천은 패널·"발견"에서 한 묶음으로 접힌다 (#110).
- * 같은 두 노트라도 비슷한 개념 추천은 새 결론 추천과 다른 추천이라 따로 묶는다.
+ * 같은 두 노트라도 비슷한 개념 추천과 연결형 카드는 새 결론 추천과 다른 추천이라 종류마다 따로 묶는다.
  * 근거가 없는 카드(테스트용 등)는 카드마다 따로 묶는다
  */
 export function notePairKey(
@@ -124,7 +148,8 @@ export function notePairKey(
   const b = r.evidenceB?.noteId
   if (!a || !b) return `card:${r.id}`
   const pair = a <= b ? `${a}|${b}` : `${b}|${a}`
-  return recommendationKind(r) === 'analogy' ? `analogy:${pair}` : pair
+  const kind = recommendationKind(r)
+  return kind === 'conclusion' ? pair : `${kind}:${pair}`
 }
 
 /** 카드를 묶음으로 나눈다. 묶음은 처음 나온 순서, 묶음 안은 받은 순서다 */
@@ -145,7 +170,7 @@ export function groupByNotePair<
  * 쌓인 카드를 보이는 카드와 대기 카드로 나눈다 (W3-09, 11/04 회의).
  * 답한 카드를 뺀 뒤 같은 두 노트의 카드를 한 묶음으로 세어, 앞 limit묶음(기본 5)의 카드가 보이고 나머지는 대기한다 (#110).
  * limit은 서버가 준 노트별 카드 장수다 (noteCardLimitOf, docs #63). 주지 않으면 지금처럼 5다.
- * 비슷한 개념 추천은 따로 세어 앞 3묶음이 보인다. 새 결론 추천의 5묶음은 줄지 않는다.
+ * 비슷한 개념 추천과 연결형 카드는 종류마다 따로 세어 앞 3묶음이 보인다. 새 결론 추천의 5묶음은 줄지 않는다.
  * 한 노트 쌍이 패널을 다 차지하지 않는다. 답해서 묶음이 비면 대기 묶음이 차례로 끝에 붙는다.
  * 답을 보내지 못해 답이 되돌려지면 그 카드는 원래 자리로 돌아온다.
  */
@@ -159,9 +184,11 @@ export function splitRecommendations(
   const ofKind = (kind: RecommendationKind, max: number) =>
     groups.filter((g) => recommendationKind(g[0]) === kind).slice(0, max)
   const shown = new Set(
-    [...ofKind('conclusion', limit), ...ofKind('analogy', MAX_VISIBLE_ANALOGIES)].map((g) =>
-      notePairKey(g[0]),
-    ),
+    [
+      ...ofKind('conclusion', limit),
+      ...ofKind('analogy', MAX_VISIBLE_ANALOGIES),
+      ...ofKind('link', MAX_VISIBLE_LINKS),
+    ].map((g) => notePairKey(g[0])),
   )
   return {
     visible: remaining.filter((r) => shown.has(notePairKey(r))),

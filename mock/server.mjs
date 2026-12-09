@@ -5,7 +5,7 @@
 // 로그인은 개발용 로그인만 있다 (GET /auth/providers의 devTokenEnabled: true). 사용자는 한 명이다.
 // 서버를 끄면 데이터는 사라진다. 계약 모양만 확인하려면 `npm run mock:prism`.
 //
-// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --in-note-find --note-card-limit 1 --conversion --convert-handwriting --conversion-page-limit 200 --conversion-used-pages 37 --conversion-no-provider]
+// 실행: npm run mock [-- --legacy-topic-colors --developer-demo --developer-empty --port 4010 --delay 300 --analysis-debounce 5000 --analysis-run 1500 --fail-analysis --ai-off --external-knowledge --chat-off --fail-feedback --fail-note-save --fail-export --cut-export --fail-account-delete --batch-max-waiting 1000 --graph-v2-demo many --analogy --reminder --connections-home --folder-link --login-tutorial --in-note-find --link-cards --note-card-limit 1 --conversion --convert-handwriting --conversion-page-limit 200 --conversion-used-pages 37 --conversion-no-provider]
 //   --delay: 모든 응답을 늦춘다 (ms). "저장 중" 상태나 요청 겹침을 볼 때 쓴다.
 //   --analysis-debounce: 저장 후 분석을 시작하기까지 (ms, 기본 5000). --analysis-run: 분석에 걸리는 시간 (ms, 기본 1500)
 //   --fail-analysis: AI 서버가 꺼진 것처럼 분석이 모두 실패한다 (시연 6번). 추천 작업도 outcome RECOMMENDATION_FAILED로 끝난다.
@@ -41,6 +41,9 @@
 //   /developer/features/login_tutorial, audience)을 준다. 플래그를 PUT으로 끄면 loginTutorialEnabled가 없다. 없으면 이 옵션이 생기기 전과 응답이 같다.
 //   --in-note-find: 노트 안에서 찾기(FE #171, docs #73 제안). GET /features에 inNoteFindEnabled: true, 기능 플래그 in_note_find(GET·PUT
 //   /developer/features/in_note_find, audience)를 준다. 플래그를 PUT으로 끄면 inNoteFindEnabled가 없다.
+//   --link-cards: 연결형 카드(docs #92 제안). GET /features에 linkCardsEnabled: true, 추천 작업·목록에 kind=link 카드(정상·경고·출처 없음·깨진 주소,
+//   가짜 노트 4개를 만든다)와 link·linkStatus, 그래프 v2 연결의 kind·link(근거가 사라진 연결 하나), 기능 플래그 link_cards(GET·PUT
+//   /developer/features/link_cards, audience)를 준다. 플래그를 PUT으로 끄면 옵션이 없을 때와 같다. 자세한 내용은 fakeLinkCards.mjs 맨 위 주석.
 //   없으면 GET /features가 이 옵션이 생기기 전과 같다. 노트 검색(GET /notes?q=)이 검색어의 앞뒤 공백을 지우고 찾는 것은 이 옵션과
 //   상관없이 늘 그렇다 (계약 q 설명 "앞뒤 공백을 지운 뒤", 같은 때 고쳤다).
 //   --connections-home · --folder-link · --note-card-limit <1~5> · --conversion: 연결한 노트(docs #63, 팀 확인 전 제안). 기능 플래그 connections_home(찾은 연결: 예시 노트,
@@ -63,6 +66,7 @@ import { createAnalysisQueue, createConceptRegistry } from './fakeAnalysis.mjs'
 import { CHAT_INPUT_MAX_CHARS, chatEvents, invalidChatRequest } from './fakeChat.mjs'
 import { createAnalogyFlag, seedAnalogyDemo } from './fakeAnalogy.mjs'
 import { createReminderFlag, seedReminderDemo } from './fakeReminder.mjs'
+import { seedLinkCardsDemo } from './fakeLinkCards.mjs'
 import {
   DEFAULT_ACCOUNT_LINKED_NOTES,
   DEFAULT_BATCH_MAX_WAITING,
@@ -155,11 +159,13 @@ function snippet(text, q) {
  * @param {import('./fakeAnalysis.mjs').AnalysisOptions} [analysisOptions]
  * @param {ReturnType<typeof createAnalogyFlag> | null} [analogy]
  * @param {import('./fakeConnections.mjs').ConnectionsConfig} [connectionsConfig] 연결한 노트(docs #63)의 옵션. 없으면 모두 꺼져 있다
+ * @param {ReturnType<typeof createAnalogyFlag> | null} [linkCards] --link-cards의 기능 플래그 link_cards. 없으면 연결형 카드가 없다
  */
 export function createStore(
   analysisOptions,
   analogy = null,
   connectionsConfig = emptyConnectionsConfig(),
+  linkCards = null,
 ) {
   /** @type {Map<string, Topic>} */
   const topics = new Map()
@@ -199,6 +205,7 @@ export function createStore(
       now,
       topicOf: rootTopicOf,
       analogy,
+      link: linkCards,
       connections: { cardLimit: () => conn.cardLimit() },
     },
     {
@@ -929,6 +936,7 @@ function consentRoute(auth, req, parts, body) {
  * @param {ReturnType<typeof createAnalogyFlag> | null} [loginTutorial] --login-tutorial일 때만 있다
  * @param {ReturnType<typeof createAnalogyFlag> | null} [inNoteFind] --in-note-find일 때만 있다
  * @param {ReturnType<typeof createAnalogyFlag> | null} [convertHandwriting] --convert-handwriting일 때만 있다
+ * @param {ReturnType<typeof createAnalogyFlag> | null} [linkCards] --link-cards일 때만 있다
  * @returns {Reply}
  */
 function route(
@@ -947,6 +955,7 @@ function route(
   loginTutorial = null,
   inNoteFind = null,
   convertHandwriting = null,
+  linkCards = null,
 ) {
   const method = req.method ?? 'GET'
   if (parts[0] === 'oauth') return consentRoute(auth, req, parts, body)
@@ -1000,6 +1009,8 @@ function route(
         // 노트 안에서 찾기(FE #171, docs #73)와 필기 변환(docs #73): 켜져 있을 때만 온다
         ...(inNoteFind?.on() && { inNoteFindEnabled: true }),
         ...(convertHandwriting?.on() && { convertHandwritingEnabled: true }),
+        // 연결형 카드(docs #92): 켜져 있을 때만 온다
+        ...(linkCards?.on() && { linkCardsEnabled: true }),
       },
     }
   }
@@ -1009,7 +1020,7 @@ function route(
   // --analogy만 줘도 있다: 이때 목록은 analogy 행뿐이다 (다른 플래그의 상태는 --graph-v2-demo가 가진다)
   // --reminder만 줘도 있다 (analogy와 같다). 세 단계 플래그의 행은 analogy, reminder, 나머지 순서다
   // --connections-home·--folder-link·--login-tutorial·--in-note-find·--convert-handwriting도 같다.
-  // 세 단계 플래그의 행은 analogy, reminder, connections_home, folder_link, login_tutorial, in_note_find, convert_handwriting, 나머지 순서다
+  // 세 단계 플래그의 행은 analogy, reminder, connections_home, folder_link, login_tutorial, in_note_find, convert_handwriting, link_cards, 나머지 순서다
   /** @type {[string, ReturnType<typeof createAnalogyFlag>][]} */
   const audienceFlags = []
   /** @type {[string, ReturnType<typeof createAnalogyFlag> | null | undefined][]} */
@@ -1021,6 +1032,7 @@ function route(
     ['login_tutorial', loginTutorial],
     ['in_note_find', inNoteFind],
     ['convert_handwriting', convertHandwriting],
+    ['link_cards', linkCards],
   ]
   for (const [key, flag] of audienceEntries) if (flag) audienceFlags.push([key, flag])
   if (resource === 'developer' && id === 'features' && (bridges || audienceFlags.length)) {
@@ -1044,7 +1056,7 @@ function route(
       )
     }
     if (sub && method === 'PUT') {
-      // audience는 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
+      // audience는 analogy·reminder·connections_home·folder_link·login_tutorial·in_note_find·convert_handwriting·link_cards에만 보낼 수 있다 (다른 key는 400. 없는 key는 404가 먼저)
       const hasAudience =
         typeof body === 'object' &&
         body !== null &&
@@ -1264,12 +1276,13 @@ async function readBody(req, multipart = false) {
 /**
  * graphV2: --graph-v2-demo의 변형 (fakeBridges.mjs). 없으면 전체 그래프 v2와 기능 플래그 API가 없다
  * analogy: --analogy (비슷한 개념 추천, fakeAnalogy.mjs). 없으면 이 기능이 생기기 전과 응답이 같다
+ * linkCards: --link-cards (연결형 카드, fakeLinkCards.mjs). 없으면 이 기능이 생기기 전과 응답이 같다
  * reminder: --reminder (전에 배운 내용 알림, fakeReminder.mjs). 없으면 이 기능이 생기기 전과 응답이 같다. 있으면 돌려 주는 서버에 reminderEvents()(쌓인 열람 기록)가 붙는다
  * convertHandwriting·conversionPageLimit·conversionUsedPages·conversionNoProvider: 필기 변환 (docs #73, fakeConversion.mjs). convertHandwriting은 conversion도 함께 켠다. 없으면 이 기능이 생기기 전과 응답이 같다
  * connectionsHome·folderLink·noteCardLimit·conversion·syncLimits: 연결한 노트 (docs #63, fakeConnections.mjs·fakeConversion.mjs). 없으면 만드는 경로가 404라 이 기능이 생기기 전과 응답이 같다.
  *   syncLimits는 동기화 한도(NoteLinkSyncLimits)를 줄여 쓸 때다 (테스트). accountLinkedNotes는 계정의 연결된 노트 수 한도,
  *   batchMaxWaiting은 계정의 일괄 분석 대기 상한이다 (docs #65)
- * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, loginTutorial?: boolean, inNoteFind?: boolean, noteCardLimit?: number, conversion?: boolean, convertHandwriting?: boolean, conversionPageLimit?: number, conversionUsedPages?: number, conversionNoProvider?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
+ * @param {{ delayMs?: number, log?: boolean, analysis?: import('./fakeAnalysis.mjs').AnalysisOptions, developer?: 'demo' | 'empty', graphV2?: import('./fakeBridges.mjs').GraphV2Variant, legacyTopicColors?: boolean, analogy?: boolean, reminder?: boolean, connectionsHome?: boolean, folderLink?: boolean, loginTutorial?: boolean, inNoteFind?: boolean, linkCards?: boolean, noteCardLimit?: number, conversion?: boolean, convertHandwriting?: boolean, conversionPageLimit?: number, conversionUsedPages?: number, conversionNoProvider?: boolean, syncLimits?: Partial<typeof DEFAULT_SYNC_LIMITS>, accountLinkedNotes?: number, batchMaxWaiting?: number }} [options]
  */
 export function createMockServer({
   delayMs = 0,
@@ -1284,6 +1297,7 @@ export function createMockServer({
   folderLink = false,
   loginTutorial: loginTutorialOn = false,
   inNoteFind = false,
+  linkCards: linkCardsOn = false,
   noteCardLimit = 1,
   conversion: conversionOnly = false,
   convertHandwriting: convertHandwritingOn = false,
@@ -1299,6 +1313,7 @@ export function createMockServer({
   const analogy = analogyOn ? createAnalogyFlag(now) : null
   const loginTutorial = loginTutorialOn ? createAnalogyFlag(now, 'login_tutorial') : null
   const inNoteFindFlag = inNoteFind ? createAnalogyFlag(now, 'in_note_find') : null
+  const linkCardsFlag = linkCardsOn ? createAnalogyFlag(now, 'link_cards') : null
   const convertHandwritingFlag = convertHandwritingOn
     ? createAnalogyFlag(now, 'convert_handwriting')
     : null
@@ -1313,7 +1328,7 @@ export function createMockServer({
     batchMaxWaiting,
     conversion: conversionOn,
   }
-  const store = createStore(analysis, analogy, connections)
+  const store = createStore(analysis, analogy, connections, linkCardsFlag)
   const auth = createAuth()
   // 가져오기 변환 (--conversion): 변환은 분석과 같은 시간(runMs)이 걸린다
   const conversions = conversionOn
@@ -1333,9 +1348,16 @@ export function createMockServer({
     ? createDeveloperDemo(developerMode === 'empty', analogy !== null)
     : null
   // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고, 연결은 요청마다 저장소에서 만든다
-  const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now, analogy) : null
+  // 연결의 kind는 비슷한 개념 추천이나 연결형 카드가 켜진 사용자에게만 온다
+  const kindFlag =
+    analogy || linkCardsFlag
+      ? { on: () => analogy?.on() === true || linkCardsFlag?.on() === true }
+      : null
+  const bridges = graphV2 ? seedBridgesDemo(store, graphV2, now, kindFlag) : null
   // 비슷한 개념 추천 데모: 가짜 노트와 카드 3장 (위의 데모와 같은 이름의 주제·노트가 있으면 그것을 쓴다)
   if (analogy) seedAnalogyDemo(store)
+  // 연결형 카드 데모: 가짜 노트 4개와 카드 (정상·경고·출처 없음·깨진 주소, 근거가 사라진 답한 카드)
+  if (linkCardsFlag) seedLinkCardsDemo(store)
   // 전에 배운 내용 알림 데모: 가짜 노트 6개와 조회·그만 보기·열람 기록 (같은 주제의 같은 제목 노트가 있으면 그것을 쓴다)
   const reminder = reminderOn
     ? { flag: createReminderFlag(now), demo: seedReminderDemo(store) }
@@ -1391,6 +1413,7 @@ export function createMockServer({
         loginTutorial,
         inNoteFindFlag,
         convertHandwritingFlag,
+        linkCardsFlag,
       )
     } catch (e) {
       if (e instanceof HttpError) {
@@ -1523,6 +1546,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     folderLink: argv.includes('--folder-link'),
     loginTutorial: argv.includes('--login-tutorial'),
     inNoteFind: argv.includes('--in-note-find'),
+    linkCards: argv.includes('--link-cards'),
     noteCardLimit: cardLimit,
     conversion: argv.includes('--conversion'),
     convertHandwriting: argv.includes('--convert-handwriting'),
@@ -1534,7 +1558,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       ? 'empty'
       : argv.includes('--developer-demo')
         ? 'demo'
-        : // --graph-v2-demo·--analogy·--reminder·--connections-home·--folder-link·--login-tutorial·--in-note-find·--convert-handwriting만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
+        : // --graph-v2-demo·--analogy·--reminder·--connections-home·--folder-link·--login-tutorial·--in-note-find·--convert-handwriting·--link-cards만 주면 대시보드(/dev/logs)가 빈 작업 목록으로 열려 기능 설정 스위치를 쓸 수 있다
           graphV2 ||
             argv.includes('--analogy') ||
             argv.includes('--reminder') ||
@@ -1542,7 +1566,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
             argv.includes('--folder-link') ||
             argv.includes('--login-tutorial') ||
             argv.includes('--in-note-find') ||
-            argv.includes('--convert-handwriting')
+            argv.includes('--convert-handwriting') ||
+            argv.includes('--link-cards')
           ? 'empty'
           : undefined,
   }).listen(port, '127.0.0.1', () => {
@@ -1568,6 +1593,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (argv.includes('--login-tutorial'))
       console.log(
         '로그인 튜토리얼 데모. 플래그 login_tutorial은 켜져 있다: PUT /developer/features/login_tutorial {"enabled":false}로 끈다.',
+      )
+    if (argv.includes('--link-cards'))
+      console.log(
+        '연결형 카드 데모. 플래그 link_cards는 켜져 있다: PUT /developer/features/link_cards {"enabled":false}로 끈다.',
       )
     if (argv.includes('--conversion')) console.log('가져오기 변환(PDF 텍스트) 데모 (--conversion).')
     if (argv.includes('--convert-handwriting'))

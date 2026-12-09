@@ -75,6 +75,20 @@
   text-underline-offset: 2px;
 }
 
+/*
+ * 주소 앞에 말이 붙은 출처 줄 (연결형 카드의 "웹 출처 · 주소"). 웹 주소는 아주 길 수 있어 두 줄까지만 보이고 줄임표로 끝낸다.
+ * 전체 주소는 링크의 title과 href에 있다
+ */
+.sourceLine {
+  display: -webkit-box;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .url {
   align-self: flex-start;
   max-width: 100%;

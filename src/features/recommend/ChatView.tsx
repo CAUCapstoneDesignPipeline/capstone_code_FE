@@ -3,6 +3,7 @@ import type { Recommendation } from '../../api'
 import { Banner } from '../../components/Banner'
 import { Button } from '../../components/Button'
 import { Icon, type IconName } from '../../components/Icon'
+import { recommendationKind } from '../../lib/recommendations'
 import {
   CHAT_NOTICE_TEXT,
   MAX_CHAT_MESSAGE_CHARS,
@@ -12,6 +13,7 @@ import {
 } from './chatConversation'
 import styles from './ChatView.module.css'
 import { ExternalSourceLink } from './ExternalSourceLink'
+import { LINK_SOURCE_LABEL } from './linkCardText'
 import type { ChatSession } from './useChatSession'
 
 interface Props {
@@ -73,7 +75,8 @@ export function ChatView({ recommendation, session, conversation }: Props) {
       ? [
           {
             icon: 'external' as const,
-            kind: '외부 지식',
+            // 연결형 카드의 외부 지식은 웹 출처다 (카드와 같은 말)
+            kind: recommendationKind(recommendation) === 'link' ? LINK_SOURCE_LABEL : '외부 지식',
             source: (
               <ExternalSourceLink
                 url={recommendation.externalKnowledge.sourceUrl}

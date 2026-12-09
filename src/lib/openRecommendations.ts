@@ -18,7 +18,7 @@ import {
 const UNASSIGNED_ID = 'none'
 
 /**
- * 목록 항목에서 카드 모양(Recommendation)만 남긴다. 비슷한 개념 추천의 kind·analogy는 온 때만 남긴다
+ * 목록 항목에서 카드 모양(Recommendation)만 남긴다. 비슷한 개념 추천의 kind·analogy, 연결형 카드의 link는 온 때만 남긴다
  * (오지 않은 카드는 이 필드가 생기기 전과 같은 모양이다)
  */
 function toCard(r: OpenRecommendation): Recommendation {
@@ -33,6 +33,7 @@ function toCard(r: OpenRecommendation): Recommendation {
     relatedKeywords: r.relatedKeywords,
     ...(r.kind !== undefined && { kind: r.kind }),
     ...(r.analogy !== undefined && { analogy: r.analogy }),
+    ...(r.link !== undefined && { link: r.link }),
   }
 }
 

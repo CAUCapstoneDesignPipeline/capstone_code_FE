@@ -34,6 +34,8 @@ import {
   ANSWER_FAILED_TOAST,
   ANSWER_TOAST,
   CONFUSED_RECORDED_TOAST,
+  linkOf,
+  recommendationKind,
   STALE_ANSWER_TOAST,
   type RecommendationAnswer,
 } from '../../lib/recommendations'
@@ -64,6 +66,8 @@ import {
 import { nextExpansion, type Expansion, type ExpansionAction } from './bridgeExpansion'
 import styles from './BridgeView.module.css'
 import { PendingCards } from './PendingCards'
+import { LinkWarnings, LinkWebNotice } from '../recommend/LinkCardNotice'
+import { LINK_SOURCE_LABEL } from '../recommend/linkCardText'
 import { useTopicColorKeys } from '../../lib/useTopicColorKeys'
 import { createScaleStore } from './zoomScale'
 
@@ -897,6 +901,9 @@ export function BridgeItem({
   const confused = bridge.status === 'confused'
   const known = bridge.status === 'known'
   const { analogy, conclusion } = conclusionOf(bridge)
+  // 연결형 카드의 연결: 웹 출처 표시·경고·안내를 노트 패널의 카드와 같게 보인다 (docs #92)
+  const link = linkOf(bridge)
+  const isLink = recommendationKind(bridge) === 'link'
   const bodyId = `bridge-${bridge.id}`
   const topicName = (side: Bridge['a']) => names.get(side.topic.id) ?? side.topic.name
   return (
@@ -962,6 +969,7 @@ export function BridgeItem({
           <section aria-label={analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}>
             <h4 className={styles.panelLabel}>{analogy ? BRIDGE_ANALOGY_IDEA_TEXT : '결론'}</h4>
             <p className={styles.conclusionText}>{conclusion}</p>
+            {isLink && <LinkWarnings link={link} />}
           </section>
           <section className={styles.evidenceList} aria-label="근거">
             <EvidenceQuote
@@ -986,9 +994,11 @@ export function BridgeItem({
                 label="↗"
                 quote={bridge.externalKnowledge.summary}
                 url={bridge.externalKnowledge.sourceUrl}
+                sourceLabel={isLink ? LINK_SOURCE_LABEL : undefined}
               />
             )}
           </section>
+          {isLink && <LinkWebNotice external={bridge.externalKnowledge} />}
           {bridge.relatedKeywords.length > 0 && (
             <ul className={styles.chips} aria-label="관련 키워드">
               {bridge.relatedKeywords.map((k) => (

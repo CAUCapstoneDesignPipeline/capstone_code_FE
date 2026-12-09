@@ -6,6 +6,7 @@ import {
   isConversionEnabled,
   isFolderLinkEnabled,
   isInNoteFindEnabled,
+  isLinkCardsEnabled,
   isReminderEnabled,
   type Features,
 } from './features'
@@ -60,4 +61,12 @@ it('inNoteFindEnabled가 true일 때만 노트 안에서 찾기를 켠다 (받�
   expect(isInNoteFindEnabled({ ...base, inNoteFindEnabled: false })).toBe(false)
   expect(isInNoteFindEnabled({ ...base, conversionEnabled: true })).toBe(false)
   expect(isInNoteFindEnabled({ ...base, inNoteFindEnabled: true })).toBe(true)
+})
+
+it('linkCardsEnabled가 true일 때만 연결형 카드가 켜진 것으로 본다 (다른 플래그와 따로)', () => {
+  expect(isLinkCardsEnabled(undefined)).toBe(false)
+  expect(isLinkCardsEnabled(base)).toBe(false)
+  expect(isLinkCardsEnabled({ ...base, linkCardsEnabled: false })).toBe(false)
+  expect(isLinkCardsEnabled({ ...base, analogyEnabled: true })).toBe(false)
+  expect(isLinkCardsEnabled({ ...base, linkCardsEnabled: true })).toBe(true)
 })
