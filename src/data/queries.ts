@@ -1170,17 +1170,28 @@ export function useDeleteNote() {
   })
 }
 
-/** 노트를 지운 뒤 (그 노트에서만 나온 키워드가 없어진다) */
+/**
+ * 노트가 지워진 뒤 남은 노트의 분석·추천을 다시 받는다. BE가 지운 노트가 근거였던 다른 노트의 분석과 추천을
+ * 이전 것으로 되돌리고 노트 사이 카드도 거두므로, 노트 하나가 아니라 접두로 한꺼번에 무효화한다.
+ * 추천 카드 목록(recommendationDeck)은 일부러 건드리지 않는다: 이 조회는 빈 목록을 돌려주는 메모리 전용이라
+ * 다시 받으면 보고 있는 카드와 답한 상태가 비워진다. 카드는 openRecommendations가 다시 오면 합치기에서 빠진다.
+ */
+function refreshOtherNotesAfterDelete(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ['noteAnalysis'] })
+  void qc.invalidateQueries({ queryKey: ['recommendationJob'] })
+  // 지운 노트가 근거였던 알림(전에 배운 내용)도 빠진다
+  void qc.invalidateQueries({ queryKey: keys.reminders })
+  refreshAfterNotesChanged(qc)
+}
+
+/** 노트를 지운 뒤 (그 노트에서만 나온 키워드가 없어진다. 다른 노트의 분석·추천·그래프도 되돌아간다) */
 export function afterNoteDeleted(qc: QueryClient, noteId: string) {
   qc.removeQueries({ queryKey: keys.note(noteId) })
   qc.removeQueries({ queryKey: keys.noteAnalysis(noteId) })
   // 노트별 추천 카드는 세션 내내 메모리에 두므로, 지운 노트의 것은 함께 버린다
   qc.removeQueries({ queryKey: keys.recommendationJob(noteId) })
   qc.removeQueries({ queryKey: keys.recommendationDeck(noteId) })
-  void qc.invalidateQueries({ queryKey: keys.noteLists })
-  void qc.invalidateQueries({ queryKey: keys.topics })
-  void qc.invalidateQueries({ queryKey: keys.openRecommendations })
-  void qc.invalidateQueries({ queryKey: keys.bridges })
+  refreshOtherNotesAfterDelete(qc)
 }
 
 // --- 연결한 노트 (docs #63, 팀 확인 전 제안) ---
@@ -1344,8 +1355,13 @@ export function useCreateNoteLink() {
 /** 연결을 끊은 뒤: 연결 목록과, 노트를 지웠으면(delete) 노트·추천·그래프를 다시 받고 남겼으면(keep) 노트의 연결 표시를 다시 받는다 */
 export function afterNoteLinkDeleted(qc: QueryClient, notes: NoteLinkNotes) {
   void qc.invalidateQueries({ queryKey: keys.noteLinks })
-  if (notes === 'delete') qc.removeQueries({ queryKey: keys.notes })
-  else void qc.invalidateQueries({ queryKey: keys.notes })
+  if (notes === 'delete') {
+    qc.removeQueries({ queryKey: keys.notes })
+    // 지운 노트가 근거였던 다른 노트의 분석·추천도 되돌아간다
+    refreshOtherNotesAfterDelete(qc)
+    return
+  }
+  void qc.invalidateQueries({ queryKey: keys.notes })
   refreshAfterNotesChanged(qc)
 }
 
