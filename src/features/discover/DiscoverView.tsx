@@ -8,9 +8,11 @@ import {
   useOpenRecommendations,
   useRecommendationAnswers,
 } from '../../data/queries'
+import { asFreshGroups, discoverFreshNote, splitBySeen } from '../../lib/discoverySeen'
 import {
   discoveryGroups,
   groupTintTopics,
+  waitingRecommendations,
   type DiscoveryGroup,
   type NotePairGroup,
 } from '../../lib/openRecommendations'
@@ -19,6 +21,7 @@ import { josaWa } from '../../lib/korean'
 import { useAuth } from '../auth/authContext'
 import { CompactToggle, TopicGroupSections, TopicGroupView } from './TopicGroup'
 import { useTopicGroupColors, useTopicGroupFold } from './topicGroupFold'
+import { useDiscoverySeen } from './useDiscoverySeen'
 import styles from './DiscoverView.module.css'
 
 export { DISCOVER_COMPACT_TEXT, DISCOVER_EXPAND_ALL_TEXT, DISCOVER_GROUP_LIMIT } from './TopicGroup'
@@ -39,16 +42,29 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
   const open = useOpenRecommendations(!off)
   const { answers } = useRecommendationAnswers()
   const colors = useTopicGroupColors()
-  const groups = useMemo(
-    () => discoveryGroups(open.data?.recommendations ?? [], answers),
+  const waiting = useMemo(
+    () => (open.data ? waitingRecommendations(open.data.recommendations, answers) : undefined),
     [open.data, answers],
   )
+  // 지난번에 본 뒤 새로 생긴 연결은 맨 위 "새로 찾음"에 따로 묶는다 (Figma 35 시안 NA-03)
+  const seenAt = useDiscoverySeen(user.id, waiting)
+  const { fresh, groups } = useMemo(() => {
+    const split = splitBySeen(waiting ?? [], seenAt)
+    return {
+      fresh: asFreshGroups(discoveryGroups(split.fresh, answers)),
+      groups: discoveryGroups(split.rest, answers),
+    }
+  }, [waiting, seenAt, answers])
   const groupIds = useMemo(
-    () => (open.data ? groups.map((g) => g.id) : undefined),
-    [open.data, groups],
+    () => (open.data ? [...fresh, ...groups].map((g) => g.id) : undefined),
+    [open.data, fresh, groups],
   )
-  const tints = useMemo(() => groupTintTopics(groups), [groups])
-  const total = groups.reduce((n, g) => n + g.items.length, 0)
+  const tints = useMemo(
+    () => new Map([...groupTintTopics(fresh), ...groupTintTopics(groups)]),
+    [fresh, groups],
+  )
+  const freshTotal = fresh.reduce((n, g) => n + g.items.length, 0)
+  const total = groups.reduce((n, g) => n + g.items.length, freshTotal)
   const fold = useTopicGroupFold(user.id, 'discover', groupIds)
 
   return (
@@ -56,9 +72,10 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
       <header className={styles.topBar}>
         <h1 className={styles.title}>발견</h1>
         {total > 0 && <CandidateCountBadge count={total} />}
-        {groups.length > 0 && (
-          <CompactToggle compact={fold.compact} onToggle={fold.toggleCompact} />
+        {freshTotal > 0 && (
+          <span className={styles.freshNote}>{discoverFreshNote(freshTotal)}</span>
         )}
+        {total > 0 && <CompactToggle compact={fold.compact} onToggle={fold.toggleCompact} />}
       </header>
       <div className={styles.body}>
         {open.isPending && !off ? (
@@ -72,7 +89,7 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
               다시 시도
             </Button>
           </div>
-        ) : groups.length === 0 ? (
+        ) : total === 0 ? (
           <div className={styles.message}>
             <Icon name="compass" />
             <p className={styles.emptyTitle}>{DISCOVER_EMPTY_TEXT}</p>
@@ -81,6 +98,7 @@ export function DiscoverView({ onOpen }: { onOpen: (recommendation: OpenRecommen
         ) : (
           <TopicGroupSections
             groups={groups}
+            fresh={fresh}
             idPrefix="discover"
             renderGroup={(g) => (
               <DiscoveryGroupView

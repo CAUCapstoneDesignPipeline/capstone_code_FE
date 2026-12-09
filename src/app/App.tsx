@@ -44,6 +44,7 @@ import { InsertBridge, InsertBridgeContext } from '../features/recommend/insertB
 import { RecommendPanel, type PanelFocus } from '../features/recommend/RecommendPanel'
 import { ConnectionsHome } from '../features/connections/ConnectionsHome'
 import { DiscoverView } from '../features/discover/DiscoverView'
+import { useNewDiscoveryToast } from '../features/discover/useNewDiscoveryToast'
 import { TopicView } from '../features/topic/TopicView'
 import { Sidebar } from '../features/sidebar/Sidebar'
 import { StartPaths, StartPathsImport } from '../features/tutorial/StartPaths'
@@ -230,7 +231,7 @@ export function App() {
   const [addingTopic, setAddingTopic] = useState(false)
   const createNote = useCreateUntitledNote()
   // AI 기능 여부를 처음에 받아 둔다. 노트를 열 때 패널이 이것을 기다리지 않게 한다.
-  useCapabilities()
+  const capabilities = useCapabilities()
   /** 다음에 주소가 바뀔 때 history에 새 항목을 넣을지(push), 지금 항목을 바꿀지(replace). 처음 연 주소는 바꾼다 */
   const historyMode = useRef<'push' | 'replace'>('replace')
   /** 지금 history 항목의 순번 */
@@ -514,6 +515,15 @@ export function App() {
   }
   /** 답 대기 추천 모아 보기: 찾은 연결이 켜진 계정은 찾은 연결, 아니면 지금처럼 "발견" */
   const openDiscover = () => go(connectionsHome ? { kind: 'connections' } : { kind: 'discover' })
+  // 다른 노트와 이어지는 새 연결이 생기면 아래 가운데 알림의 "보기"로 위 화면을 연다 (Figma 35 시안 NA-02).
+  // 그 화면이나 튜토리얼을 보는 중이면 알리지 않고, 열린 노트의 연결은 오른쪽 패널에 바로 보이므로 세지 않는다
+  useNewDiscoveryToast({
+    userId: user.id,
+    enabled: capabilities?.discoveriesEnabled === true,
+    quiet: connectionsOpen || discoverOpen || tutorial !== null,
+    noteId: graphOpen || connectionsOpen || discoverOpen || openTopicId ? null : selectedNoteId,
+    onOpen: openDiscover,
+  })
 
   /** 근거로 이동 (W3-12): 노트를 열고(저장 안 된 내용이 있으면 먼저 묻는다) 근거 문장을 강조한다 */
   function openEvidence(evidence: RecommendationEvidence) {

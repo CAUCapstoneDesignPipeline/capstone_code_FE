@@ -38,11 +38,17 @@ import {
   TRY_EXAMPLES_TEXT,
 } from '../../lib/connectionsHome'
 import { josaWa } from '../../lib/korean'
-import { connectionGroups, groupTintTopics } from '../../lib/openRecommendations'
+import { asFreshGroups, discoverFreshNote, splitBySeen } from '../../lib/discoverySeen'
+import {
+  connectionGroups,
+  groupTintTopics,
+  waitingRecommendations,
+} from '../../lib/openRecommendations'
 import { recommendationKind } from '../../lib/recommendations'
 import { useAuth } from '../auth/authContext'
 import { CompactToggle, TopicGroupSections, TopicGroupView } from '../discover/TopicGroup'
 import { useTopicGroupColors, useTopicGroupFold } from '../discover/topicGroupFold'
+import { useDiscoverySeen } from '../discover/useDiscoverySeen'
 import { COPY_CONCLUSION_TEXT, useCopyConclusion } from './copyConclusion'
 import styles from './ConnectionsHome.module.css'
 
@@ -65,16 +71,29 @@ export function ConnectionsHome({
   const analysisOff = capabilities?.analysisEnabled === false
   const open = useOpenRecommendations(!discoveriesOff)
   const { answers } = useRecommendationAnswers()
-  const groups = useMemo(
-    () => connectionGroups(open.data?.recommendations ?? [], answers),
+  const waiting = useMemo(
+    () => (open.data ? waitingRecommendations(open.data.recommendations, answers) : undefined),
     [open.data, answers],
   )
+  // 지난번에 본 뒤 새로 생긴 연결은 맨 위 "새로 찾음"에 따로 묶는다 ("발견"과 같은 기준, Figma 35 시안 NA-03)
+  const seenAt = useDiscoverySeen(user.id, waiting)
+  const { fresh, groups } = useMemo(() => {
+    const split = splitBySeen(waiting ?? [], seenAt)
+    return {
+      fresh: asFreshGroups(connectionGroups(split.fresh, answers)),
+      groups: connectionGroups(split.rest, answers),
+    }
+  }, [waiting, seenAt, answers])
   const groupIds = useMemo(
-    () => (open.data ? groups.map((g) => g.id) : undefined),
-    [open.data, groups],
+    () => (open.data ? [...fresh, ...groups].map((g) => g.id) : undefined),
+    [open.data, fresh, groups],
   )
-  const tints = useMemo(() => groupTintTopics(groups), [groups])
-  const total = groups.reduce((n, g) => n + g.items.length, 0)
+  const tints = useMemo(
+    () => new Map([...groupTintTopics(fresh), ...groupTintTopics(groups)]),
+    [fresh, groups],
+  )
+  const freshTotal = fresh.reduce((n, g) => n + g.items.length, 0)
+  const total = groups.reduce((n, g) => n + g.items.length, freshTotal)
   const fold = useTopicGroupFold(user.id, 'connections', groupIds)
   const colors = useTopicGroupColors()
   const progress = useAnalysisProgress(features).data
@@ -135,6 +154,9 @@ export function ConnectionsHome({
       <header className={styles.topBar}>
         <h1 className={styles.title}>{CONNECTIONS_TITLE}</h1>
         {total > 0 && <CandidateCountBadge count={total} />}
+        {freshTotal > 0 && !noNotes && (
+          <span className={styles.freshNote}>{discoverFreshNote(freshTotal)}</span>
+        )}
         {total > 0 && !noNotes && (
           <CompactToggle compact={fold.compact} onToggle={fold.toggleCompact} />
         )}
@@ -185,7 +207,7 @@ export function ConnectionsHome({
               다시 시도
             </Button>
           </div>
-        ) : groups.length === 0 ? (
+        ) : total === 0 ? (
           <div className={styles.message}>
             <Icon name="compass" />
             <p className={styles.emptyTitle}>{CONNECTIONS_EMPTY_TEXT}</p>
@@ -194,6 +216,7 @@ export function ConnectionsHome({
         ) : (
           <TopicGroupSections
             groups={groups}
+            fresh={fresh}
             idPrefix="connections"
             renderGroup={(g) => (
               <TopicGroupView

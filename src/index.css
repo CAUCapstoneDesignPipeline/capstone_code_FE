@@ -27,6 +27,8 @@
   --color-scrim: rgb(28 27 26 / 0.28);
   --color-toast: #39221e;
   --color-on-toast: #f7f1e8;
+  /* 라이트는 바탕과 같은 색이라 보이지 않는다. 테마마다 크기를 같게 두려고 늘 1px을 둔다 */
+  --color-toast-border: var(--color-toast);
   /** 노트에 넣은 추천 지식 */
   --color-recommended: #4a4741;
   /** 상태 색. 그래프의 "이해 안 됨" 표시도 danger를 쓴다 */
@@ -165,6 +167,8 @@
   --color-scrim: rgb(10 8 6 / 0.6);
   --color-toast: #2e2820;
   --color-on-toast: #f7f1e8;
+  /* 다크 바탕에 묻히지 않게 윤곽을 둔다 (Figma 35 시안 NA-02 · Oura Dark) */
+  --color-toast-border: var(--color-border-ghost);
   --color-recommended: #cabfb0;
   --color-status-success: #cabfb0;
   --color-status-warning: #cabfb0;

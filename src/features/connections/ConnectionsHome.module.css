@@ -181,3 +181,12 @@
     transition: opacity var(--duration-fast) var(--ease-out);
   }
 }
+
+/* 상단 막대: 배지 옆의 새 연결 수 ("발견"과 같다, Figma 35 시안 NA-03) */
+.freshNote {
+  overflow: hidden;
+  color: var(--color-ink-muted);
+  font: var(--text-ui-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
