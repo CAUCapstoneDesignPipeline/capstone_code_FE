@@ -141,7 +141,8 @@ export function AccountMenu() {
               disabled={pending}
               onClick={() => {
                 setPending(true)
-                void logout()
+                // 저장하지 못한 입력이 있으면 로그아웃하지 않고 확인 창을 띄운 채 끝난다 (QA Q-03)
+                void logout().finally(() => setPending(false))
               }}
             >
               <Icon name="logout" />
