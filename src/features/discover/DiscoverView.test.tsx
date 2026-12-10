@@ -10,7 +10,14 @@ const user = { id: 'user-1', email: 'fixture@example.test' } as Me
 const OS = { id: 'os', name: '운영체제' }
 const DB = { id: 'db', name: '데이터베이스' }
 
-function rec(id: string, a: string, b: string, topicA = OS, topicB = DB): OpenRecommendation {
+function rec(
+  id: string,
+  a: string,
+  b: string,
+  topicA = OS,
+  topicB = DB,
+  createdAt = '2026-12-01T00:00:00Z',
+): OpenRecommendation {
   const ev = (noteId: string) => ({
     noteId,
     noteTitle: `${noteId} 제목`,
@@ -31,7 +38,7 @@ function rec(id: string, a: string, b: string, topicA = OS, topicB = DB): OpenRe
     status: 'pending',
     topicA,
     topicB,
-    createdAt: '2026-12-01T00:00:00Z',
+    createdAt,
     answeredSameNotes: 0,
   } as OpenRecommendation
 }
@@ -106,6 +113,30 @@ describe('"발견" 화면 (주제색·라벨 설계서 8장)', () => {
     expect(html).not.toContain('r1 결론')
     expect(text(html)).toContain('모두 펼치기')
     expect(html.slice(html.indexOf('<h3')).match(/확인할 연결 1개/)).not.toBeNull()
+  })
+
+  it('지난번에 본 뒤 생긴 연결은 맨 위 "새로 찾음"에 따로 묶고 상단에 수를 적는다', () => {
+    const data = new Map([['capstone.discovery.seen.user-1', '2026-12-02T00:00:00Z']])
+    vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem() {} })
+    const html = render([
+      rec('new1', 'a', 'b', OS, DB, '2026-12-03T00:00:00Z'),
+      rec('old1', 'c', 'd', OS, DB, '2026-12-01T00:00:00Z'),
+      rec('old2', 'e', 'f', OS, OS, '2026-12-01T00:00:00Z'),
+    ])
+    const body = text(html)
+    // 새 항목만 위로 오고, 같은 주제 쌍의 예전 항목은 아래 구역에 남는다
+    expect(body.indexOf('새로 찾음 · 1')).toBeLessThan(body.indexOf('new1 결론'))
+    expect(body.indexOf('new1 결론')).toBeLessThan(body.indexOf('과목을 넘는 연결'))
+    expect(body.indexOf('과목을 넘는 연결')).toBeLessThan(body.indexOf('old1 결론'))
+    const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'))
+    expect(text(header)).toContain('지난번 이후 새 연결 1개')
+    expect(header).toContain('확인할 연결 3개')
+  })
+
+  it('처음 여는 사용자는 새로 찾음 없이 지금처럼 보인다', () => {
+    const html = render([rec('r1', 'a', 'b', OS, DB, '2026-12-03T00:00:00Z')])
+    expect(text(html)).not.toContain('새로 찾음')
+    expect(text(html)).not.toContain('지난번 이후')
   })
 
   it('연결이 없으면 빈 안내만 보인다', () => {

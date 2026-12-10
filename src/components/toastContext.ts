@@ -2,7 +2,13 @@ import { createContext, useContext } from 'react'
 
 export type ToastKind = 'info' | 'error'
 
-export type ShowToast = (kind: ToastKind, message: string) => void
+/** 알림 끝의 글자 단추 하나 (예: 새 연결 알림의 "보기"). 누르면 onClick을 부르고 알림을 닫는다 */
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+export type ShowToast = (kind: ToastKind, message: string, action?: ToastAction) => void
 
 export const ToastContext = createContext<ShowToast>(() => {})
 

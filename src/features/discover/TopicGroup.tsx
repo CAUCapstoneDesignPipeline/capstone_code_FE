@@ -26,22 +26,36 @@ export function CompactToggle({ compact, onToggle }: { compact: boolean; onToggl
   )
 }
 
+/** 맨 위 구역 제목: 지난번에 본 뒤 새로 생긴 연결 (Figma 35 시안 NA-03) */
+export const DISCOVER_FRESH_TITLE = '새로 찾음'
+
 /**
  * 두 구역 (주제색·라벨 설계서 8장): "과목을 넘는 연결"을 위에, "과목 안의 연결"을 아래에 둔다.
+ * fresh가 있으면 그 위에 "새로 찾음" 구역을 둔다(그 안도 과목을 넘는 연결 먼저, groupTintTopics와 같은 순서).
  * 각 구역 안은 받은 묶음 순서 그대로다. 빈 구역은 그리지 않는다
  */
 export function TopicGroupSections({
   groups,
+  fresh = [],
   idPrefix,
   renderGroup,
 }: {
   groups: readonly DiscoveryGroup[]
+  /** 지난번에 본 뒤 새로 생긴 연결의 묶음 */
+  fresh?: readonly DiscoveryGroup[]
   /** 구역 제목 id 앞부분 (화면마다 다르게) */
   idPrefix: string
   renderGroup: (group: DiscoveryGroup) => ReactNode
 }) {
   const sections = discoverySections(groups)
+  const freshSections = discoverySections(fresh)
+  const freshCount = fresh.reduce((n, g) => n + g.items.length, 0)
   const list = [
+    {
+      key: 'fresh',
+      title: `${DISCOVER_FRESH_TITLE} · ${freshCount}`,
+      groups: [...freshSections.cross, ...freshSections.internal],
+    },
     { key: 'cross', title: '과목을 넘는 연결', groups: sections.cross },
     { key: 'internal', title: '과목 안의 연결', groups: sections.internal },
   ].filter((s) => s.groups.length > 0)
