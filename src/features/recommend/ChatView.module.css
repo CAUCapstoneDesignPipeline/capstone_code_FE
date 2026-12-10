@@ -88,13 +88,16 @@
   justify-content: flex-end;
 }
 
-/* Message 말풍선(Bubble): 여백 10·12, 모서리 8, 13 Regular. 문단은 빈 줄로 나눈다 */
+/* Message 말풍선(Bubble): 여백 10·12, 모서리 8, 13 Regular. 내 말은 줄바꿈 그대로, 챗봇 답은 마크다운(ChatMarkdown)이 줄을 정한다 */
 .bubble {
   margin: 0;
   padding: 10px var(--space-12);
   border-radius: var(--radius-control);
   font: var(--text-ui-label);
   overflow-wrap: anywhere;
+}
+
+.user .bubble {
   white-space: pre-wrap;
 }
 

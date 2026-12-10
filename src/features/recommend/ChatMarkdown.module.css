@@ -1,0 +1,90 @@
+/* 챗봇 답의 마크다운. 서식은 노트 본문(MarkdownEditor.module.css의 cm-lp-*)을 따르고 말풍선의 13 Regular 위에 얹는다 */
+.markdown {
+  font: var(--text-ui-label);
+  overflow-wrap: anywhere;
+}
+
+/* 블록 사이 8. 목록 안은 항목 사이 4만 둔다 */
+.markdown > * + * {
+  margin-top: var(--space-8);
+}
+
+.paragraph,
+.heading {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* 제목은 크기를 바꾸지 않고 굵게만 (말풍선 안이라) */
+.heading {
+  font-weight: 700;
+}
+
+.markdown strong {
+  font-weight: 700;
+}
+
+.markdown em {
+  font-style: italic;
+}
+
+.markdown del {
+  text-decoration: line-through;
+}
+
+.code {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-inline);
+  background: var(--color-surface-muted);
+  font: var(--text-code-inline);
+}
+
+.link {
+  color: var(--color-accent-link);
+  text-decoration: underline;
+}
+
+.list {
+  margin: 0;
+  padding-left: var(--space-24);
+}
+
+.item + .item {
+  margin-top: var(--space-4);
+}
+
+.item > * + * {
+  margin-top: var(--space-4);
+}
+
+.quote {
+  margin: 0;
+  padding-left: var(--space-12);
+  border-left: 2px solid var(--color-border-ghost);
+  color: var(--color-ink-muted);
+}
+
+.quote > * + * {
+  margin-top: var(--space-8);
+}
+
+.codeBlock {
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-card);
+  font: var(--text-code-block);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.codeBlock code {
+  font: inherit;
+}
+
+.rule {
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--color-border-subtle);
+}

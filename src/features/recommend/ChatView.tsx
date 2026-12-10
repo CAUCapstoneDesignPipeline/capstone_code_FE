@@ -12,6 +12,7 @@ import {
   type ChatNotice,
 } from './chatConversation'
 import styles from './ChatView.module.css'
+import { ChatMarkdown } from './ChatMarkdown'
 import { ExternalSourceLink } from './ExternalSourceLink'
 import { LINK_SOURCE_LABEL } from './linkCardText'
 import type { ChatSession } from './useChatSession'
@@ -167,32 +168,27 @@ export function ChatView({ recommendation, session, conversation }: Props) {
   )
 }
 
-/** 말 하나. 챗봇 답이 아직 비어 있으면 받는 중 표시, 멈춘 답이면 그 아래에 알린다. live는 지금 받는 중인 답 */
+/**
+ * 말 하나. 챗봇 답이 아직 비어 있으면 받는 중 표시, 멈춘 답이면 그 아래에 알린다. live는 지금 받는 중인 답.
+ * 챗봇 답은 마크다운(굵게·목록 등)을 서식으로 보이고, 내가 쓴 말은 글자 그대로 보인다 (Q-09).
+ * 받는 중인 답은 새로 붙은 단어만 흐림에서 또렷해진다 (transitions.dev streaming text).
+ */
 function Message({ message: m, live }: { message: ChatMessage; live: boolean }) {
-  const text = live && m.text ? <StreamingText text={m.text} /> : m.text
+  const text =
+    m.role === 'user' ? (
+      m.text
+    ) : m.text ? (
+      <ChatMarkdown text={m.text} wordClassName={live ? styles.word : undefined} />
+    ) : null
   return (
     <li className={m.role === 'user' ? styles.user : styles.assistant}>
       <div className={styles.bubbleColumn}>
-        <p className={styles.bubble}>{text || <Icon name="loader" className={styles.spin} />}</p>
+        <div className={styles.bubble}>
+          {text || <Icon name="loader" className={styles.spin} />}
+        </div>
         {m.interrupted && <span className={styles.stopped}>답변이 멈췄습니다</span>}
       </div>
     </li>
-  )
-}
-
-/**
- * 받는 중인 답을 단어로 나눠, 새로 붙은 단어만 흐림에서 또렷해지게 한다 (transitions.dev streaming text).
- * 자리 번호를 key로 써서 이미 보인 단어와 아직 받는 중인 끝 단어는 다시 움직이지 않는다.
- */
-function StreamingText({ text }: { text: string }) {
-  return text.split(/(\s+)/).map((part, i) =>
-    /^\s*$/.test(part) ? (
-      part
-    ) : (
-      <span key={i} className={styles.word}>
-        {part}
-      </span>
-    ),
   )
 }
 
