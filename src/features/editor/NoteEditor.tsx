@@ -42,8 +42,9 @@ import { AnalysisDebugButton } from './AnalysisDebugButton'
 import { AnalysisStatusIndicator } from './AnalysisStatusIndicator'
 import type { FindSnapshot } from './inNoteFind'
 import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
+import { leaveReason, type LeaveGuard } from './leaveGuard'
 import styles from './NoteEditor.module.css'
-import { NoteSaver, type Draft, type SaveStatus } from './noteSaver'
+import { NoteSaver, type Draft } from './noteSaver'
 import { NoteDeleteDialog } from './NoteDeleteDialog'
 import { isEvidenceOfOpenRecommendation } from './noteDelete'
 import { routeBodyChange } from './recommendDrop'
@@ -56,15 +57,7 @@ import { TopicDropdown } from './TopicDropdown'
 /** 패널이 편집기에 근거 문장을 보일 때, 사이드바 검색 결과가 노트 안 찾기를 열 때 쓴다 */
 export type NoteEditorHandle = Pick<MarkdownEditorHandle, 'showEvidence' | 'openFind'>
 
-/** 떠나기 전에 부른다. 떠나면 사라질 내용이 있으면 그 이유, 없으면 null */
-export type LeaveGuard = () => string | null
-
-const STUCK_REASON: Partial<Record<SaveStatus, string>> = {
-  invalid: '제목 문제로 저장이 멈춰 있습니다.',
-  error: '저장에 실패했습니다.',
-  conflict: '다른 곳에서 먼저 수정되어 저장이 멈춰 있습니다.',
-  deleted: '다른 곳에서 삭제된 노트입니다.',
-}
+export type { LeaveGuard }
 
 interface Props {
   /** 편집을 시작할 때의 노트. 이후 바뀌어도 반영하지 않는다 (노트가 바뀌면 key로 새로 만든다). */
@@ -254,16 +247,21 @@ export function NoteEditor({
   // 로그인이 만료돼 멈춘 저장을 다시 로그인하면 잇는다.
   useEffect(() => onSessionChange((session) => session && saver.resume()), [saver])
 
+  // 떠나기 전에 남은 입력을 저장하고, 저장하지 못하면 확인을 묻게 한다 (QA Q-01·Q-03)
   useEffect(() => {
-    registerLeaveGuard?.(() =>
-      saver.hasStuckChanges()
-        ? saver.isWaitingForLogin()
-          ? '로그인이 만료되어 저장이 멈춰 있습니다.'
-          : (STUCK_REASON[saver.getState().status] ?? null)
-        : null,
-    )
+    registerLeaveGuard?.(() => leaveReason(saver))
     return () => registerLeaveGuard?.(null)
   }, [saver, registerLeaveGuard])
+
+  // 노트를 다른 주제로 옮겼다 (빵부스러기·사이드바 어느 쪽이든 캐시의 topicId가 바뀐다).
+  // 옮기기 전 주제의 같은 제목 때문에 멈춘 저장을 다시 보낸다 (QA Q-04)
+  const topicId = latest?.topicId
+  const seenTopicId = useRef(note.topicId)
+  useEffect(() => {
+    if (topicId === undefined || topicId === seenTopicId.current) return
+    seenTopicId.current = topicId
+    saver.topicChanged()
+  }, [topicId, saver])
 
   // 로그인 튜토리얼이 덮은 동안(편집기가 inert 아래)에는 ⌘S로 이 노트를 저장하지 않는다 (브라우저 저장 창은 그대로 막는다)
   const rootRef = useRef<HTMLElement>(null)

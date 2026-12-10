@@ -234,6 +234,67 @@ describe('제목 오류', () => {
     expect(save).toHaveBeenCalledTimes(2)
     expect(calls[1].input.title).toBe('인덱스 2')
   })
+
+  it('같은 제목 중복으로 멈춘 뒤 다른 주제로 옮기면(topicChanged) 같은 제목으로 다시 저장한다 (QA Q-04)', async () => {
+    const { saver, save, calls, fail, ok } = setup()
+    saver.edit({ title: '인덱스', body: '본문' })
+    await vi.advanceTimersByTimeAsync(1000)
+    await fail(new ApiError('NOTE_TITLE_TAKEN', '미분류에 같은 제목의 노트가 있습니다.', 409))
+    expect(saver.getState().status).toBe('invalid')
+
+    saver.topicChanged()
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(calls[1].input).toEqual({ title: '인덱스', body: '본문', version: 3 })
+    await ok()
+    expect(saver.getState()).toMatchObject({ status: 'saved', message: null })
+    expect(saver.hasUnsavedChanges()).toBe(false)
+  })
+
+  it('옮긴 주제에도 같은 제목이 있으면 다시 제목 오류로 멈춘다', async () => {
+    const { saver, save, fail } = setup()
+    saver.edit({ title: '인덱스' })
+    await vi.advanceTimersByTimeAsync(1000)
+    await fail(new ApiError('NOTE_TITLE_TAKEN', '같은 제목의 노트가 있습니다.', 409))
+    saver.topicChanged()
+    await fail(new ApiError('NOTE_TITLE_TAKEN', 'DB에 같은 제목의 노트가 있습니다.', 409))
+    expect(saver.getState()).toMatchObject({
+      status: 'invalid',
+      message: 'DB에 같은 제목의 노트가 있습니다.',
+    })
+    saver.edit({ body: '본문만 고침' })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(save).toHaveBeenCalledTimes(2)
+  })
+
+  it('제목 규칙 위반은 주제를 옮겨도 풀지 않는다', async () => {
+    const { saver, save, fail } = setup()
+    saver.edit({ title: 'a/b' })
+    await vi.advanceTimersByTimeAsync(1000)
+    saver.topicChanged()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save).not.toHaveBeenCalled()
+    expect(saver.getState().status).toBe('invalid')
+
+    // 서버가 형식으로 거부한 제목(VALIDATION_FAILED)도 그대로 둔다
+    saver.edit({ title: '아주 긴 제목' })
+    await vi.advanceTimersByTimeAsync(1000)
+    await fail(
+      new ApiError('VALIDATION_FAILED', '제목이 너무 깁니다.', 400, {
+        fields: [{ field: 'title', reason: 'too_long' }],
+      }),
+    )
+    saver.topicChanged()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('저장이 멈추지 않았으면 topicChanged()는 아무것도 보내지 않는다', async () => {
+    const { saver, save } = setup()
+    saver.topicChanged()
+    saver.edit({ body: 'a' })
+    saver.topicChanged()
+    expect(save).not.toHaveBeenCalled()
+  })
 })
 
 describe('연결 실패', () => {
