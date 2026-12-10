@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -30,7 +31,7 @@ import {
   useRecommendationAnswers,
   useRecommendationDeck,
 } from '../data/queries'
-import { useAuth } from '../features/auth/authContext'
+import { AuthContext, useAuth, type AuthContextValue } from '../features/auth/authContext'
 import type { LeaveGuard } from '../features/editor/NoteEditor'
 import {
   makeFindRequest,
@@ -59,6 +60,7 @@ import { CONNECTIONS_OPEN_ALL_TEXT } from '../lib/connectionsHome'
 import { cardsForNote, panelCardLimit } from '../lib/openRecommendations'
 import { splitRecommendations } from '../lib/recommendations'
 import styles from './App.module.css'
+import { checkLeave, logoutAfterLeave } from './leaveFlow'
 import { GRAPH_OFF_MESSAGE, graphLost } from './graphMode'
 import {
   dragMax,
@@ -108,13 +110,17 @@ function readRoute(): Route {
     : parseRoute(window.location.pathname, window.location.search)
 }
 
-const LEAVE_TO: Record<Target['kind'], string> = {
+/** 떠나기 확인을 거치는 곳: 다른 화면이나 로그아웃 (QA Q-03) */
+type LeaveTo = Target | { kind: 'logout' }
+
+const LEAVE_TO: Record<LeaveTo['kind'], string> = {
   note: '다른 노트로',
   graph: '그래프로',
   discover: '발견으로',
   topic: '주제 화면으로',
   connections: '찾은 연결로',
   home: '첫 화면으로',
+  logout: '로그아웃하면',
 }
 
 export function App() {
@@ -273,7 +279,8 @@ export function App() {
   }, [featuresLost, leaveGraph])
 
   // 로그인 튜토리얼 (제안서 4.4): 첫 화면은 위에서 고른 그대로 두고 그 위를 덮는다. 닫으면 그때의 첫 화면이 보인다
-  const { user, loginAction, consumeLoginAction } = useAuth()
+  const auth = useAuth()
+  const { user, loginAction, consumeLoginAction } = auth
   const tutorialEnabled = isLoginTutorialEnabled(features.data)
   /** 연 튜토리얼. login은 로그인 직후 자동으로, replay는 계정 메뉴에서 연 것 */
   const [tutorial, setTutorial] = useState<'login' | 'replay' | null>(null)
@@ -336,6 +343,12 @@ export function App() {
   const registerLeaveGuard = useCallback((guard: LeaveGuard | null) => {
     leaveGuard.current = guard
   }, [])
+  /** 떠나기 확인의 순번. 남은 입력의 저장을 기다리는 사이 다른 곳을 고르면 앞의 확인은 버린다 */
+  const leaveSeq = useRef(0)
+  function startLeaveCheck() {
+    const seq = ++leaveSeq.current
+    return () => seq === leaveSeq.current
+  }
   const findSeq = useRef(0)
   const markFindRequestUsed = useCallback(
     (seq: number) => setFindRequest((prev) => requestAfterUsed(prev, seq)),
@@ -349,7 +362,7 @@ export function App() {
   }, [])
   /** 저장 안 된 내용이 있어 확인을 기다리는 이동 */
   const [leaving, setLeaving] = useState<{
-    to: Target
+    to: LeaveTo
     reason: string
     /** 뒤로·앞으로 가기로 온 이동이면 그 칸 수. 확인하면 history를 그만큼 다시 움직인다 */
     delta?: number
@@ -435,10 +448,33 @@ export function App() {
             ? `topic:${openTopicId}`
             : selectedNoteId
     if (targetKey(target) === here) return
-    const reason = leaveGuard.current?.() ?? null
-    if (reason) setLeaving({ to: target, reason })
-    else show(target)
+    // 남은 입력이 있으면 저장을 기다린 뒤 옮기고, 저장하지 못하면 묻는다 (QA Q-01)
+    checkLeave(leaveGuard.current, startLeaveCheck(), (reason) => {
+      if (reason) setLeaving({ to: target, reason })
+      else show(target)
+    })
   }
+
+  /** 확인을 마친 이동. 뒤로·앞으로 가기로 온 이동이면 history를 그만큼 다시 움직여 순서를 그대로 둔다 */
+  function leaveTo(to: Target, delta?: number) {
+    if (delta && historyPass.current === null) {
+      historyPass.current = 'apply'
+      window.history.go(delta)
+    } else show(to)
+  }
+
+  /** 계정 메뉴의 로그아웃: 떠나기 확인을 거친다 (QA Q-03) */
+  const logoutRef = useRef<() => Promise<void>>(async () => {})
+  useEffect(() => {
+    logoutRef.current = () =>
+      logoutAfterLeave(leaveGuard.current, startLeaveCheck(), auth.logout, (reason) =>
+        setLeaving({ to: { kind: 'logout' }, reason }),
+      )
+  })
+  const guardedAuth = useMemo<AuthContextValue>(
+    () => ({ ...auth, logout: () => logoutRef.current() }),
+    [auth],
+  )
 
   // 주소 (FE #187): 지금 화면의 주소를 history에 넣고, 뒤로·앞으로 가기에는 주소의 화면을 보인다
   const route: Route = graphOpen
@@ -475,23 +511,38 @@ export function App() {
     if (pass === 'ignore') return
     const target = parseRoute(window.location.pathname, window.location.search)
     if (routePath(target) === path) return
-    const reason = pass === 'apply' ? null : (leaveGuard.current?.() ?? null)
-    if (!reason) {
+    if (pass === 'apply') {
+      leaveSeq.current++
       setLeaving(null)
       show(target)
       return
     }
-    // 저장 안 된 내용이 있다: 주소를 지금 화면으로 되돌리고 묻는다
-    const idx = historyIndex(e.state)
-    if (idx !== null && idx !== historyIdx.current) {
-      const delta = idx - historyIdx.current
-      historyPass.current = 'ignore'
-      window.history.go(-delta)
-      setLeaving({ to: target, reason, delta })
-    } else {
-      window.history.pushState({ idx: historyIdx.current }, '', path)
-      setLeaving({ to: target, reason })
+    let delta: number | undefined
+    let sync = true
+    /** 주소를 지금 화면으로 되돌린다 (묻거나, 남은 입력의 저장을 기다리는 동안) */
+    const restore = () => {
+      const idx = historyIndex(e.state)
+      if (idx !== null && idx !== historyIdx.current) {
+        delta = idx - historyIdx.current
+        historyPass.current = 'ignore'
+        window.history.go(-delta)
+      } else {
+        window.history.pushState({ idx: historyIdx.current }, '', path)
+      }
     }
+    const waiting = checkLeave(leaveGuard.current, startLeaveCheck(), (reason) => {
+      if (sync && !reason) {
+        setLeaving(null)
+        show(target)
+        return
+      }
+      // 저장 안 된 내용이 있다: 주소를 지금 화면으로 되돌리고 묻는다
+      if (sync) restore()
+      if (reason) setLeaving({ to: target, reason, delta })
+      else leaveTo(target, delta)
+    })
+    sync = false
+    if (waiting) restore()
   }
   const onPopStateRef = useRef(onPopState)
   useEffect(() => {
@@ -592,25 +643,28 @@ export function App() {
         >
           {/* 계정 메뉴의 "튜토리얼 다시 보기"는 플래그가 켜진 계정에만 있다 */}
           <TutorialReplayContext.Provider value={tutorialEnabled ? replayTutorial : null}>
-            <Sidebar
-              selectedNoteId={selectedNoteId}
-              graphOpen={graphOpen}
-              onOpenGraph={() => go({ kind: 'graph' })}
-              discoverOpen={discoverOpen}
-              onOpenDiscover={() => go({ kind: 'discover' })}
-              connectionsOpen={connectionsOpen}
-              onOpenConnections={() => go({ kind: 'connections' })}
-              openTopicId={openTopicId}
-              onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
-              onSelectNote={selectNote}
-              onOpenFound={isInNoteFindEnabled(features.data) ? openFound : undefined}
-              addingTopic={addingTopic}
-              onAddingTopicChange={setAddingTopic}
-              onCreateNote={createNoteIn}
-              creatingNote={createNote.isPending}
-              onCollapse={() => sidebar.setOpen(false)}
-              collapseRef={collapseSidebarRef}
-            />
+            {/* 계정 메뉴의 로그아웃이 떠나기 확인을 거치게 한다 (QA Q-03) */}
+            <AuthContext.Provider value={guardedAuth}>
+              <Sidebar
+                selectedNoteId={selectedNoteId}
+                graphOpen={graphOpen}
+                onOpenGraph={() => go({ kind: 'graph' })}
+                discoverOpen={discoverOpen}
+                onOpenDiscover={() => go({ kind: 'discover' })}
+                connectionsOpen={connectionsOpen}
+                onOpenConnections={() => go({ kind: 'connections' })}
+                openTopicId={openTopicId}
+                onOpenTopic={(topicId) => go({ kind: 'topic', topicId })}
+                onSelectNote={selectNote}
+                onOpenFound={isInNoteFindEnabled(features.data) ? openFound : undefined}
+                addingTopic={addingTopic}
+                onAddingTopicChange={setAddingTopic}
+                onCreateNote={createNoteIn}
+                creatingNote={createNote.isPending}
+                onCollapse={() => sidebar.setOpen(false)}
+                collapseRef={collapseSidebarRef}
+              />
+            </AuthContext.Provider>
           </TutorialReplayContext.Provider>
         </aside>
         <main className={styles.main}>
@@ -754,8 +808,12 @@ export function App() {
         {leaving && (
           <ConfirmDialog
             title="저장되지 않은 내용이 있습니다"
-            description={`${leaving.reason} ${LEAVE_TO[leaving.to.kind]} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`}
-            confirmLabel="버리고 이동"
+            description={
+              leaving.to.kind === 'logout'
+                ? `${leaving.reason} ${LEAVE_TO.logout} 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`
+                : `${leaving.reason} ${LEAVE_TO[leaving.to.kind]} 옮기면 이 노트에서 고친 내용이 사라집니다. 필요한 내용은 복사해 두세요.`
+            }
+            confirmLabel={leaving.to.kind === 'logout' ? '버리고 로그아웃' : '버리고 이동'}
             cancelLabel="계속 편집"
             onCancel={() => {
               // 근거로 이동하려다 취소했으면 그 근거도 잊는다 (나중에 그 노트를 열 때 강조하지 않게)
@@ -764,11 +822,8 @@ export function App() {
               setLeaving(null)
             }}
             onConfirm={() => {
-              if (leaving.delta) {
-                // 뒤로·앞으로 가기를 다시 해서 history 순서를 그대로 둔다
-                historyPass.current = 'apply'
-                window.history.go(leaving.delta)
-              } else show(leaving.to)
+              if (leaving.to.kind === 'logout') void auth.logout()
+              else leaveTo(leaving.to, leaving.delta)
               setLeaving(null)
             }}
           />

@@ -84,6 +84,8 @@ export class NoteSaver {
   private saveAgain = false
   /** invalid가 된 제목. 제목이 이것과 달라지면 다시 저장한다. */
   private rejectedTitle: string | null = null
+  /** rejectedTitle이 서버의 같은 제목 중복(NOTE_TITLE_TAKEN)으로 거부된 것인지. 주제를 옮기면 풀린다 */
+  private titleTaken = false
   /** 응답을 받지 못한 저장 (시간 초과 등). 서버에는 반영됐을 수도 있다. */
   private unconfirmed: Draft | null = null
   private state: SaverState = { status: 'saved', message: null, conflictNote: null }
@@ -128,6 +130,7 @@ export class NoteSaver {
     if (this.isStopped()) return
     if (this.state.status === 'invalid' && this.draft.title === this.rejectedTitle) return
     this.rejectedTitle = null
+    this.titleTaken = false
 
     this.clearTimer()
     this.timer = setTimeout(() => {
@@ -170,8 +173,20 @@ export class NoteSaver {
     this.saved = this.draft
     this.savedSeq = this.draftSeq
     this.rejectedTitle = null
+    this.titleTaken = false
     this.setState({ status: 'saved', message: null, conflictNote: null })
     return this.draft
+  }
+
+  /**
+   * 노트를 다른 주제로 옮긴 뒤 부른다. 같은 제목 중복(NOTE_TITLE_TAKEN)으로 멈춘 저장은
+   * 옮긴 주제에서는 겹치지 않을 수 있으니 그 잠금만 풀고 다시 저장한다. 다른 제목 문제는 그대로 둔다.
+   */
+  topicChanged() {
+    if (this.state.status !== 'invalid' || !this.titleTaken) return
+    this.rejectedTitle = null
+    this.titleTaken = false
+    this.flush()
   }
 
   /** 다시 로그인한 뒤 부른다. 로그인 만료로 멈춘 저장을 잇는다. */
@@ -275,6 +290,7 @@ export class NoteSaver {
     const problem = checkName(snapshot.title, '제목', NOTE_TITLE_MAX)
     if (problem) {
       this.rejectedTitle = snapshot.title
+      this.titleTaken = false
       this.setState({ status: 'invalid', message: problem })
       return
     }
@@ -333,6 +349,7 @@ export class NoteSaver {
       (isApiError(e, 'VALIDATION_FAILED') && validationFields(e).some((f) => f.field === 'title'))
     ) {
       this.rejectedTitle = snapshot.title
+      this.titleTaken = isApiError(e, 'NOTE_TITLE_TAKEN')
       this.setState({ status: 'invalid', message: e.message })
       // 응답을 기다리는 사이 제목을 이미 고쳤으면 그 제목으로 다시 저장한다.
       if (this.draft.title !== snapshot.title) this.edit({})
