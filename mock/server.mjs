@@ -43,7 +43,8 @@
 //   /developer/features/in_note_find, audience)를 준다. 플래그를 PUT으로 끄면 inNoteFindEnabled가 없다.
 //   --link-cards: 연결형 카드(docs #92 제안). GET /features에 linkCardsEnabled: true, 추천 작업·목록에 kind=link 카드(정상·경고·출처 없음·깨진 주소,
 //   가짜 노트 4개를 만든다)와 link·linkStatus, 그래프 v2 연결의 kind·link(근거가 사라진 연결 하나), 기능 플래그 link_cards(GET·PUT
-//   /developer/features/link_cards, audience)를 준다. 플래그를 PUT으로 끄면 옵션이 없을 때와 같다. 자세한 내용은 fakeLinkCards.mjs 맨 위 주석.
+//   /developer/features/link_cards, audience)를 준다. --developer-demo와 함께 쓰면 작업 상세에 연결형 실행 기록(link)이 붙는다(fakeDeveloper.mjs).
+//   플래그를 PUT으로 끄면 옵션이 없을 때와 같다. 자세한 내용은 fakeLinkCards.mjs 맨 위 주석.
 //   없으면 GET /features가 이 옵션이 생기기 전과 같다. 노트 검색(GET /notes?q=)이 검색어의 앞뒤 공백을 지우고 찾는 것은 이 옵션과
 //   상관없이 늘 그렇다 (계약 q 설명 "앞뒤 공백을 지운 뒤", 같은 때 고쳤다).
 //   --connections-home · --folder-link · --note-card-limit <1~5> · --conversion: 연결한 노트(docs #63, 팀 확인 전 제안). 기능 플래그 connections_home(찾은 연결: 예시 노트,
@@ -1345,7 +1346,7 @@ export function createMockServer({
       })
     : null
   const developer = developerMode
-    ? createDeveloperDemo(developerMode === 'empty', analogy !== null)
+    ? createDeveloperDemo(developerMode === 'empty', analogy !== null, linkCardsOn)
     : null
   // 전체 그래프 v2 데모: 주제·노트를 저장소에 넣고, 연결은 요청마다 저장소에서 만든다
   // 연결의 kind는 비슷한 개념 추천이나 연결형 카드가 켜진 사용자에게만 온다

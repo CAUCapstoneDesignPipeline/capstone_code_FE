@@ -1,4 +1,6 @@
 // docs main 9c6cb86: DeveloperAnalysisJobList / DeveloperAnalysisJob / DeveloperAnalysisStage.
+// docs #106(9362a9f): noteId 필터, noteTitle, link(DeveloperLinkRun), cards(DeveloperJobCard), 비슷한 개념 실행의 시각.
+// 새 필드는 모두 선택이라 옛 서버 응답(필드 없음)도 그대로 받는다.
 // 기존 생성 타입을 일괄 갱신하지 않고 Galaxy API처럼 공개 계약의 타입을 이곳에 둔다.
 import { request } from './client'
 
@@ -7,6 +9,8 @@ export interface DeveloperAnalysisJobSummary {
   id: string
   user: { id: string; email: string | null }
   noteId: string
+  /** 요청 노트의 지금 제목. 요청한 개발자 자신의 노트가 아니면 null, 필드가 없으면 옛 서버다 */
+  noteTitle?: string | null
   noteVersion: number
   status: DeveloperJobStatus
   lifecycleState: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'superseded' | null
@@ -48,6 +52,46 @@ export interface DeveloperAnalogyRun {
   outputTokens?: number
   /** 이 작업이 저장한 비슷한 개념 카드에 남은 피드백 기록 수 */
   feedback?: { understood: number; known: number; confused: number }
+  /** 줄에 들어간 시각. 필드가 없으면 옛 서버다 */
+  queuedAt?: string
+  /** 시작하지 않았으면 null */
+  startedAt?: string | null
+  /** 끝나지 않았으면 null */
+  finishedAt?: string | null
+}
+/** 연결형 카드 실행 기록 (docs #92·#105). 끝나기 전에는 queued·running이고 수는 그때까지 센 값이다 */
+export interface DeveloperLinkRun {
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'skipped' | 'failed'
+  /** queued·running·completed이면 null */
+  reason: string | null
+  queuedAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  /** 이 노트에서 뽑은 개념 문장 수 */
+  sentences: number
+  /** 선별에 보낸 후보 쌍 수 */
+  candidates: number
+  /** 선별이 useful로 답한 쌍 수 */
+  useful: number
+  /** 카드 만들기를 부른 횟수 */
+  attempts: number
+  cards: number
+  held: number
+  known: number
+  heldReasons: Record<string, number>
+  inputTokens?: number
+  outputTokens?: number
+  /** 카드 만들기를 부른 시각, 부른 순 */
+  calls: string[]
+}
+/** 작업이 저장한 카드 한 장. 요청한 개발자 자신의 노트일 때만 온다 */
+export interface DeveloperJobCard {
+  kind: 'conclusion' | 'analogy' | 'link'
+  /** 짝 노트의 지금 제목. 짝이 없거나 지워졌으면 null */
+  otherNoteTitle: string | null
+  /** 결론(비슷한 개념이면 공통 발상)의 앞 80자 */
+  conclusion: string
+  createdAt: string
 }
 export interface DeveloperAnalysisJob extends DeveloperAnalysisJobSummary {
   extractor: string
@@ -61,12 +105,18 @@ export interface DeveloperAnalysisJob extends DeveloperAnalysisJobSummary {
   }
   /** 비슷한 개념 추천 흐름을 따져 본 작업에만 온다. 플래그를 끈 뒤에도 온다 */
   analogy?: DeveloperAnalogyRun
+  /** 연결형 카드 실행을 줄에 넣은 작업에만 온다 */
+  link?: DeveloperLinkRun
+  /** 이 작업이 저장한 카드. 다른 사용자의 노트이면 필드가 없다 */
+  cards?: DeveloperJobCard[]
 }
 export interface DeveloperJobListParams {
   status?: DeveloperJobStatus
   from?: string
   to?: string
   limit?: number
+  /** 이 노트(요청 노트)의 작업만. 정규 UUID가 아니면 서버가 400 */
+  noteId?: string
 }
 export function listDeveloperAnalysisJobs(params: DeveloperJobListParams, signal?: AbortSignal) {
   return request<{ jobs: DeveloperAnalysisJobSummary[] }>('GET', '/developer/analysis-jobs', {
@@ -75,6 +125,7 @@ export function listDeveloperAnalysisJobs(params: DeveloperJobListParams, signal
       from: params.from,
       to: params.to,
       limit: params.limit?.toString(),
+      noteId: params.noteId,
     },
     signal,
   })
