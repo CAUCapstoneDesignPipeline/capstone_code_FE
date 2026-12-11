@@ -5,6 +5,7 @@ import type {
   DeveloperAnalysisJob,
   DeveloperAnalysisJobSummary,
   DeveloperJobStatus,
+  DeveloperLinkRun,
 } from '../../api/developer'
 import { Button } from '../../components/Button'
 import { Icon, type IconName } from '../../components/Icon'
@@ -16,22 +17,17 @@ import {
   filterDeveloperJobs,
   timeText,
 } from './developerLogs'
+import {
+  buildJobTimeline,
+  clockText,
+  DETAIL_REFRESH_MS,
+  developerJobLive,
+  elapsedText,
+  runStatusText,
+  type TimelineEntry,
+  type TimelineState,
+} from './developerTimeline'
 import styles from './DeveloperDashboard.module.css'
-
-/** 비슷한 개념 추천 흐름의 상태. 작업의 상태와 따로다(이 흐름이 실패해도 작업은 성공일 수 있다) */
-const ANALOGY_STATUS_TEXT: Record<DeveloperAnalogyRun['status'], string> = {
-  queued: '대기',
-  running: '실행 중',
-  completed: '완료',
-  partial: '도중에 멈춤',
-  skipped: '건너뜀',
-  failed: '실패',
-}
-
-/** 서버가 모르는 값을 주면 받은 값을 그대로 보인다 */
-function analogyStatusText(status: string): string {
-  return (ANALOGY_STATUS_TEXT as Record<string, string | undefined>)[status] ?? status
-}
 
 const statusView: Record<DeveloperJobStatus, { label: string; icon: IconName }> = {
   pending: { label: '분석 대기', icon: 'clock' },
@@ -154,12 +150,15 @@ export function DeveloperJobsView({
   loading,
   query,
   onSelect,
+  onSelectNote,
 }: {
   jobs: readonly DeveloperAnalysisJobSummary[]
   error: Error | null
   loading: boolean
   query: string
   onSelect: (id: string) => void
+  /** 행의 노트를 누르면 그 노트의 작업만 거른다 */
+  onSelectNote?: (noteId: string) => void
 }) {
   if (error) return <ErrorState error={error} />
   const visible = filterDeveloperJobs(jobs, query)
@@ -172,7 +171,7 @@ export function DeveloperJobsView({
               '요청 시각 ↓',
               '작업 ID',
               '사용자',
-              '노트 ID',
+              '노트',
               '상태',
               '실패 코드',
               '멈춘 단계',
@@ -220,8 +219,22 @@ export function DeveloperJobsView({
                   >
                     {job.user.email ?? job.user.id}
                   </td>
-                  <td className={styles.code} title={job.noteId}>
-                    {job.noteId}
+                  <td title={job.noteTitle ? `${job.noteTitle} · ${job.noteId}` : job.noteId}>
+                    <button
+                      type="button"
+                      className={styles.noteLink}
+                      aria-label={`${job.noteTitle ?? job.noteId} 노트의 작업만 보기`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectNote?.(job.noteId)
+                      }}
+                    >
+                      {job.noteTitle ? (
+                        <span className={styles.noteTitle}>{job.noteTitle}</span>
+                      ) : (
+                        <span className={styles.code}>{job.noteId}</span>
+                      )}
+                    </button>
                   </td>
                   <td>
                     <JobStatus status={job.status} />
@@ -299,6 +312,7 @@ export function DeveloperJobView({
             <br />
             <span className={styles.caption}>{job.user.id}</span>
           </KeyValue>
+          {job.noteTitle && <KeyValue label="노트 제목">{job.noteTitle}</KeyValue>}
           <KeyValue label="노트 ID">{job.noteId}</KeyValue>
           <KeyValue label="노트 버전">v{job.noteVersion}</KeyValue>
           <KeyValue label="실패 코드" danger={!!job.failureCode}>
@@ -332,40 +346,21 @@ export function DeveloperJobView({
             </div>
           </div>
         )}
-        <h2>단계 기록</h2>
-        <div className={styles.tableWrap}>
-          <table className={styles.stageTable} aria-label="분석 단계 기록">
-            <thead>
-              <tr>
-                {['단계', 'operation', '시도', '소요', '결과'].map((label) => (
-                  <th scope="col" key={label}>
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {job.stages.map((stage, i) => (
-                <tr key={`${stage.stageKey}:${i}`}>
-                  <td className={styles.code} title={stage.stageKey}>
-                    {stage.stageKey}
-                  </td>
-                  <td className={styles.code}>{stage.operation}</td>
-                  <td>{stage.attempts}</td>
-                  <td>{stage.completed ? durationText(stage.durationMs) : '—'}</td>
-                  <td className={stage === failed ? styles.danger : undefined}>
-                    {stage.completed
-                      ? '성공'
-                      : stage === failed
-                        ? (job.failureCode ?? '실패')
-                        : '미완료'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {job.stages.length === 0 && <p className={styles.noRecords}>단계 기록이 없습니다.</p>}
+        <div className={styles.timelineHead}>
+          <h2>시간축</h2>
+          {developerJobLive(job) && (
+            <span className={styles.caption} role="status">
+              <Icon name="loader" className={styles.spin} />
+              끝나지 않은 실행이 있어 {DETAIL_REFRESH_MS / 1000}초마다 다시 받습니다
+            </span>
+          )}
         </div>
+        <JobTimeline job={job} />
+        {(job.analogy || job.link) && (
+          <span className={styles.caption}>
+            비슷한 개념·연결형 실행의 결과는 작업의 상태와 실패 코드를 바꾸지 않습니다.
+          </span>
+        )}
         <h2>입력 노트와 캐시</h2>
         <div className={styles.tableWrap}>
           <table className={styles.inputTable} aria-label="입력 노트별 캐시">
@@ -405,53 +400,166 @@ export function DeveloperJobView({
             피드백 기록 수입니다. 같은 카드에 여러 번 남긴 답도 각각 셉니다.
           </span>
         </div>
-        {job.analogy && <AnalogyRun run={job.analogy} />}
       </section>
     </div>
   )
 }
 
-/** 비슷한 개념 추천 흐름의 실행 기록 (DeveloperAnalogyRun). 분석 작업에 analogy가 있을 때만 그린다 */
+const STATE_ICON: Record<TimelineState, IconName> = {
+  done: 'check',
+  live: 'loader',
+  waiting: 'clock',
+  stopped: 'info',
+  failed: 'alert',
+}
+const STATE_TEXT: Record<TimelineState, string> = {
+  done: '지남',
+  live: '진행 중',
+  waiting: '아직',
+  stopped: '멈춤',
+  failed: '실패',
+}
+
+/** 작업 상세의 시간축. 칸마다 시각, 앞 칸부터 걸린 시간, 그 칸의 기록을 보인다 */
+function JobTimeline({ job }: { job: DeveloperAnalysisJob }) {
+  const entries = buildJobTimeline(job)
+  const failed = failureStage(job)
+  return (
+    <ol className={styles.timeline} aria-label="작업 시간축">
+      {entries.map((entry) => (
+        <li key={entry.key} className={styles.tlItem} data-state={entry.state}>
+          <div className={styles.tlTime}>
+            {entry.at ? (
+              <time dateTime={entry.at} title={timeText(entry.at)}>
+                {clockText(entry.at)}
+              </time>
+            ) : (
+              <span className={styles.muted}>—</span>
+            )}
+            {entry.since && (
+              <span className={styles.caption}>
+                {entry.since.from !== null && `${entry.since.from}부터 `}
+                {elapsedText(entry.since.ms)}
+              </span>
+            )}
+          </div>
+          <span className={styles.tlMarker} title={STATE_TEXT[entry.state]}>
+            <Icon
+              name={STATE_ICON[entry.state]}
+              className={entry.state === 'live' ? styles.spin : undefined}
+            />
+          </span>
+          <div className={styles.tlBody}>
+            <p className={styles.tlLabel}>{entry.label}</p>
+            <TimelineDetail entry={entry} job={job} failed={entry.stage === failed} />
+          </div>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function TimelineDetail({
+  entry,
+  job,
+  failed,
+}: {
+  entry: TimelineEntry
+  job: DeveloperAnalysisJob
+  failed: boolean
+}) {
+  if (entry.stage) {
+    const stage = entry.stage
+    return (
+      <p className={styles.caption}>
+        <span className={styles.code} title={stage.stageKey}>
+          {stage.stageKey}
+        </span>
+        {` · 시도 ${stage.attempts}번 · `}
+        {stage.completed
+          ? `성공 · ${durationText(stage.durationMs)}`
+          : failed
+            ? (job.failureCode ?? '실패')
+            : '미완료'}
+      </p>
+    )
+  }
+  if (entry.linkCounts && job.link)
+    return (
+      <p className={styles.caption}>
+        문장 {job.link.sentences}개 · 후보 쌍 {job.link.candidates}개 · useful {job.link.useful}개
+      </p>
+    )
+  if (entry.call)
+    return (
+      <p className={styles.caption}>
+        {entry.call.index} / {entry.call.total}
+      </p>
+    )
+  if (entry.card)
+    return (
+      <div className={styles.tlCard}>
+        <span className={styles.caption}>
+          {entry.card.otherNoteTitle ? `짝 노트 ${entry.card.otherNoteTitle}` : '짝 노트 없음'}
+        </span>
+        <p>{entry.card.conclusion}</p>
+      </div>
+    )
+  if (entry.summary === 'analogy' && job.analogy) return <AnalogyRun run={job.analogy} />
+  if (entry.summary === 'link' && job.link) return <LinkRun run={job.link} />
+  return null
+}
+
+const tokensText = (run: { inputTokens?: number; outputTokens?: number }) =>
+  `입력 ${run.inputTokens ?? '—'} · 출력 ${run.outputTokens ?? '—'}`
+
+/** 비슷한 개념 추천 흐름의 실행 기록 (DeveloperAnalogyRun). 시간축에서 이 실행의 마지막 칸에 붙는다 */
 function AnalogyRun({ run }: { run: DeveloperAnalogyRun }) {
-  const failed = run.status === 'failed'
   // 대기·실행 중의 숫자 0은 아직 채우지 않은 값이다. 소요 0처럼 지어내지 않고 —로 둔다
   const unfinished = run.status === 'queued' || run.status === 'running'
   const count = (n: number, unit: string) => (unfinished ? '—' : `${n}${unit}`)
   return (
-    <>
-      <h2>비슷한 개념 추천</h2>
-      <div className={styles.card}>
-        <dl className={styles.keyValues} aria-label="비슷한 개념 추천 실행 기록">
-          <KeyValue label="상태" danger={failed}>
-            {analogyStatusText(run.status)}
-          </KeyValue>
-          <KeyValue label="이유 코드" danger={failed}>
-            {run.reason ?? '—'}
-          </KeyValue>
-          <KeyValue label="질의 문단">{count(run.queries, '개')}</KeyValue>
-          <KeyValue label="견준 후보">{count(run.candidates, '개')}</KeyValue>
-          <KeyValue label="대응 작성">{count(run.attempts, '번')}</KeyValue>
-          <KeyValue label="저장한 카드">{count(run.cards, '장')}</KeyValue>
-          <KeyValue label="소요">
-            {run.status === 'skipped' || unfinished ? '—' : durationText(run.durationMs)}
-          </KeyValue>
-          {(run.inputTokens !== undefined || run.outputTokens !== undefined) && (
-            <KeyValue label="토큰">
-              입력 {run.inputTokens ?? '—'} · 출력 {run.outputTokens ?? '—'}
-            </KeyValue>
-          )}
-          {run.feedback && (
-            <KeyValue label="피드백">
-              {unfinished
-                ? '—'
-                : `이해함 ${run.feedback.understood} · 알고 있던 내용 ${run.feedback.known} · 이해가 안 됨 ${run.feedback.confused}`}
-            </KeyValue>
-          )}
-        </dl>
-        <span className={styles.caption}>
-          이 흐름의 결과는 작업의 상태와 실패 코드를 바꾸지 않습니다.
-        </span>
-      </div>
-    </>
+    <dl className={styles.keyValues} aria-label="비슷한 개념 추천 실행 기록">
+      <KeyValue label="상태">{runStatusText(run.status)}</KeyValue>
+      <KeyValue label="이유 코드">{run.reason ?? '—'}</KeyValue>
+      <KeyValue label="질의 문단">{count(run.queries, '개')}</KeyValue>
+      <KeyValue label="견준 후보">{count(run.candidates, '개')}</KeyValue>
+      <KeyValue label="대응 작성">{count(run.attempts, '번')}</KeyValue>
+      <KeyValue label="저장한 카드">{count(run.cards, '장')}</KeyValue>
+      <KeyValue label="소요">
+        {run.status === 'skipped' || unfinished ? '—' : durationText(run.durationMs)}
+      </KeyValue>
+      {(run.inputTokens !== undefined || run.outputTokens !== undefined) && (
+        <KeyValue label="토큰">{tokensText(run)}</KeyValue>
+      )}
+      {run.feedback && (
+        <KeyValue label="피드백">
+          {unfinished
+            ? '—'
+            : `이해함 ${run.feedback.understood} · 알고 있던 내용 ${run.feedback.known} · 이해가 안 됨 ${run.feedback.confused}`}
+        </KeyValue>
+      )}
+    </dl>
+  )
+}
+
+/** 연결형 카드 실행 기록 (DeveloperLinkRun). 끝나기 전의 수는 그때까지 센 값이다 */
+function LinkRun({ run }: { run: DeveloperLinkRun }) {
+  const reasons = Object.entries(run.heldReasons ?? {})
+  return (
+    <dl className={styles.keyValues} aria-label="연결형 카드 실행 기록">
+      <KeyValue label="상태">{runStatusText(run.status)}</KeyValue>
+      <KeyValue label="이유 코드">{run.reason ?? '—'}</KeyValue>
+      <KeyValue label="카드 만들기">{run.attempts}번</KeyValue>
+      <KeyValue label="저장한 카드">{run.cards}장</KeyValue>
+      <KeyValue label="보류">
+        {run.held}장
+        {reasons.length > 0 && ` (${reasons.map(([code, n]) => `${code} ${n}`).join(', ')})`}
+      </KeyValue>
+      <KeyValue label="known">{run.known}장</KeyValue>
+      {(run.inputTokens !== undefined || run.outputTokens !== undefined) && (
+        <KeyValue label="토큰">{tokensText(run)}</KeyValue>
+      )}
+    </dl>
   )
 }

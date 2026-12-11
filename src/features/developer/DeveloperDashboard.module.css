@@ -305,20 +305,199 @@
   margin: 0 0 var(--space-4);
   font: var(--text-ui-body-sm-strong);
 }
-.stageTable {
-  min-width: 620px;
+/* 작업 시간축. 칸은 시각 | 표식 | 내용 세 열이고, 표식 열을 잇는 1px 선이 시간의 흐름이다.
+   상태는 표식 아이콘과 글자로만 나눈다(색으로 나누지 않는다) */
+.timelineHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
 }
-.stageTable th:nth-child(1) {
-  width: 34%;
+.timelineHead .caption {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
 }
-.stageTable th:nth-child(2) {
-  width: 18%;
+.timeline {
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  list-style: none;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-card);
 }
-.stageTable th:nth-child(3) {
-  width: 12%;
+.tlItem {
+  --tl-time: 136px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--tl-time) 24px minmax(0, 1fr);
+  gap: var(--space-12);
+  padding: var(--space-8) 0;
 }
-.stageTable th:nth-child(4) {
-  width: 14%;
+/* 표식 사이를 잇는 선. 첫 칸은 위, 마지막 칸은 아래를 비운다 */
+.tlItem::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--tl-time) + var(--space-12) + 11.5px);
+  width: 1px;
+  background: var(--color-border-subtle);
+}
+.tlItem:first-child::before {
+  top: calc(var(--space-8) + 12px);
+}
+.tlItem:last-child::before {
+  bottom: calc(100% - var(--space-8) - 12px);
+}
+.tlTime {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  font: var(--text-code-inline);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.tlMarker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 50%;
+  background: var(--color-surface-card);
+  color: var(--color-ink-muted);
+}
+.tlMarker svg {
+  width: 14px;
+  height: 14px;
+}
+.tlItem[data-state='live'] .tlMarker,
+.tlItem[data-state='failed'] .tlMarker {
+  border-color: var(--color-ink);
+  color: var(--color-ink);
+}
+.tlItem[data-state='waiting'] .tlMarker {
+  border-style: dashed;
+}
+.tlBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-top: 2px;
+}
+.tlBody p {
+  margin: 0;
+}
+.tlLabel {
+  font: var(--text-ui-body-sm-strong);
+}
+.tlItem[data-state='waiting'] .tlLabel {
+  color: var(--color-ink-muted);
+}
+.tlBody .keyValues {
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.tlCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.tlCard p {
+  font: var(--text-ui-body-sm);
+  overflow-wrap: anywhere;
+}
+.spin {
+  animation: developer-spin 1s linear infinite;
+}
+@keyframes developer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.noteLink {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: var(--text-ui-body-sm);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.noteLink:hover .noteTitle,
+.noteLink:hover .code {
+  text-decoration: underline;
+}
+.noteLink:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 4px;
+}
+.noteLink .code {
+  font: var(--text-code-inline);
+}
+.noteFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--color-border-ghost);
+  border-radius: var(--radius-control);
+}
+.noteFilter input {
+  width: 300px;
+  border: none;
+  outline: none;
+  background: none;
+  font: var(--text-code-inline);
+  min-width: 0;
+}
+.noteFilter:focus-within {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.noteChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 28px;
+  padding: 0 var(--space-4) 0 var(--space-12);
+  border: 1px solid var(--color-ink);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-selected);
+  font: var(--text-ui-label);
+  max-width: 420px;
+}
+.noteChip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.noteChip button {
+  display: inline-flex;
+  padding: var(--space-2);
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.noteChip button:focus-visible {
+  outline: 2px solid var(--color-ink);
 }
 .inputTable {
   min-width: 440px;

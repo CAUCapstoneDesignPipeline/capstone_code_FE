@@ -14,9 +14,17 @@ import {
   developerListParams,
   developerQueryLoading,
   filterDeveloperJobs,
+  parseNoteIdFilter,
   timeText,
   type DeveloperPeriod,
 } from './developerLogs'
+import {
+  detailRefetchInterval,
+  detailRefetchOption,
+  LIST_REFRESH_MS,
+  listRefetchInterval,
+  listRefetchOption,
+} from './developerTimeline'
 import {
   DeveloperForbidden,
   DeveloperJobView,
@@ -54,12 +62,18 @@ function DeveloperLogsContent() {
   const [anchor, setAnchor] = useState(() => new Date().toISOString())
   const [cursors, setCursors] = useState<(string | null)[]>([null])
   const [search, setSearch] = useState('')
+  const [noteId, setNoteId] = useState<string | null>(null)
+  const [noteInput, setNoteInput] = useState('')
+  const [noteInvalid, setNoteInvalid] = useState(false)
+  // 수동 새로 고침은 받는 동안 기록을 내린다. 자동 갱신은 받은 기록을 그대로 둔 채 바꾼다
+  const [manualDetail, setManualDetail] = useState(false)
   useEffect(() => {
     const update = () => setJobId(readJobId())
     window.addEventListener('popstate', update)
     return () => window.removeEventListener('popstate', update)
   }, [])
-  const params = developerListParams(status, period, anchor, cursors.at(-1) ?? null)
+  const params = developerListParams(status, period, anchor, cursors.at(-1) ?? null, noteId)
+  // 자동 갱신은 react-query 기본대로 숨겨진 탭에서 멈춘다(refetchIntervalInBackground false)
   const list = useQuery({
     queryKey: ['developer', user.id, 'jobs', params],
     queryFn: ({ signal }) => listDeveloperAnalysisJobs(params, signal),
@@ -67,6 +81,7 @@ function DeveloperLogsContent() {
     staleTime: 0,
     gcTime: 0,
     retry: false,
+    refetchInterval: listRefetchOption,
   })
   const detail = useQuery({
     queryKey: ['developer', user.id, 'job', jobId],
@@ -75,7 +90,11 @@ function DeveloperLogsContent() {
     staleTime: 0,
     gcTime: 0,
     retry: false,
+    refetchInterval: detailRefetchOption,
   })
+  const listLive = !list.error && listRefetchInterval(list.data?.jobs) !== false
+  const detailLive = !detail.error && detailRefetchInterval(detail.data) !== false
+  const detailLoading = developerQueryLoading(detail, detailLive && !manualDetail)
   function selectJob(id: string | null) {
     const url = new URL(window.location.href)
     if (id) url.searchParams.set('job', id)
@@ -87,7 +106,13 @@ function DeveloperLogsContent() {
     setCursors([null])
     setAnchor(new Date().toISOString())
   }
-  const loading = developerQueryLoading(list)
+  function filterNote(id: string | null) {
+    setNoteId(id)
+    setNoteInput('')
+    setNoteInvalid(false)
+    resetPage()
+  }
+  const loading = developerQueryLoading(list, listLive)
   const jobs = list.error || loading ? [] : (list.data?.jobs ?? [])
   const forbidden = isApiError(list.error, 'FORBIDDEN') || isApiError(detail.error, 'FORBIDDEN')
   const nextCursor = nextDeveloperCursor(jobs, params.from)
@@ -111,16 +136,19 @@ function DeveloperLogsContent() {
                 <Button
                   variant="secondary"
                   icon="refresh"
-                  onClick={() => detail.refetch()}
-                  disabled={developerQueryLoading(detail)}
+                  onClick={() => {
+                    setManualDetail(true)
+                    void detail.refetch().finally(() => setManualDetail(false))
+                  }}
+                  disabled={detailLoading}
                 >
                   새로 고침
                 </Button>
               </div>
               <DeveloperJobView
-                job={developerQueryLoading(detail) ? undefined : detail.data}
+                job={detailLoading ? undefined : detail.data}
                 error={detail.error}
-                loading={developerQueryLoading(detail)}
+                loading={detailLoading}
               />
             </>
           ) : (
@@ -178,11 +206,56 @@ function DeveloperLogsContent() {
                     {list.dataUpdatedAt
                       ? `${timeText(new Date(list.dataUpdatedAt).toISOString())} 기준`
                       : '—'}
+                    {listLive &&
+                      ` · 진행 중인 작업이 있어 ${LIST_REFRESH_MS / 1000}초마다 다시 받습니다`}
                   </span>
                   <Button variant="secondary" icon="refresh" disabled={loading} onClick={resetPage}>
                     새로 고침
                   </Button>
                 </div>
+              </div>
+              <div className={styles.filters}>
+                {noteId ? (
+                  <span className={styles.noteChip}>
+                    <span title={noteId}>
+                      노트: {jobs.find((j) => j.noteId === noteId)?.noteTitle ?? noteId}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="노트 거르기 해제"
+                      onClick={() => filterNote(null)}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </span>
+                ) : (
+                  <form
+                    className={styles.noteFilter}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const id = parseNoteIdFilter(noteInput)
+                      if (id) filterNote(id)
+                      else setNoteInvalid(true)
+                    }}
+                  >
+                    <Icon name="note" />
+                    <input
+                      aria-label="노트 ID로 거르기"
+                      aria-invalid={noteInvalid || undefined}
+                      placeholder="노트 ID로 거르기 (Enter)"
+                      value={noteInput}
+                      onChange={(e) => {
+                        setNoteInput(e.target.value)
+                        setNoteInvalid(false)
+                      }}
+                    />
+                  </form>
+                )}
+                {noteInvalid && (
+                  <span className={styles.caption} role="alert">
+                    노트 ID는 UUID 형식이어야 합니다.
+                  </span>
+                )}
               </div>
               <p className={styles.caption}>
                 통계와 텍스트 검색은 현재 페이지 기준입니다. 멈춘 단계와 추천 결과는 작업 상세에서
@@ -194,6 +267,7 @@ function DeveloperLogsContent() {
                 loading={loading}
                 query={search}
                 onSelect={(id) => selectJob(id)}
+                onSelectNote={(id) => filterNote(id)}
               />
               <div className={styles.pagination}>
                 <span className={styles.caption}>

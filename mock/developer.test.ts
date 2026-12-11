@@ -4,6 +4,8 @@ import { createMockServer } from './server.mjs'
 
 type Job = {
   id: string
+  noteId: string
+  noteTitle?: string | null
   createdAt: string
   status: string
   stages: { completed: boolean }[]
@@ -63,7 +65,9 @@ it('AI-off와 독립적으로 합성 목록·상세를 주고 원문·추천 결
   expect(
     detail.data.inputs.some((i: { factsCacheHit: boolean | null }) => i.factsCacheHit === null),
   ).toBe(true)
-  expect(detail.data).not.toHaveProperty('noteTitle')
+  // 다른 사용자의 노트: 제목은 null이고 카드 목록은 오지 않는다
+  expect(detail.data).toHaveProperty('noteTitle', null)
+  expect(detail.data).not.toHaveProperty('cards')
   expect(detail.data.results).not.toHaveProperty('conclusions')
 })
 it('status·createdAt 하한 포함/상한 제외·limit으로 페이지를 거른다', async () => {
@@ -93,6 +97,40 @@ it('status·createdAt 하한 포함/상한 제외·limit으로 페이지를 거�
   expect((await call('/developer/analysis-jobs/00000000-0000-4000-8000-999999999999')).status).toBe(
     404,
   )
+})
+it('noteId로 거르고 정규 UUID가 아니면 400이다. 자신의 노트는 제목과 저장 카드를 준다', async () => {
+  await start('demo')
+  const all = (await call<JobList>('/developer/analysis-jobs?limit=100')).data.jobs
+  const own = all.find((j) => j.noteTitle && j.status === 'succeeded')!
+  const filtered = (await call<JobList>(`/developer/analysis-jobs?noteId=${own.noteId}`)).data.jobs
+  expect(filtered.length).toBeGreaterThan(0)
+  expect(filtered.every((j) => j.noteId === own.noteId)).toBe(true)
+  expect((await call('/developer/analysis-jobs?noteId=nope')).status).toBe(400)
+  const detail = await call<{ cards: { conclusion: string }[] }>(
+    `/developer/analysis-jobs/${own.id}`,
+  )
+  expect(detail.data.cards.length).toBeGreaterThan(0)
+  expect(detail.data.cards.every((c) => [...c.conclusion].length <= 80)).toBe(true)
+})
+it('--link-cards와 함께 쓰면 게시한 작업에 연결형 실행 기록이 붙고, 맨 앞 작업은 시간이 흐르며 진행한다', async () => {
+  server = createMockServer({ developer: 'demo', analysis: { off: true }, linkCards: true })
+  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  token = (
+    (await (await fetch(`${base}/auth/dev/token`, { method: 'POST' })).json()) as {
+      accessToken: string
+    }
+  ).accessToken
+  type LinkJob = Job & { link?: { status: string; calls: string[]; queuedAt: string } }
+  const list = (await call<JobList>('/developer/analysis-jobs?limit=100')).data.jobs
+  const details = await Promise.all(
+    list.map(async (j) => (await call<LinkJob>(`/developer/analysis-jobs/${j.id}`)).data),
+  )
+  expect(details[0].status).toBe('running')
+  expect(details[0].link).toBeUndefined()
+  const statuses = new Set(details.flatMap((j) => (j.link ? [j.link.status] : [])))
+  for (const s of ['completed', 'partial', 'failed', 'skipped']) expect(statuses).toContain(s)
+  expect(details.filter((j) => j.link).every((j) => j.status === 'succeeded')).toBe(true)
 })
 it('빈 결과 시나리오', async () => {
   await start('empty')
